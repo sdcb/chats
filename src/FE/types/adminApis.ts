@@ -77,6 +77,7 @@ export interface AdminModelDto {
 
   apiType: number;
   useAsyncApi: boolean;
+  supportsWebSockets: boolean;
   useMaxCompletionTokens: boolean;
   isLegacy: boolean;
 }
@@ -115,6 +116,7 @@ export interface UpdateModelDto {
 
   apiType: number;
   useAsyncApi: boolean;
+  supportsWebSockets: boolean;
   useMaxCompletionTokens: boolean;
   isLegacy: boolean;
 }

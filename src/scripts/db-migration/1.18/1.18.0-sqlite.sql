@@ -20,3 +20,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS "UX_ProviderFileMapping_Active"
 
 CREATE INDEX IF NOT EXISTS "IX_ProviderFileMapping_ExpiresAt"
     ON "ProviderFileMapping" ("Status", "ExpiresAt");
+
+-- Responses API WebSocket mode per-model opt-in (default false; enable per model in admin).
+ALTER TABLE "ModelSnapshot"
+ADD COLUMN "SupportsWebSockets" INTEGER NOT NULL DEFAULT 0;

@@ -1,10 +1,11 @@
-using Chats.DB;
+﻿using Chats.DB;
 using Chats.DB.Enums;
 using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.DB;
 using Chats.BE.Services.Models.Dtos;
 using Chats.BE.Services.Models.Neutral;
 using Chats.BE.Services.RequestTracing;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Net.ServerSentEvents;
@@ -18,6 +19,10 @@ namespace Chats.BE.Services.Models.ChatServices.OpenAI.Special;
 
 public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<ResponseApiService> logger) : ChatService
 {
+    private static readonly TimeSpan WebSocketConnectTimeout = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan WebSocketUnsupportedBackoff = TimeSpan.FromSeconds(1800);
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _webSocketUnsupportedUntil = new(StringComparer.Ordinal);
+
     private const string WebSearchHostedToolName = "web_search";
     private const string WebSearchCallType = "web_search_call";
     private const string WebSearchContextSize = "low";
@@ -307,7 +312,53 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
         }
         else
         {
-            // Streaming mode
+            // Streaming mode: reuse one Responses WebSocket connection across the tool-call steps of this turn
+            // when available; fall back to HTTP SSE on connect/continuation failures before any output.
+            if (request.ResponseWebSocketSession is { Disabled: false } wsSession
+                && ShouldUseResponseWebSocket(request, model, responsesUrl, out string? wsUrl))
+            {
+                bool wsCompleted = false;
+                bool wsYieldedAny = false;
+                Exception? wsFailure = null;
+                await using (IAsyncEnumerator<ChatSegment> wsEnumerator = ChatStreamedWebSocketStreaming(request, model, modelKey, wsUrl!, wsSession, cancellationToken).GetAsyncEnumerator(cancellationToken))
+                {
+                    while (true)
+                    {
+                        bool hasNext;
+                        try
+                        {
+                            hasNext = await wsEnumerator.MoveNextAsync();
+                        }
+                        catch (Exception ex) when (!wsYieldedAny && !cancellationToken.IsCancellationRequested)
+                        {
+                            wsFailure = ex;
+                            break;
+                        }
+
+                        if (!hasNext)
+                        {
+                            wsCompleted = true;
+                            break;
+                        }
+
+                        wsYieldedAny = true;
+                        yield return wsEnumerator.Current;
+                    }
+                }
+
+                if (wsCompleted)
+                {
+                    yield break;
+                }
+
+                logger.LogWarning(wsFailure, "Responses WebSocket failed before yielding for model {DeploymentName} at {WebSocketUrl}; falling back to HTTP SSE.", model.CurrentSnapshot.DeploymentName, wsUrl);
+                if (wsSession.ConnectFailed)
+                {
+                    MarkWebSocketUnsupported(model, wsUrl!);
+                }
+            }
+
+            // HTTP SSE mode
             JsonObject requestBody = BuildRequestBody(request, stream: true, background: false);
             ModelRequestOverrides.ApplyBody(requestBody, model.CurrentSnapshot);
 
@@ -327,243 +378,520 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
             }
 
             await using Stream stream = await response.Content.ReadAsStreamAsync(cancellationToken);
-            int fcIndex = 0;
-            int webSearchIndex = 100000;
-            string? currentFcId = null;
-            string? currentFcName = null;
-            List<WebSearchCall> webSearchCalls = [];
-            JsonArray webSearchCitations = [];
-            HashSet<string> emittedWebSearchResponseIds = new(StringComparer.Ordinal);
-            bool terminalEventSeen = false;
-            ReasoningTextMode reasoningTextMode = ReasoningTextMode.None;
-
-            await foreach (SseItem<string> sseItem in SseParser.Create(stream, (_, bytes) => Encoding.UTF8.GetString(bytes)).EnumerateAsync(cancellationToken))
+            await foreach (ChatSegment segment in ProcessResponseEvents(ReadSseEventData(stream, cancellationToken), onTerminalResponseId: null, cancellationToken))
             {
-                if (string.IsNullOrEmpty(sseItem.Data) || sseItem.Data == "[DONE]")
+                yield return segment;
+            }
+        }
+    }
+
+    private static async IAsyncEnumerable<string> ReadSseEventData(Stream stream, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        await foreach (SseItem<string> sseItem in SseParser.Create(stream, (_, bytes) => Encoding.UTF8.GetString(bytes)).EnumerateAsync(cancellationToken))
+        {
+            if (string.IsNullOrEmpty(sseItem.Data) || sseItem.Data == "[DONE]")
+            {
+                continue;
+            }
+
+            yield return sseItem.Data;
+        }
+    }
+
+    private static async IAsyncEnumerable<string> ReadWebSocketEventData(IResponseWebSocketTransport transport, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        while (true)
+        {
+            string? message = await transport.ReceiveTextAsync(cancellationToken);
+            if (message == null)
+            {
+                yield break;
+            }
+            if (string.IsNullOrEmpty(message))
+            {
+                continue;
+            }
+
+            yield return message;
+        }
+    }
+
+    private static async IAsyncEnumerable<ChatSegment> ProcessResponseEvents(
+        IAsyncEnumerable<string> eventPayloads,
+        Action<string>? onTerminalResponseId,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        int fcIndex = 0;
+        bool hasTools = false;
+        int webSearchIndex = 100000;
+        string? currentFcId = null;
+        string? currentFcName = null;
+        List<WebSearchCall> webSearchCalls = [];
+        JsonArray webSearchCitations = [];
+        HashSet<string> emittedWebSearchResponseIds = new(StringComparer.Ordinal);
+        bool terminalEventSeen = false;
+        ReasoningTextMode reasoningTextMode = ReasoningTextMode.None;
+
+        await foreach (string payload in eventPayloads)
+        {
+            if (string.IsNullOrEmpty(payload) || payload == "[DONE]")
+            {
+                continue;
+            }
+
+            JsonElement json;
+            try
+            {
+                json = JsonDocument.Parse(payload).RootElement;
+            }
+            catch (JsonException)
+            {
+                continue;
+            }
+
+            // OpenAI SDKs may wrap events as {"type":"message","message":{...}}; normalize to the raw server event.
+            if (json.ValueKind == JsonValueKind.Object
+                && json.TryGetProperty("type", out JsonElement envelopeType)
+                && envelopeType.ValueKind == JsonValueKind.String
+                && envelopeType.GetString() == "message"
+                && json.TryGetProperty("message", out JsonElement envelopeMessage)
+                && envelopeMessage.ValueKind == JsonValueKind.Object)
+            {
+                json = envelopeMessage;
+            }
+
+            string? eventType = json.TryGetProperty("type", out JsonElement typeEl) ? typeEl.GetString() : null;
+            if (eventType == null) continue;
+
+            // Terminal events contain the complete response and therefore repeat all
+            // citations from earlier messages. Do not mix those old citations into a
+            // later DeepSeek search batch; terminal output is used only as a fallback
+            // when no search response has been emitted yet.
+            if (eventType is not ("response.completed" or "response.incomplete" or "response.failed"))
+            {
+                AppendJsonArray(webSearchCitations, ExtractUrlCitationsRecursive(json));
+            }
+
+            if (eventType == "error")
+            {
+                string? errorMessage = json.TryGetProperty("error", out JsonElement errorEl) ? errorEl.ToString() : "Unknown error";
+                throw new CustomChatServiceException(DBFinishReason.UpstreamError, errorMessage ?? "Unknown error");
+            }
+            else if (eventType == "response.output_text.delta")
+            {
+                string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
+                if (!string.IsNullOrEmpty(delta))
                 {
-                    continue;
+                    yield return ChatSegment.FromText(delta);
+                }
+            }
+            else if (eventType == "response.output_text.annotation.added")
+            {
+                if (json.TryGetProperty("annotation", out JsonElement annotationEl)
+                    && annotationEl.TryGetProperty("type", out JsonElement annotationTypeEl)
+                    && annotationTypeEl.GetString() == "url_citation")
+                {
+                    JsonArray singleCitation = [CreateWebSearchResult(annotationEl)];
+                    AppendJsonArray(webSearchCitations, singleCitation);
+                }
+            }
+            else if (eventType is "response.completed" or "response.incomplete" or "response.failed")
+            {
+                terminalEventSeen = true;
+                JsonElement? responseEl = json.TryGetProperty("response", out JsonElement respEl) ? respEl : null;
+                JsonElement? usageEl = responseEl?.TryGetProperty("usage", out JsonElement responseUsageEl) == true
+                    ? responseUsageEl
+                    : null;
+                ChatTokenUsage? usage = ParseUsage(usageEl);
+                string? status = responseEl?.TryGetProperty("status", out JsonElement statusEl) == true
+                    ? statusEl.GetString()
+                    : eventType["response.".Length..];
+
+                if (status is "completed" or "incomplete"
+                    && responseEl?.TryGetProperty("id", out JsonElement responseIdEl) == true
+                    && responseIdEl.ValueKind == JsonValueKind.String
+                    && !string.IsNullOrEmpty(responseIdEl.GetString()))
+                {
+                    onTerminalResponseId?.Invoke(responseIdEl.GetString()!);
                 }
 
-                JsonElement json;
-                try
+                DBFinishReason? finishReason = status switch
                 {
-                    json = JsonDocument.Parse(sseItem.Data).RootElement;
-                }
-                catch (JsonException)
+                    null => null,
+                    "completed" => hasTools ? DBFinishReason.ToolCalls : DBFinishReason.Success,
+                    "incomplete" => DBFinishReason.Length,
+                    _ => null,
+                };
+
+                if (responseEl?.TryGetProperty("output", out JsonElement outputEl) == true)
                 {
-                    continue;
+                    AddWebSearchCallsFromOutput(outputEl, webSearchCalls);
+                    if (emittedWebSearchResponseIds.Count == 0)
+                    {
+                        AppendJsonArray(webSearchCitations, ExtractUrlCitations(outputEl));
+                    }
                 }
 
-                string? eventType = json.TryGetProperty("type", out JsonElement typeEl) ? typeEl.GetString() : null;
-                if (eventType == null) continue;
-
-                // Terminal events contain the complete response and therefore repeat all
-                // citations from earlier messages. Do not mix those old citations into a
-                // later DeepSeek search batch; terminal output is used only as a fallback
-                // when no search response has been emitted yet.
-                if (eventType is not ("response.completed" or "response.incomplete" or "response.failed"))
+                foreach (ChatSegment segment in CreatePendingWebSearchToolResponses(
+                    webSearchCalls,
+                    webSearchCitations,
+                    emittedWebSearchResponseIds))
                 {
-                    AppendJsonArray(webSearchCitations, ExtractUrlCitationsRecursive(json));
+                    yield return segment;
                 }
 
-                if (eventType == "error")
+                if (usage != null)
                 {
-                    string? errorMessage = json.TryGetProperty("error", out JsonElement errorEl) ? errorEl.ToString() : "Unknown error";
-                    throw new CustomChatServiceException(DBFinishReason.UpstreamError, errorMessage ?? "Unknown error");
+                    yield return ChatSegment.FromUsage(usage);
                 }
-                else if (eventType == "response.output_text.delta")
+                if (status == "failed")
                 {
-                    string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
-                    if (!string.IsNullOrEmpty(delta))
-                    {
-                        yield return ChatSegment.FromText(delta);
-                    }
+                    string errorMessage = ExtractResponseError(responseEl);
+                    DBFinishReason failedReason = IsContentFilterError(responseEl)
+                        ? DBFinishReason.ContentFilter
+                        : DBFinishReason.UpstreamError;
+                    yield return ChatSegment.FromFinishReason(failedReason);
+                    throw new CustomChatServiceException(failedReason, errorMessage);
                 }
-                else if (eventType == "response.output_text.annotation.added")
+                if (finishReason != null)
                 {
-                    if (json.TryGetProperty("annotation", out JsonElement annotationEl)
-                        && annotationEl.TryGetProperty("type", out JsonElement annotationTypeEl)
-                        && annotationTypeEl.GetString() == "url_citation")
-                    {
-                        JsonArray singleCitation = [CreateWebSearchResult(annotationEl)];
-                        AppendJsonArray(webSearchCitations, singleCitation);
-                    }
+                    yield return ChatSegment.FromFinishReason(finishReason);
                 }
-                else if (eventType is "response.completed" or "response.incomplete" or "response.failed")
-                {
-                    terminalEventSeen = true;
-                    JsonElement? responseEl = json.TryGetProperty("response", out JsonElement respEl) ? respEl : null;
-                    JsonElement? usageEl = responseEl?.TryGetProperty("usage", out JsonElement responseUsageEl) == true
-                        ? responseUsageEl
-                        : null;
-                    ChatTokenUsage? usage = ParseUsage(usageEl);
-                    string? status = responseEl?.TryGetProperty("status", out JsonElement statusEl) == true
-                        ? statusEl.GetString()
-                        : eventType["response.".Length..];
 
-                    DBFinishReason? finishReason = status switch
-                    {
-                        null => null,
-                        "completed" => hasTools ? DBFinishReason.ToolCalls : DBFinishReason.Success,
-                        "incomplete" => DBFinishReason.Length,
-                        _ => null,
-                    };
-
-                    if (responseEl?.TryGetProperty("output", out JsonElement outputEl) == true)
-                    {
-                        AddWebSearchCallsFromOutput(outputEl, webSearchCalls);
-                        if (emittedWebSearchResponseIds.Count == 0)
-                        {
-                            AppendJsonArray(webSearchCitations, ExtractUrlCitations(outputEl));
-                        }
-                    }
-
-                    foreach (ChatSegment segment in CreatePendingWebSearchToolResponses(
-                        webSearchCalls,
-                        webSearchCitations,
-                        emittedWebSearchResponseIds))
-                    {
-                        yield return segment;
-                    }
-
-                    if (usage != null)
-                    {
-                        yield return ChatSegment.FromUsage(usage);
-                    }
-                    if (status == "failed")
-                    {
-                        string errorMessage = ExtractResponseError(responseEl);
-                        DBFinishReason failedReason = IsContentFilterError(responseEl)
-                            ? DBFinishReason.ContentFilter
-                            : DBFinishReason.UpstreamError;
-                        yield return ChatSegment.FromFinishReason(failedReason);
-                        throw new CustomChatServiceException(failedReason, errorMessage);
-                    }
-                    if (finishReason != null)
-                    {
-                        yield return ChatSegment.FromFinishReason(finishReason);
-                    }
-                }
-                else if (eventType == "response.output_item.added")
+                // Terminal event reached: stop reading. For WebSocket mode the socket stays open for the next
+                // response.create, so waiting for more messages here would block the turn forever.
+                yield break;
+            }
+            else if (eventType == "response.output_item.added")
+            {
+                if (json.TryGetProperty("item", out JsonElement itemEl) && itemEl.TryGetProperty("type", out JsonElement itemTypeEl) && itemTypeEl.GetString() == "function_call")
                 {
-                    if (json.TryGetProperty("item", out JsonElement itemEl) && itemEl.TryGetProperty("type", out JsonElement itemTypeEl) && itemTypeEl.GetString() == "function_call")
-                    {
-                        hasTools = true;
-                        currentFcId = itemEl.TryGetProperty("call_id", out JsonElement callIdEl) ? callIdEl.GetString() : null;
-                        currentFcName = itemEl.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString() : null;
-                        yield return new ToolCallSegment
-                        {
-                            Index = fcIndex,
-                            Id = currentFcId,
-                            Name = currentFcName,
-                            Arguments = "",
-                        };
-                    }
-                }
-                else if (eventType == "response.function_call_arguments.delta")
-                {
-                    string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
+                    hasTools = true;
+                    currentFcId = itemEl.TryGetProperty("call_id", out JsonElement callIdEl) ? callIdEl.GetString() : null;
+                    currentFcName = itemEl.TryGetProperty("name", out JsonElement nameEl) ? nameEl.GetString() : null;
                     yield return new ToolCallSegment
                     {
                         Index = fcIndex,
-                        Arguments = delta ?? "",
+                        Id = currentFcId,
+                        Name = currentFcName,
+                        Arguments = "",
                     };
                 }
-                else if (eventType == "response.output_item.done")
-                {
-                    if (json.TryGetProperty("item", out JsonElement itemEl) && itemEl.TryGetProperty("type", out JsonElement itemTypeEl))
-                    {
-                        string? itemType = itemTypeEl.GetString();
-                        if (itemType == "function_call")
-                        {
-                            fcIndex++;
-                        }
-                        else if (itemType == WebSearchCallType)
-                        {
-                            WebSearchCall? call = ParseWebSearchCall(itemEl);
-                            if (call != null)
-                            {
-                                AddOrReplaceWebSearchCall(webSearchCalls, call);
-                                yield return new ToolCallSegment
-                                {
-                                    Index = webSearchIndex++,
-                                    Id = call.Id,
-                                    Name = WebSearchCallType,
-                                    Arguments = call.ToToolArguments(),
-                                    IsCompleted = call.IsCompleted,
-                                };
-                            }
-                        }
-                        else if (itemType == "message")
-                        {
-                            AppendJsonArray(webSearchCitations, ExtractUrlCitationsFromMessage(itemEl));
-                            foreach (ChatSegment segment in CreatePendingWebSearchToolResponses(
-                                webSearchCalls,
-                                webSearchCitations,
-                                emittedWebSearchResponseIds))
-                            {
-                                yield return segment;
-                            }
-                        }
-                        else if (itemType == "reasoning")
-                        {
-                            // When include contains reasoning.encrypted_content, the server can return an encrypted signature for thinking.
-                            // We store it in ThinkChatSegment.Signature for later use.
-                            if (itemEl.TryGetProperty("encrypted_content", out JsonElement encryptedEl))
-                            {
-                                string? encrypted = encryptedEl.GetString();
-                                if (!string.IsNullOrEmpty(encrypted))
-                                {
-                                    yield return ChatSegment.FromThinkingSegment(encrypted);
-                                }
-                            }
-                        }
-                    }
-                }
-                else if (eventType == "response.reasoning_summary_text.delta")
-                {
-                    if (reasoningTextMode is ReasoningTextMode.None or ReasoningTextMode.Summary)
-                    {
-                        reasoningTextMode = ReasoningTextMode.Summary;
-                        string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
-                        if (!string.IsNullOrEmpty(delta))
-                        {
-                            yield return ChatSegment.FromThink(delta);
-                        }
-                    }
-                }
-                else if (eventType == "response.reasoning_summary_text.done")
-                {
-                    if (reasoningTextMode == ReasoningTextMode.Summary)
-                    {
-                        yield return ChatSegment.FromThink("\n\n");
-                    }
-                }
-                else if (eventType == "response.reasoning_text.delta")
-                {
-                    if (reasoningTextMode is ReasoningTextMode.None or ReasoningTextMode.Direct)
-                    {
-                        reasoningTextMode = ReasoningTextMode.Direct;
-                        string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
-                        if (!string.IsNullOrEmpty(delta))
-                        {
-                            yield return ChatSegment.FromThink(delta);
-                        }
-                    }
-                }
-                else if (eventType == "response.content_part.done")
-                {
-                    if (json.TryGetProperty("part", out JsonElement partEl))
-                    {
-                        AppendJsonArray(webSearchCitations, ExtractUrlCitationsFromContentPart(partEl));
-                    }
-                }
             }
-
-            if (!terminalEventSeen && !cancellationToken.IsCancellationRequested)
+            else if (eventType == "response.function_call_arguments.delta")
             {
-                throw new CustomChatServiceException(DBFinishReason.UpstreamError, "Responses stream ended without a terminal event.");
+                string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
+                yield return new ToolCallSegment
+                {
+                    Index = fcIndex,
+                    Arguments = delta ?? "",
+                };
             }
+            else if (eventType == "response.output_item.done")
+            {
+                if (json.TryGetProperty("item", out JsonElement itemEl) && itemEl.TryGetProperty("type", out JsonElement itemTypeEl))
+                {
+                    string? itemType = itemTypeEl.GetString();
+                    if (itemType == "function_call")
+                    {
+                        fcIndex++;
+                    }
+                    else if (itemType == WebSearchCallType)
+                    {
+                        WebSearchCall? call = ParseWebSearchCall(itemEl);
+                        if (call != null)
+                        {
+                            AddOrReplaceWebSearchCall(webSearchCalls, call);
+                            yield return new ToolCallSegment
+                            {
+                                Index = webSearchIndex++,
+                                Id = call.Id,
+                                Name = WebSearchCallType,
+                                Arguments = call.ToToolArguments(),
+                                IsCompleted = call.IsCompleted,
+                            };
+                        }
+                    }
+                    else if (itemType == "message")
+                    {
+                        AppendJsonArray(webSearchCitations, ExtractUrlCitationsFromMessage(itemEl));
+                        foreach (ChatSegment segment in CreatePendingWebSearchToolResponses(
+                            webSearchCalls,
+                            webSearchCitations,
+                            emittedWebSearchResponseIds))
+                        {
+                            yield return segment;
+                        }
+                    }
+                    else if (itemType == "reasoning")
+                    {
+                        // When include contains reasoning.encrypted_content, the server can return an encrypted signature for thinking.
+                        // We store it in ThinkChatSegment.Signature for later use.
+                        if (itemEl.TryGetProperty("encrypted_content", out JsonElement encryptedEl))
+                        {
+                            string? encrypted = encryptedEl.GetString();
+                            if (!string.IsNullOrEmpty(encrypted))
+                            {
+                                yield return ChatSegment.FromThinkingSegment(encrypted);
+                            }
+                        }
+                    }
+                }
+            }
+            else if (eventType == "response.reasoning_summary_text.delta")
+            {
+                if (reasoningTextMode is ReasoningTextMode.None or ReasoningTextMode.Summary)
+                {
+                    reasoningTextMode = ReasoningTextMode.Summary;
+                    string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        yield return ChatSegment.FromThink(delta);
+                    }
+                }
+            }
+            else if (eventType == "response.reasoning_summary_text.done")
+            {
+                if (reasoningTextMode == ReasoningTextMode.Summary)
+                {
+                    yield return ChatSegment.FromThink("\n\n");
+                }
+            }
+            else if (eventType == "response.reasoning_text.delta")
+            {
+                if (reasoningTextMode is ReasoningTextMode.None or ReasoningTextMode.Direct)
+                {
+                    reasoningTextMode = ReasoningTextMode.Direct;
+                    string? delta = json.TryGetProperty("delta", out JsonElement deltaEl) ? deltaEl.GetString() : null;
+                    if (!string.IsNullOrEmpty(delta))
+                    {
+                        yield return ChatSegment.FromThink(delta);
+                    }
+                }
+            }
+            else if (eventType == "response.content_part.done")
+            {
+                if (json.TryGetProperty("part", out JsonElement partEl))
+                {
+                    AppendJsonArray(webSearchCitations, ExtractUrlCitationsFromContentPart(partEl));
+                }
+            }
+        }
+
+        if (!terminalEventSeen && !cancellationToken.IsCancellationRequested)
+        {
+            throw new CustomChatServiceException(DBFinishReason.UpstreamError, "Responses stream ended without a terminal event.");
+        }
+    }
+
+    private bool ShouldUseResponseWebSocket(ChatRequest request, Model model, string responsesUrl, out string? webSocketUrl)
+    {
+        webSocketUrl = null;
+        if (request.ResponseWebSocketSession == null
+            || !model.CurrentSnapshot.SupportsWebSockets
+            || model.CurrentSnapshot.UseAsyncApi
+            || !request.Streamed)
+        {
+            return false;
+        }
+
+        ModelKeySnapshot modelKey = model.CurrentSnapshot.ModelKeySnapshot;
+        if (string.IsNullOrEmpty(modelKey.Secret))
+        {
+            return false;
+        }
+
+        if (!Uri.TryCreate(responsesUrl, UriKind.Absolute, out Uri? responsesUri)
+            || (responsesUri.Scheme != Uri.UriSchemeHttp && responsesUri.Scheme != Uri.UriSchemeHttps))
+        {
+            return false;
+        }
+
+        webSocketUrl = BuildWebSocketUrl(responsesUri);
+        string backoffKey = BuildWebSocketBackoffKey(modelKey, model.CurrentSnapshot.DeploymentName, webSocketUrl);
+        if (_webSocketUnsupportedUntil.TryGetValue(backoffKey, out DateTimeOffset unsupportedUntil)
+            && unsupportedUntil > DateTimeOffset.UtcNow)
+        {
+            webSocketUrl = null;
+            return false;
+        }
+
+        return true;
+    }
+
+    private static string BuildWebSocketUrl(Uri responsesUri)
+    {
+        UriBuilder builder = new(responsesUri);
+        builder.Scheme = responsesUri.Scheme == Uri.UriSchemeHttps ? "wss" : "ws";
+        return builder.Uri.ToString();
+    }
+
+    private static string BuildWebSocketBackoffKey(ModelKeySnapshot modelKey, string deploymentName, string webSocketUrl)
+        => $"{modelKey.ModelKeyId}|{modelKey.Id}|{deploymentName}|{webSocketUrl}";
+
+    private void MarkWebSocketUnsupported(Model model, string webSocketUrl)
+    {
+        ModelKeySnapshot modelKey = model.CurrentSnapshot.ModelKeySnapshot;
+        string key = BuildWebSocketBackoffKey(modelKey, model.CurrentSnapshot.DeploymentName, webSocketUrl);
+        _webSocketUnsupportedUntil[key] = DateTimeOffset.UtcNow.Add(WebSocketUnsupportedBackoff);
+    }
+
+    private static Dictionary<string, string> BuildWebSocketHeaders(Model model, ModelKeySnapshot modelKey)
+    {
+        Dictionary<string, string> headers = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["Authorization"] = $"Bearer {modelKey.Secret}"
+        };
+
+        foreach (KeyValuePair<string, string> header in ModelRequestOverrides.GetHeaders(model.CurrentSnapshot))
+        {
+            headers[header.Key] = header.Value;
+        }
+
+        return headers;
+    }
+
+    private JsonObject BuildWebSocketRequestBody(ChatRequest request, Model model, ResponseWebSocketSession session, bool incremental)
+    {
+        JsonObject body = BuildRequestBody(request, stream: false, background: false);
+        ModelRequestOverrides.ApplyBody(body, model.CurrentSnapshot);
+        body.Remove("stream");
+        body.Remove("background");
+
+        if (incremental)
+        {
+            body["previous_response_id"] = session.PreviousResponseId;
+            body["input"] = BuildIncrementalInputArray(request, session.SentMessageCount);
+        }
+
+        body["type"] = "response.create";
+        return body;
+    }
+
+    private static JsonArray BuildIncrementalInputArray(ChatRequest request, int startIndex)
+    {
+        JsonArray input = [];
+        for (int i = Math.Max(0, startIndex); i < request.Messages.Count; i++)
+        {
+            NeutralMessage message = request.Messages[i];
+            if (message.Role == NeutralChatRole.Assistant)
+            {
+                // Echo of the previous response output; the response chain already contains it.
+                continue;
+            }
+            else if (message.Role == NeutralChatRole.User)
+            {
+                input.Add(new JsonObject
+                {
+                    ["type"] = "message",
+                    ["role"] = "user",
+                    ["content"] = ContentToInputParts(message.Contents)
+                });
+            }
+            else if (message.Role == NeutralChatRole.System)
+            {
+                input.Add(new JsonObject
+                {
+                    ["type"] = "message",
+                    ["role"] = "system",
+                    ["content"] = ContentToInputParts(message.Contents)
+                });
+            }
+            else if (message.Role == NeutralChatRole.Tool)
+            {
+                IReadOnlyList<NeutralToolResponseGroup> toolResponseGroups = message.GetToolResponseGroups();
+                if (toolResponseGroups.Count == 0)
+                {
+                    throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "Tool message does not contain any tool response content.");
+                }
+
+                foreach (NeutralToolResponseGroup group in toolResponseGroups)
+                {
+                    input.Add(CreateFunctionCallOutput(group));
+                }
+            }
+        }
+
+        return input;
+    }
+
+    private async IAsyncEnumerable<ChatSegment> ChatStreamedWebSocketStreaming(
+        ChatRequest request,
+        Model model,
+        ModelKeySnapshot modelKey,
+        string webSocketUrl,
+        ResponseWebSocketSession session,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        Uri uri = new(webSocketUrl);
+        Dictionary<string, string> headers = BuildWebSocketHeaders(model, modelKey);
+        string connectionKey = $"{modelKey.ModelKeyId}|{modelKey.Id}|{model.CurrentSnapshot.DeploymentName}|{webSocketUrl}";
+        TimeSpan connectTimeout = WebSocketConnectTimeout;
+
+        IResponseWebSocketTransport transport;
+        try
+        {
+            transport = await session.GetOrOpenAsync(connectionKey, uri, headers, connectTimeout, cancellationToken);
+        }
+        catch
+        {
+            await session.InvalidateAsync();
+            throw;
+        }
+
+        bool incremental = session.PreviousResponseId != null && session.SentMessageCount <= request.Messages.Count;
+        JsonObject requestBody = BuildWebSocketRequestBody(request, model, session, incremental);
+        string payload = requestBody.ToJsonString(JSON.JsonSerializerOptions);
+        int inputItems = requestBody["input"] is JsonArray inputArray ? inputArray.Count : 0;
+        logger.LogDebug(
+            "Responses WebSocket sending response.create: url={WebSocketUrl}, model={DeploymentName}, incremental={Incremental}, previousResponseId={PreviousResponseId}, inputItems={InputItems}",
+            webSocketUrl, model.CurrentSnapshot.DeploymentName, incremental, session.PreviousResponseId, inputItems);
+        try
+        {
+            await transport.SendTextAsync(payload, cancellationToken);
+        }
+        catch
+        {
+            await session.InvalidateAsync();
+            throw;
+        }
+
+        string? completedResponseId = null;
+        await using (IAsyncEnumerator<ChatSegment> enumerator = ProcessResponseEvents(
+            ReadWebSocketEventData(transport, cancellationToken),
+            responseId => completedResponseId = responseId,
+            cancellationToken).GetAsyncEnumerator(cancellationToken))
+        {
+            while (true)
+            {
+                bool hasNext;
+                try
+                {
+                    hasNext = await enumerator.MoveNextAsync();
+                }
+                catch
+                {
+                    await session.InvalidateAsync();
+                    throw;
+                }
+
+                if (!hasNext)
+                {
+                    break;
+                }
+
+                yield return enumerator.Current;
+            }
+        }
+
+        if (completedResponseId != null)
+        {
+            session.OnResponseCompleted(completedResponseId, request.Messages.Count);
+            logger.LogDebug("Responses WebSocket completed response {ResponseId}", completedResponseId);
+        }
+        else
+        {
+            await session.InvalidateAsync();
         }
     }
 

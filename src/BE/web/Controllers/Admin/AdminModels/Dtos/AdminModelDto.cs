@@ -83,6 +83,9 @@ public record AdminModelDto
     [JsonPropertyName("useAsyncApi")]
     public required bool UseAsyncApi { get; init; }
 
+    [JsonPropertyName("supportsWebSockets")]
+    public required bool SupportsWebSockets { get; init; }
+
     [JsonPropertyName("useMaxCompletionTokens")]
     public required bool UseMaxCompletionTokens { get; init; }
 

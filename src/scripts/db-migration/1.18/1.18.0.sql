@@ -30,3 +30,20 @@ IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.Provi
 IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE object_id = OBJECT_ID(N'dbo.ProviderFileMapping') AND name = N'IX_ProviderFileMapping_ExpiresAt')
     CREATE INDEX IX_ProviderFileMapping_ExpiresAt ON dbo.ProviderFileMapping (Status, ExpiresAt);
 GO
+
+-- Responses API WebSocket mode per-model opt-in (default false; enable per model in admin).
+IF OBJECT_ID(N'dbo.ModelSnapshot', N'U') IS NULL
+BEGIN
+    THROW 51800, N'[ModelSnapshot] dbo.ModelSnapshot 不存在，无法迁移', 1;
+END
+IF COL_LENGTH(N'dbo.ModelSnapshot', N'SupportsWebSockets') IS NULL
+BEGIN
+    PRINT N'[ModelSnapshot] 新增 SupportsWebSockets 列';
+    ALTER TABLE dbo.ModelSnapshot ADD SupportsWebSockets BIT NOT NULL CONSTRAINT DF_ModelSnapshot_SupportsWebSockets DEFAULT (0);
+    PRINT N'    -> 已新增 dbo.ModelSnapshot.SupportsWebSockets（默认 false）';
+END
+ELSE
+BEGIN
+    PRINT N'    -> dbo.ModelSnapshot.SupportsWebSockets 已存在，跳过';
+END
+GO
