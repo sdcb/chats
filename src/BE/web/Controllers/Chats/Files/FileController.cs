@@ -93,10 +93,13 @@ public class FileController(ChatsDB db, IFileServiceFactory fileServiceFactory, 
             fileBytes = ms.ToArray();
         }
 
+        // Normalize the client-supplied Content-Type before storing/uploading it.
+        string mediaType = FileContentSecurity.NormalizeUploadMediaType(file.ContentType, fileBytes);
+
         // Get image info before upload (for images only)
         FileImageInfo? imageInfo = fileImageInfoService.GetImageInfo(
             file.FileName, 
-            file.ContentType, 
+            mediaType, 
             fileBytes);
 
         // Upload file
@@ -105,7 +108,7 @@ public class FileController(ChatsDB db, IFileServiceFactory fileServiceFactory, 
         {
             storageKey = await fs.Upload(new FileUploadRequest
             {
-                ContentType = file.ContentType,
+                ContentType = mediaType,
                 Stream = uploadStream,
                 FileName = file.FileName
             }, cancellationToken);
@@ -114,7 +117,7 @@ public class FileController(ChatsDB db, IFileServiceFactory fileServiceFactory, 
         DBFile dbFile = new()
         {
             FileName = file.FileName,
-            MediaType = file.ContentType,
+            MediaType = mediaType,
             FileServiceId = fileService.Id,
             StorageKey = storageKey,
             Size = (int)file.Length,
@@ -190,8 +193,11 @@ public class FileController(ChatsDB db, IFileServiceFactory fileServiceFactory, 
             DateTimeOffset lastModified = fileInfo.LastWriteTimeUtc;
             EntityTagHeaderValue etag = new('"' + lastModified.Ticks.ToString("x") + '"', isWeak: true);
             string encodedFileName = Uri.EscapeDataString(file.FileName);
-            Response.Headers[HeaderNames.ContentDisposition] = $"inline;filename*=UTF-8''{encodedFileName}";
-            return PhysicalFile(fileInfo.FullName, file.MediaType, lastModified, etag, enableRangeProcessing: true);
+            FileDeliveryPolicy policy = FileContentSecurity.ResolveDeliveryPolicy(file.MediaType);
+            Response.Headers[HeaderNames.ContentDisposition] = $"{(policy.Inline ? "inline" : "attachment")};filename*=UTF-8''{encodedFileName}";
+            Response.Headers[FileContentSecurity.NoSniffHeaderName] = FileContentSecurity.NoSniffHeaderValue;
+            Response.Headers[FileContentSecurity.ContentSecurityPolicyHeaderName] = FileContentSecurity.ContentSecurityPolicyHeaderValue;
+            return PhysicalFile(fileInfo.FullName, policy.ContentType, lastModified, etag, enableRangeProcessing: true);
         }
         else
         {
