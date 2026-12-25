@@ -130,11 +130,33 @@ public sealed class CodeInterpreterViewImageTests
         List<CodeInterpreterExecutor.PendingFileArtifact> artifacts = executor.DrainPendingArtifacts(ctx);
 
         Assert.True(result.IsSuccess);
-        Assert.Equal(string.Empty, result.Value);
+        Assert.Contains("Attached image chart.png (1x1)", result.Value);
+        Assert.Contains("user can also see it", result.Value);
         CodeInterpreterExecutor.PendingFileArtifact artifact = Assert.Single(artifacts);
         Assert.Equal("chart.png", artifact.FileName);
         Assert.Equal("image/png", artifact.ContentType);
         Assert.Equal(ValidPngBytes, artifact.Bytes);
+    }
+
+    [Fact]
+    public async Task ViewImage_ShouldDeduplicateSameImageWithinTurn()
+    {
+        using ServiceProvider sp = CreateServiceProvider(nameof(ViewImage_ShouldDeduplicateSameImageWithinTurn));
+        FakeDockerService docker = new();
+        CodeInterpreterExecutor executor = CreateExecutor(sp, docker);
+        ChatDockerSession session = await SeedSessionAsync(sp, "s1", "container-123");
+        CodeInterpreterExecutor.TurnContext ctx = CreateContext(session);
+        docker.AddFile(session.ContainerId, "/app/chart.png", ValidPngBytes);
+
+        Result<string> first = await executor.ViewImage(ctx, session.Label, "/app/chart.png", CancellationToken.None);
+        Assert.True(first.IsSuccess);
+        Assert.Single(executor.DrainPendingArtifacts(ctx));
+
+        Result<string> duplicate = await executor.ViewImage(ctx, session.Label, "/app/chart.png", CancellationToken.None);
+
+        Assert.True(duplicate.IsSuccess);
+        Assert.Contains("Image already attached in this turn: chart.png (1x1)", duplicate.Value);
+        Assert.Empty(executor.DrainPendingArtifacts(ctx));
     }
 
     [Fact]

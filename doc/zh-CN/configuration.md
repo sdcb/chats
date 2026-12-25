@@ -38,7 +38,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 | [`CodeInterpreter:MaxAllowedNetworkMode`](#66-codeinterpretermaxallowednetworkmode)                                              | `bridge`                                | 限制最大网络权限            |
 | [`CodeInterpreter:DefaultResourceLimits`](#67-codeinterpreterdefaultresourcelimits)                                              | 见详情                                  | 内存2GB/CPU 2核/进程200     |
 | [`CodeInterpreter:MaxResourceLimits`](#68-codeinterpretermaxresourcelimits)                                                      | 全部`null`                              | null表示不限制              |
-| [`CodeInterpreter:MaxArtifactsFilesToUpload`](#69-codeinterpretermaxartifactsfilestoupload)                                      | `50`                                    | 每轮最多上传文件数          |
+| [`CodeInterpreter:MaxArtifactsFilesToUpload`](#69-codeinterpretermaxartifactsfilestoupload)                                      | `50`                                    | 每轮最多交付/附加文件数     |
 | [`CodeInterpreter:MaxSingleUploadBytes`](#610-codeinterpretermaxsingleuploadbytes)                                               | `157286400`                             | 150MB，单文件限制           |
 | [`CodeInterpreter:MaxTotalUploadBytesPerTurn`](#611-codeinterpretermaxtotaluploadbytesperturn)                                   | `314572800`                             | 300MB，单轮总限制           |
 | [`RequestTraceQueue:Capacity`](#91-requesttracequeuecapacity)                                                                    | `1000`                                  | RequestTrace 内存队列容量   |
@@ -184,7 +184,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 `CodePod` 这组配置用于管理代码解释器沙箱所依赖的 Docker 容器创建、工作目录、输出截断等行为。
 
-> 重要：当前版本的代码解释器工具链在多个地方**默认假设工作目录为 `/app`，Artifacts 目录为 `/app/artifacts`**。除非你知道自己在做什么，否则建议保持 `WorkDir=/app`、`ArtifactsDir=artifacts`。
+> 重要：当前版本的代码解释器工具链**默认假设工作目录为 `/app`**。`ArtifactsDir` 配置仍保留以兼容旧配置，但代码解释器不再自动扫描 `/app/artifacts`；交付给用户的文件由模型调用 `deliver_file` 显式完成。
 
 ### 5.1 `CodePod:IsWindowsContainer`
 
@@ -218,7 +218,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 - **类型**：字符串（相对于 `WorkDir` 的子目录名）
 - **默认值**：`artifacts`
-- **用途**：用于存放导出文件（供下载/上传回传）的目录。
+- **用途**：兼容保留的旧 artifacts 目录配置；代码解释器不再自动扫描该目录，最终交付改用 `deliver_file`。
 
 ### 5.5 `CodePod:LabelPrefix`
 
@@ -240,7 +240,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 ## 6. CodeInterpreter（代码解释器 / 沙箱策略）
 
-`CodeInterpreter` 这组配置控制：默认使用的沙箱镜像、每次命令执行超时、会话空闲回收、网络隔离、资源限制，以及每轮可回传的 artifacts 上传配额。
+`CodeInterpreter` 这组配置控制：默认使用的沙箱镜像、每次命令执行超时、会话空闲回收、网络隔离、资源限制，以及每轮可交付/附加的文件配额。
 
 ### 6.1 `CodeInterpreter:DefaultImage`
 
@@ -310,20 +310,20 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 - **类型**：整数
 - **默认值**：`50`
-- **用途**：每轮最多允许从 `/app/artifacts` 上传/回传的文件数量。
+- **用途**：每轮最多允许通过 `deliver_file` 交付或 `view_image` 附加的文件数量。
 
 ### 6.10 `CodeInterpreter:MaxSingleUploadBytes`
 
 - **类型**：整数（字节）或 `null`
 - **默认值**：`157286400`（150MB）
-- **用途**：限制单个 artifacts 文件的最大回传大小。
+- **用途**：限制单个通过 `deliver_file` 交付或 `view_image` 附加的文件最大大小。
 - **行为说明**：`null` 表示不限制。
 
 ### 6.11 `CodeInterpreter:MaxTotalUploadBytesPerTurn`
 
 - **类型**：整数（字节）或 `null`
 - **默认值**：`314572800`（300MB）
-- **用途**：限制“单轮对话”中所有 artifacts 回传的总大小。
+- **用途**：限制“单轮对话”中所有通过 `deliver_file` 交付或 `view_image` 附加的文件总大小。
 - **行为说明**：`null` 表示不限制。
 
 ---

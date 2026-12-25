@@ -46,7 +46,7 @@ public sealed class CodeInterpreterOptions
     };
 
     /// <summary>
-    /// Max files to upload from /app/artifacts.
+    /// Max files to deliver or attach per turn.
     /// </summary>
     public int MaxArtifactsFilesToUpload { get; set; } = 50;
 
