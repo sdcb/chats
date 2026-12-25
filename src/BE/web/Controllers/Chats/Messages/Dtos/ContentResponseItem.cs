@@ -56,6 +56,8 @@ public abstract record ContentResponseItem
             {
                 Id = encryptedMessageContentId,
                 ToolCallId = content.StepContentToolCallResponse!.ToolCallId!,
+                IsSuccess = content.StepContentToolCallResponse.IsSuccess,
+                DurationMs = content.StepContentToolCallResponse.DurationMs,
                 Response = DeepSeekHostedWebSearch.TryCreatePresentationResponse(
                     content.StepContentToolCallResponse.Response,
                     out string presentationResponse)
@@ -132,4 +134,10 @@ public record ToolCallResponseItem : ContentResponseItem
 
     [JsonPropertyName("r")]
     public required string Response { get; init; }
+
+    [JsonPropertyName("isSuccess")]
+    public required bool IsSuccess { get; init; }
+
+    [JsonPropertyName("durationMs")]
+    public int DurationMs { get; init; }
 }

@@ -33,7 +33,7 @@ public sealed class CodeInterpreterExecutor(
     internal const string DeliverFileToolName = "deliver_file";
     internal const string ViewImageToolName = "view_image";
     internal const int MaxGeneratedFilesInContext = 20;
-    private const string DeliverFileDescription = "Deliver an existing file from a docker session to the user as a downloadable chat attachment. ALWAYS use this tool when the user should receive or download a file; do not copy files to a special directory. One call delivers one explicit file; call again for each file or package multiple files into a single archive first.";
+    private const string DeliverFileDescription = "Deliver an existing file from a docker session to the user as a downloadable chat attachment. ALWAYS use this tool when the user should receive or download a file; do not copy files to a special directory. One call delivers one explicit file; call again for each file or package multiple files into a single archive first. After it succeeds, refer to the delivered file by name in your reply; do not print sandbox paths or invent download URLs.";
     private const string ViewImageDescription = "Attach an image file from the docker session so a vision model can inspect it.";
 
     private readonly IDockerService _docker = docker;
@@ -167,8 +167,11 @@ public sealed class CodeInterpreterExecutor(
 
         sb.AppendLine("You have access to sandboxed code interpreter environments.");
         sb.AppendLine($"- Working directory: {codePodConfig.Value.WorkDir}");
-        sb.AppendLine("- Use deliver_file to deliver an existing file from a session to the user as a downloadable chat attachment; do not rely on any special directory.");
         sb.AppendLine("- Call create_docker_session to get a sessionId.");
+        sb.AppendLine("- Use view_image only to inspect images inside the sandbox; it is not a delivery to the user.");
+        sb.AppendLine("- Use deliver_file to deliver an existing file from a session to the user as a downloadable chat attachment; call it for every file the user should receive, even if the file was already inspected with view_image.");
+        sb.AppendLine("- The chat UI automatically shows delivered files as download cards. In your reply, refer to delivered files by name only; do not print sandbox paths (/app/...) or invent download URLs.");
+        sb.AppendLine("- Before or between non-trivial tool calls, give the user a brief one-sentence progress update. Do not narrate every trivial command.");
 
         return NeutralSystemMessage.FromText(sb.ToString());
     }
@@ -306,7 +309,8 @@ public sealed class CodeInterpreterExecutor(
             public List<PendingFileArtifact> PendingArtifacts { get; } = [];
             public long PendingArtifactsBytesThisTurn { get; set; }
             public int PendingArtifactsCountThisTurn { get; set; }
-            public Dictionary<string, string> ArtifactHashesThisTurn { get; } = new(StringComparer.Ordinal);
+            public Dictionary<string, string> ViewedImageHashesThisTurn { get; } = new(StringComparer.Ordinal);
+            public Dictionary<string, string> DeliveredFileHashesThisTurn { get; } = new(StringComparer.Ordinal);
         }
     }
 
@@ -930,7 +934,7 @@ public sealed class CodeInterpreterExecutor(
         }
 
         string contentType = GuessContentType(displayName);
-        if (!TryAddPendingArtifact(state, resolvedPath, displayName, contentType, bytes, out bool alreadyAttached, out string? limitError))
+        if (!TryAddPendingArtifact(state, state.DeliveredFileHashesThisTurn, resolvedPath, displayName, contentType, bytes, out bool alreadyAttached, out string? limitError))
         {
             return Result.Fail<string>(limitError!);
         }
@@ -1113,7 +1117,7 @@ public sealed class CodeInterpreterExecutor(
             return Result.Fail<string>($"'{fileName}' is not a valid image file.");
         }
 
-        if (!TryAddPendingArtifact(state, resolvedPath, fileName, contentType, bytes, out bool alreadyAttached, out string? limitError))
+        if (!TryAddPendingArtifact(state, state.ViewedImageHashesThisTurn, resolvedPath, fileName, contentType, bytes, out bool alreadyAttached, out string? limitError))
         {
             return Result.Fail<string>(limitError!);
         }
@@ -1125,7 +1129,7 @@ public sealed class CodeInterpreterExecutor(
             return Result.Ok($"Image already attached in this turn: {fileName} ({imageInfo.Width}x{imageInfo.Height}).");
         }
 
-        return Result.Ok($"Attached image {fileName} ({imageInfo.Width}x{imageInfo.Height}) for the next model step; the user can also see it in the chat.");
+        return Result.Ok($"Attached image {fileName} ({imageInfo.Width}x{imageInfo.Height}) for the next model step. Use deliver_file if the user should receive it as a downloadable attachment.");
     }
 
     internal static List<DBFile> CollectCloudFiles(IEnumerable<Step> steps)
@@ -1329,6 +1333,7 @@ public sealed class CodeInterpreterExecutor(
 
     private bool TryAddPendingArtifact(
         TurnContext.SessionState state,
+        Dictionary<string, string> hashesThisTurn,
         string sourcePath,
         string fileName,
         string contentType,
@@ -1340,7 +1345,7 @@ public sealed class CodeInterpreterExecutor(
         error = null;
 
         string hash = Convert.ToHexString(SHA256.HashData(bytes));
-        if (state.ArtifactHashesThisTurn.TryGetValue(sourcePath, out string? existingHash)
+        if (hashesThisTurn.TryGetValue(sourcePath, out string? existingHash)
             && string.Equals(existingHash, hash, StringComparison.Ordinal))
         {
             alreadyAttached = true;
@@ -1362,7 +1367,7 @@ public sealed class CodeInterpreterExecutor(
         }
 
         state.PendingArtifacts.Add(new PendingFileArtifact(sourcePath, fileName, contentType, bytes));
-        state.ArtifactHashesThisTurn[sourcePath] = hash;
+        hashesThisTurn[sourcePath] = hash;
         state.PendingArtifactsBytesThisTurn += bytes.Length;
         state.PendingArtifactsCountThisTurn++;
         return true;
