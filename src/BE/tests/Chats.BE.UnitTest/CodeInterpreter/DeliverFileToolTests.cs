@@ -123,6 +123,7 @@ public sealed class DeliverFileToolTests
 
         Assert.Contains("custom prompt", text);
         Assert.Contains("deliver_file", text);
+        Assert.Contains("brief one-sentence progress update", text);
         Assert.DoesNotContain("Artifacts directory", text);
         Assert.DoesNotContain("MUST copy", text);
         Assert.Equal(text, executor.BuildSystemMessage("custom prompt").Contents.Single().Text);

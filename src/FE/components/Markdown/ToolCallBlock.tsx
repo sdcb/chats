@@ -5,7 +5,7 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/cjs/styles/pris
 
 import useTranslation from '@/hooks/useTranslation';
 import { ChatSpanStatus, ToolCallContent, ToolResponseContent, ToolProgressDelta } from '@/types/chat';
-import { IconCheck, IconChevronRight, IconClipboard } from '@/components/Icons/index';
+import { IconCheck, IconChevronRight, IconCircleX, IconClipboard } from '@/components/Icons/index';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { isChatting } from '@/utils/chats';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -17,6 +17,16 @@ interface ToolCallBlockProps {
 }
 
 const COMPLETED_AUTO_CLOSE_DELAY_MS = 1000;
+
+const formatToolDuration = (durationMs: number): string => {
+    if (durationMs < 1000) {
+        return `${Math.round(durationMs)}ms`;
+    }
+    if (durationMs < 10000) {
+        return `${(durationMs / 1000).toFixed(1)}s`;
+    }
+    return `${Math.round(durationMs / 1000)}s`;
+};
 
 interface WebSearchResult {
     type?: string;
@@ -427,11 +437,25 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
                     <span>{headerIcon}</span>
                     <span className="text-sm truncate">{header}</span>
                 </div>
-                <div
-                    className="flex items-center transition-transform duration-300 ease-in-out"
-                    style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
-                >
-                    <IconChevronRight size={18} className="stroke-muted-foreground" />
+                <div className="flex shrink-0 items-center gap-1.5">
+                    {toolResponse?.isSuccess === false && (
+                        <IconCircleX
+                            size={15}
+                            stroke="currentColor"
+                            className="text-destructive"
+                        />
+                    )}
+                    {toolResponse?.durationMs != null && toolResponse.durationMs > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                            {formatToolDuration(toolResponse.durationMs)}
+                        </span>
+                    )}
+                    <div
+                        className="flex items-center transition-transform duration-300 ease-in-out"
+                        style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
+                    >
+                        <IconChevronRight size={18} className="stroke-muted-foreground" />
+                    </div>
                 </div>
             </div>
 

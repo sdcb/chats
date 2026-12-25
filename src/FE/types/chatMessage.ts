@@ -163,6 +163,8 @@ export interface IStep {
 
 export interface IChatMessage {
   id: string;
+  // 仅用于客户端渲染 key：流式临时消息变成最终消息时保持组件实例不重建。
+  stableId?: string;
   spanId: number | null;
   parentId: string | null;
   siblingIds: string[];

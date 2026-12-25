@@ -114,6 +114,10 @@ export type ToolResponseContent = {
   $type: MessageContentType.toolResponse;
   u: string; // ToolCallId
   r: string; // Response
+  // 工具执行是否成功（历史消息来自 DTO，流式消息来自 SSE ToolCompleted）
+  isSuccess?: boolean;
+  // 工具执行耗时（历史消息来自 DTO）
+  durationMs?: number;
   // 流式工具输出（SSE k=14）。存在时表示当前响应区展示的是进度流。
   progress?: ToolProgressDelta[];
 };

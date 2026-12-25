@@ -182,7 +182,7 @@ export const ChatMessage: FC<Props> = memo(
                     data-response-group-index={groupIndex}
                   >
                     {messages.map((message, index) => (
-                      <div key={`message-${message.id}`} data-message-id={message.id} data-message-role={message.role}>
+                      <div key={`message-${message.stableId || message.id}`} data-message-id={message.id} data-message-role={message.role}>
                         {message.role === ChatRole.Assistant && (
                           <div>
                             <ChatMessageHeader
@@ -207,7 +207,7 @@ export const ChatMessage: FC<Props> = memo(
                                 className="rounded-r-md min-w-0 flex-1 leading-4 font-normal px-1 bg-background"
                               >
                                 <ResponseMessage
-                                  key={'response-message-' + message.id + '-' + message.spanId}
+                                  key={'response-message-' + (message.stableId || message.id) + '-' + message.spanId}
                                   chatStatus={selectedChat.status}
                                   message={message}
                                   readonly={readonly}

@@ -169,6 +169,7 @@ public sealed class CodeInterpreterExecutor(
         sb.AppendLine($"- Working directory: {codePodConfig.Value.WorkDir}");
         sb.AppendLine("- Use deliver_file to deliver an existing file from a session to the user as a downloadable chat attachment; do not rely on any special directory.");
         sb.AppendLine("- Call create_docker_session to get a sessionId.");
+        sb.AppendLine("- Before or between non-trivial tool calls, give the user a brief one-sentence progress update. Do not narrate every trivial command.");
 
         return NeutralSystemMessage.FromText(sb.ToString());
     }
