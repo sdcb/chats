@@ -66,6 +66,7 @@ public partial class ChatsDB : DbContext
     public virtual DbSet<Model> Models { get; set; }
 
     public virtual DbSet<ModelKey> ModelKeys { get; set; }
+    public virtual DbSet<ProviderFileMapping> ProviderFileMappings { get; set; }
 
     public virtual DbSet<ModelKeySnapshot> ModelKeySnapshots { get; set; }
 
@@ -358,6 +359,20 @@ public partial class ChatsDB : DbContext
                 .HasConstraintName("FK_PasswordAttempt_ClientInfo");
 
             entity.HasOne(d => d.User).WithMany(p => p.PasswordAttempts).HasConstraintName("FK_PasswordAttempt_User");
+        });
+
+        modelBuilder.Entity<ProviderFileMapping>(entity =>
+        {
+            entity.HasIndex(e => new { e.FileId, e.ModelKeyId, e.Protocol, e.Purpose }, "UX_ProviderFileMapping_Active")
+                .IsUnique()
+                .HasFilter("([Status]=(1))");
+
+            entity.Property(e => e.Status).HasDefaultValue((byte)1, "DF_ProviderFileMapping_Status");
+            entity.Property(e => e.UploadedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_ProviderFileMapping_UploadedAt");
+
+            entity.HasOne(d => d.File).WithMany(p => p.ProviderFileMappings).HasConstraintName("FK_ProviderFileMapping_File");
+
+            entity.HasOne(d => d.ModelKey).WithMany(p => p.ProviderFileMappings).HasConstraintName("FK_ProviderFileMapping_ModelKey");
         });
 
         modelBuilder.Entity<Prompt>(entity =>

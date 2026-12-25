@@ -51,4 +51,7 @@ public partial class File
 
     [InverseProperty("File")]
     public virtual ICollection<StepContentFile> StepContentFiles { get; set; } = new List<StepContentFile>();
+
+    [InverseProperty("File")]
+    public virtual ICollection<ProviderFileMapping> ProviderFileMappings { get; set; } = new List<ProviderFileMapping>();
 }
