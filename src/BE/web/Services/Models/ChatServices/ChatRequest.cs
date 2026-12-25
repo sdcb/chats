@@ -3,6 +3,7 @@ using Chats.DB.Enums;
 using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.Services.Models.Dtos;
 using Chats.BE.Controllers.Users.Usages.Dtos;
+using Chats.BE.Services.Models.ChatServices;
 using Chats.BE.Services.Models.ChatServices.OpenAI;
 using Chats.BE.Services.Models.Neutral;
 using Tokenizer = Microsoft.ML.Tokenizers.Tokenizer;
@@ -47,6 +48,12 @@ public record ChatRequest
     public bool? AllowParallelToolCalls { get; init; }
 
     public bool Streamed { get; init; } = true;
+
+    /// <summary>
+    /// Optional per-turn Responses API WebSocket session (set by web chat when processing a turn).
+    /// Allows multiple tool-call steps inside one turn to reuse one socket and previous_response_id.
+    /// </summary>
+    public ResponseWebSocketSession? ResponseWebSocketSession { get; init; }
 
     public float? TopP { get; init; }
 

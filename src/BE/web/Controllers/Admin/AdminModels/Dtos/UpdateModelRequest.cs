@@ -103,6 +103,9 @@ public record UpdateModelRequest
     [JsonPropertyName("useAsyncApi")]
     public required bool UseAsyncApi { get; init; }
 
+    [JsonPropertyName("supportsWebSockets")]
+    public required bool SupportsWebSockets { get; init; }
+
     [JsonPropertyName("useMaxCompletionTokens")]
     public required bool UseMaxCompletionTokens { get; init; }
 
@@ -153,6 +156,7 @@ public record UpdateModelRequest
             && snapshot.SupportedImageSizes == supportedImageSizes
             && snapshot.ApiTypeId == (byte)ApiType
             && snapshot.UseAsyncApi == UseAsyncApi
+            && snapshot.SupportsWebSockets == SupportsWebSockets
             && snapshot.UseMaxCompletionTokens == UseMaxCompletionTokens
             && snapshot.IsLegacy == IsLegacy
             && snapshot.ThinkTagParserEnabled == ThinkTagParserEnabled
@@ -190,6 +194,7 @@ public record UpdateModelRequest
             SupportedImageSizes = SupportedImageSizes.Length > 0 ? string.Join(',', SupportedImageSizes) : null,
             ApiTypeId = (byte)ApiType,
             UseAsyncApi = UseAsyncApi,
+            SupportsWebSockets = SupportsWebSockets,
             UseMaxCompletionTokens = UseMaxCompletionTokens,
             IsLegacy = IsLegacy,
             ThinkTagParserEnabled = ThinkTagParserEnabled,

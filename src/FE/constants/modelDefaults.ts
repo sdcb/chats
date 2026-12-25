@@ -34,6 +34,7 @@ const DEFAULT_CHAT_MODEL_CONFIG: Partial<UpdateModelDto> = {
   customBody: null,
   apiType: ApiType.ChatCompletion,
   useAsyncApi: false,
+  supportsWebSockets: false,
   useMaxCompletionTokens: false,
   isLegacy: false,
 };
@@ -62,6 +63,7 @@ const DEFAULT_RESPONSE_MODEL_CONFIG: Partial<UpdateModelDto> = {
   customBody: null,
   apiType: ApiType.Response,
   useAsyncApi: false,
+  supportsWebSockets: false,
   useMaxCompletionTokens: true,
   isLegacy: false,
 };
@@ -91,6 +93,7 @@ const DEFAULT_ANTHROPIC_MESSAGES_CONFIG: Partial<UpdateModelDto> = {
   customBody: null,
   apiType: ApiType.AnthropicMessages,
   useAsyncApi: false,
+  supportsWebSockets: false,
   useMaxCompletionTokens: false,
   isLegacy: false,
 };
@@ -119,6 +122,7 @@ const DEFAULT_IMAGE_MODEL_CONFIG: Partial<UpdateModelDto> = {
   customBody: null,
   apiType: ApiType.ImageGeneration,
   useAsyncApi: false,
+  supportsWebSockets: false,
   useMaxCompletionTokens: false,
   isLegacy: false,
 };

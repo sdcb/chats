@@ -52,6 +52,7 @@ public class ModelsController : ControllerBase
             SupportedImageSizes = Model.GetSupportedImageSizesAsArray(x.CurrentSnapshot.SupportedImageSizes),
             ApiType = (DBApiType)x.CurrentSnapshot.ApiTypeId,
             UseAsyncApi = x.CurrentSnapshot.UseAsyncApi,
+            SupportsWebSockets = x.CurrentSnapshot.SupportsWebSockets,
             UseMaxCompletionTokens = x.CurrentSnapshot.UseMaxCompletionTokens,
             IsLegacy = x.CurrentSnapshot.IsLegacy,
             ThinkTagParserEnabled = x.CurrentSnapshot.ThinkTagParserEnabled,

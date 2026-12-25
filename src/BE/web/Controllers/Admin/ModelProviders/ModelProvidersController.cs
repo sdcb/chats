@@ -118,6 +118,7 @@ public class ModelProvidersController(ChatsDB db) : ControllerBase
                 InputCachedTokenPrice1M = x.CurrentSnapshot.InputCachedTokenPrice1M,
                 ApiType = (DBApiType)x.CurrentSnapshot.ApiTypeId,
                 UseAsyncApi = x.CurrentSnapshot.UseAsyncApi,
+                SupportsWebSockets = x.CurrentSnapshot.SupportsWebSockets,
                 UseMaxCompletionTokens = x.CurrentSnapshot.UseMaxCompletionTokens,
                 IsLegacy = x.CurrentSnapshot.IsLegacy,
                 ThinkTagParserEnabled = x.CurrentSnapshot.ThinkTagParserEnabled,

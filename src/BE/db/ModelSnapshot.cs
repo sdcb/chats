@@ -69,6 +69,8 @@ public partial class ModelSnapshot
 
     public bool UseAsyncApi { get; set; }
 
+    public bool SupportsWebSockets { get; set; }
+
     public bool UseMaxCompletionTokens { get; set; }
 
     public bool IsLegacy { get; set; }

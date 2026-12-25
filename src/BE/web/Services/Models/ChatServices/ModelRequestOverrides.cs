@@ -128,9 +128,12 @@ internal static class ModelRequestOverrides
         return patchedForm;
     }
 
+    public static IReadOnlyDictionary<string, string> GetHeaders(ModelSnapshot snapshot)
+        => MergeHeaders(snapshot.ModelKeySnapshot.CustomHeaders, snapshot.CustomHeaders);
+
     public static void ApplyHeaders(HttpRequestMessage request, ModelSnapshot snapshot)
     {
-        IReadOnlyDictionary<string, string> mergedHeaders = MergeHeaders(snapshot.ModelKeySnapshot.CustomHeaders, snapshot.CustomHeaders);
+        IReadOnlyDictionary<string, string> mergedHeaders = GetHeaders(snapshot);
         foreach (KeyValuePair<string, string> header in mergedHeaders)
         {
             TryRemoveHeader(request.Headers, header.Key);
