@@ -166,87 +166,78 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
   const blocks: AssistantDisplayBlock[] = [];
   const errors: AssistantErrorEntry[] = [];
   let currentWork: ToolActivitySegment | null = null;
+  let nextWorkKeyId = 0;
   let thinkingCount = 0;
   let toolCallCount = 0;
   let failedToolCount = 0;
 
-  const pushTextBlock = (entry: AssistantTextEntry, stepIndex: number, contentIndex: number) => {
-    blocks.push({
-      kind: 'text',
-      key: `text-${stepIndex}-${contentIndex}-${entry.content.i || 'stream'}`,
-      entry,
-    });
-    // 文本是可见分隔符：后续隐藏工作应开启新的摘要块。
-    currentWork = null;
+  const createWork = (): ToolActivitySegment => ({
+    key: `work-${nextWorkKeyId++}`,
+    timeline: [],
+    thinkingCount: 0,
+    toolCallCount: 0,
+    failedToolCount: 0,
+  });
+
+  const addWorkItem = (
+    segment: ToolActivitySegment,
+    item: ToolActivityTimelineItem,
+  ) => {
+    segment.timeline.push(item);
+    if (item.kind === 'thinking') {
+      segment.thinkingCount += 1;
+      thinkingCount += 1;
+    } else {
+      segment.toolCallCount += 1;
+      toolCallCount += 1;
+      if (item.failed) {
+        segment.failedToolCount += 1;
+        failedToolCount += 1;
+      }
+    }
   };
 
-  const appendWorkItem = (
-    item: ToolActivityTimelineItem,
-    anchorStepIndex: number,
-  ) => {
+  const appendWorkItem = (item: ToolActivityTimelineItem) => {
     if (!currentWork) {
-      currentWork = {
-        key: `work-${anchorStepIndex}`,
-        timeline: [],
-        thinkingCount: 0,
-        toolCallCount: 0,
-        failedToolCount: 0,
-      };
+      currentWork = createWork();
+    }
+    addWorkItem(currentWork, item);
+  };
+
+  const flushWork = () => {
+    if (currentWork && currentWork.timeline.length > 0) {
       blocks.push({
         kind: 'work',
         key: currentWork.key,
         segment: currentWork,
       });
     }
-
-    currentWork.timeline.push(item);
-    if (item.kind === 'thinking') {
-      currentWork.thinkingCount += 1;
-      thinkingCount += 1;
-    } else {
-      currentWork.toolCallCount += 1;
-      toolCallCount += 1;
-      if (item.failed) {
-        currentWork.failedToolCount += 1;
-        failedToolCount += 1;
-      }
-    }
+    currentWork = null;
   };
 
   steps.forEach((step, stepIndex) => {
-    const lastContentIndex = step.contents.length - 1;
-    const textEntries: Array<{ entry: AssistantTextEntry; contentIndex: number }> = [];
-
     step.contents.forEach((content, contentIndex) => {
-      if (content.$type === MessageContentType.text) {
-        textEntries.push({
-          entry: {
-            content,
-            step,
-            isLastInStep: contentIndex === lastContentIndex,
-          },
-          contentIndex,
-        });
-      } else if (content.$type === MessageContentType.error) {
+      if (content.$type === MessageContentType.error) {
         errors.push({ content, step });
+        return;
       }
-    });
 
-    const hiddenItems: ToolActivityTimelineItem[] = [];
-    step.contents.forEach((content, contentIndex) => {
       if (content.$type === MessageContentType.reasoning) {
         if (content.c.trim() || content.finished === false) {
-          hiddenItems.push({
+          appendWorkItem({
             kind: 'thinking',
             key: `thinking-${step.id || stepIndex}-${content.i || contentIndex}`,
             content,
             step,
           });
         }
-      } else if (content.$type === MessageContentType.toolCall) {
+        return;
+      }
+
+      if (content.$type === MessageContentType.toolCall) {
         const toolResponse = toolResponsesById.get(content.u);
         const failed = toolResponse?.isSuccess === false;
-        hiddenItems.push({
+        appendWorkItem({
           kind: 'tool',
           key: `tool-${step.id || stepIndex}-${content.u || content.i || contentIndex}`,
           toolCall: content,
@@ -256,25 +247,52 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
           failed,
           finished: isToolCallResponseComplete(content, toolResponse),
         });
+        return;
+      }
+
+      if (content.$type !== MessageContentType.text) {
+        return;
+      }
+
+      const isFinalStep = stepIndex > lastToolStepIndex;
+      const carriedThinking: ToolActivityThinkingItem[] = [];
+
+      // 同一 step 里模型可能在一次 Responses 输出中产生多段文本与工具调用。
+      // 非最终文本前的尾部思考代表即将开始的下一段工作：把它移到这条自言自语之后，
+      // 避免摘要被拆成「思考 → 自言自语 → 工具」或所有自言自语被集中到顶部。
+      if (currentWork && !isFinalStep) {
+        while (currentWork.timeline.length > 0) {
+          const lastItem =
+            currentWork.timeline[currentWork.timeline.length - 1];
+          if (lastItem.kind !== 'thinking') {
+            break;
+          }
+          currentWork.timeline.pop();
+          currentWork.thinkingCount -= 1;
+          thinkingCount -= 1;
+          carriedThinking.unshift(lastItem);
+        }
+      }
+
+      flushWork();
+      blocks.push({
+        kind: 'text',
+        key: `text-${stepIndex}-${contentIndex}-${content.i || 'stream'}`,
+        entry: {
+          content,
+          step,
+          isLastInStep: contentIndex === step.contents.length - 1,
+        },
+      });
+
+      if (carriedThinking.length > 0) {
+        currentWork = createWork();
+        carriedThinking.forEach((item) => addWorkItem(currentWork!, item));
       }
     });
-
-    const isFinalStep = stepIndex > lastToolStepIndex;
-
-    if (isFinalStep) {
-      // 最终回复前：把最后一步的思考并入当前执行摘要，再显示最终回复。
-      hiddenItems.forEach((item) => appendWorkItem(item, stepIndex));
-      textEntries.forEach(({ entry, contentIndex }) =>
-        pushTextBlock(entry, stepIndex, contentIndex),
-      );
-    } else {
-      // 执行阶段：先显示模型对用户说的话，再用摘要收起这一步的思考和工具调用。
-      textEntries.forEach(({ entry, contentIndex }) =>
-        pushTextBlock(entry, stepIndex, contentIndex),
-      );
-      hiddenItems.forEach((item) => appendWorkItem(item, stepIndex));
-    }
   });
+
+  flushWork();
 
   return {
     blocks,
