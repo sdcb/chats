@@ -104,6 +104,7 @@ public class Program
         builder.Services.AddSingleton<GitHubReleaseChecker>();
         builder.Services.AddSingleton<IRequestTraceConfigProvider, RequestTraceConfigProvider>();
         builder.Services.AddSingleton<IRequestTraceQueue, RequestTraceQueue>();
+        builder.Services.AddSingleton<ResponseWebSocketTraceRecorder>();
         builder.Services.AddTransient<OutboundRequestTraceHandler>();
 
         builder.Services.AddScoped<CurrentUser>();
