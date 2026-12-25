@@ -5,7 +5,7 @@ import useTranslation from '@/hooks/useTranslation';
 import { isChatting } from '@/utils/chats';
 import {
   getToolActivitySummary,
-  ToolActivityPresentation,
+  ToolActivitySegment,
 } from '@/utils/toolActivity';
 
 import { ChatSpanStatus, ChatStatus, FileDef } from '@/types/chat';
@@ -47,7 +47,9 @@ const ThinkingMessage = loadComponentOnce<{
 });
 
 interface Props {
-  activity: ToolActivityPresentation;
+  segment: ToolActivitySegment;
+  isRunning: boolean;
+  messageFailed?: boolean;
   messageId: string;
   messageStatus: ChatSpanStatus;
   chatStatus: ChatStatus;
@@ -64,7 +66,9 @@ interface Props {
 }
 
 const ToolActivityGroup = ({
-  activity,
+  segment,
+  isRunning,
+  messageFailed = false,
   messageId,
   messageStatus,
   chatStatus,
@@ -78,9 +82,7 @@ const ToolActivityGroup = ({
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [isManuallyToggled, setIsManuallyToggled] = useState(false);
-  const isRunning = isChatting(messageStatus);
-  const hasFailure =
-    activity.failedToolCount > 0 || messageStatus === ChatSpanStatus.Failed;
+  const hasFailure = segment.failedToolCount > 0 || messageFailed;
 
   // 失败时自动展开，除非用户已经手动操作过。
   useEffect(() => {
@@ -93,16 +95,16 @@ const ToolActivityGroup = ({
   }, [hasFailure, isManuallyToggled, isRunning]);
 
   const activeToolItem = useMemo(() => {
-    for (let i = activity.timeline.length - 1; i >= 0; i -= 1) {
-      const item = activity.timeline[i];
+    for (let i = segment.timeline.length - 1; i >= 0; i -= 1) {
+      const item = segment.timeline[i];
       if (item.kind === 'tool' && !item.finished) {
         return item;
       }
     }
     return undefined;
-  }, [activity.timeline]);
+  }, [segment.timeline]);
 
-  const lastTimelineItem = activity.timeline[activity.timeline.length - 1];
+  const lastTimelineItem = segment.timeline[segment.timeline.length - 1];
   const isThinking =
     !activeToolItem &&
     lastTimelineItem?.kind === 'thinking' &&
@@ -114,29 +116,29 @@ const ToolActivityGroup = ({
   };
 
   const summaryParts: ReactNode[] = [];
-  if (activity.thinkingCount > 0) {
+  if (segment.thinkingCount > 0) {
     summaryParts.push(
       <span key="thinking">
-        {t(activity.thinkingCount === 1 ? '1 thought' : '{{count}} thoughts', {
-          count: activity.thinkingCount,
+        {t(segment.thinkingCount === 1 ? '1 thought' : '{{count}} thoughts', {
+          count: segment.thinkingCount,
         })}
       </span>,
     );
   }
-  if (activity.toolCallCount > 0) {
+  if (segment.toolCallCount > 0) {
     summaryParts.push(
       <span key="tools">
-        {t(activity.toolCallCount === 1 ? '1 tool call' : '{{count}} tool calls', {
-          count: activity.toolCallCount,
+        {t(segment.toolCallCount === 1 ? '1 tool call' : '{{count}} tool calls', {
+          count: segment.toolCallCount,
         })}
       </span>,
     );
   }
-  if (activity.failedToolCount > 0) {
+  if (segment.failedToolCount > 0) {
     summaryParts.push(
       <span key="failed" className="text-destructive">
-        {t(activity.failedToolCount === 1 ? '1 failed' : '{{count}} failed', {
-          count: activity.failedToolCount,
+        {t(segment.failedToolCount === 1 ? '1 failed' : '{{count}} failed', {
+          count: segment.failedToolCount,
         })}
       </span>,
     );
@@ -187,9 +189,9 @@ const ToolActivityGroup = ({
       className="my-1"
       data-testid="tool-activity-group"
       data-running={isRunning ? 'true' : 'false'}
-      data-tool-count={activity.toolCallCount}
-      data-thinking-count={activity.thinkingCount}
-      data-failed-count={activity.failedToolCount}
+      data-tool-count={segment.toolCallCount}
+      data-thinking-count={segment.thinkingCount}
+      data-failed-count={segment.failedToolCount}
     >
       <button
         type="button"
@@ -238,7 +240,7 @@ const ToolActivityGroup = ({
           className="mt-1.5 ml-2 space-y-1 border-l border-border/70 pb-1 pl-3"
           data-testid="tool-activity-timeline"
         >
-          {activity.timeline.map((item) => {
+          {segment.timeline.map((item) => {
             if (item.kind === 'thinking') {
               return (
                 <ThinkingMessage

@@ -208,7 +208,9 @@ const ResponseMessage = (props: Props) => {
     );
   }
 
-  const lastFinalTextContent = activity.finalText[activity.finalText.length - 1]?.content;
+  const lastBlock = activity.blocks[activity.blocks.length - 1];
+  const lastTextContent =
+    lastBlock?.kind === 'text' ? lastBlock.entry.content : undefined;
 
   const renderTextEntry = (entry: AssistantTextEntry, key: string) => {
     const c = entry.content;
@@ -285,8 +287,8 @@ const ResponseMessage = (props: Props) => {
     const showCursor =
       (messageStatus === ChatSpanStatus.Pending ||
         messageStatus === ChatSpanStatus.Chatting) &&
-      !!lastFinalTextContent &&
-      c === lastFinalTextContent &&
+      !!lastTextContent &&
+      c === lastTextContent &&
       c.$type === MessageContentType.text;
 
     return (
@@ -449,31 +451,33 @@ const ResponseMessage = (props: Props) => {
         sourceElement={sourceImageElement}
       />
 
-      {/* 执行过程中的自言自语，保持可见 */}
-      {activity.selfTalk.map((entry, index) =>
-        renderTextEntry(entry, `self-talk-${entry.content.i || index}`),
-      )}
+      {/* 按原始顺序交替显示自言自语与执行摘要 */}
+      {activity.blocks.map((block, blockIndex) => {
+        if (block.kind === 'text') {
+          return renderTextEntry(block.entry, block.key);
+        }
 
-      {/* 思考 + 工具调用折叠为执行过程摘要 */}
-      {activity.hasWork && (
-        <ToolActivityGroup
-          activity={activity}
-          messageId={messageId}
-          messageStatus={messageStatus}
-          chatStatus={chatStatus}
-          showPerStepActions={showPerStepActions}
-          chatId={chatId}
-          chatShareId={chatShareId}
-          imageGallery={previewGalleryImages}
-          onImageClick={handleImageClick}
-          forceExpanded={message.displayType === 'Raw'}
-        />
-      )}
-
-      {/* 最终回复 */}
-      {activity.finalText.map((entry, index) =>
-        renderTextEntry(entry, `final-text-${entry.content.i || index}`),
-      )}
+        const isLastBlock = blockIndex === activity.blocks.length - 1;
+        return (
+          <ToolActivityGroup
+            key={block.key}
+            segment={block.segment}
+            isRunning={isChatting(messageStatus) && isLastBlock}
+            messageFailed={
+              messageStatus === ChatSpanStatus.Failed && isLastBlock
+            }
+            messageId={messageId}
+            messageStatus={messageStatus}
+            chatStatus={chatStatus}
+            showPerStepActions={showPerStepActions}
+            chatId={chatId}
+            chatShareId={chatShareId}
+            imageGallery={previewGalleryImages}
+            onImageClick={handleImageClick}
+            forceExpanded={message.displayType === 'Raw'}
+          />
+        );
+      })}
 
       {/* 交付文件/其他可见文件 */}
       {activity.files.length > 0 && (
