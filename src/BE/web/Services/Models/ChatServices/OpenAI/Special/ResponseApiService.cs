@@ -17,7 +17,7 @@ using ChatTokenUsage = Chats.BE.Services.Models.Dtos.ChatTokenUsage;
 
 namespace Chats.BE.Services.Models.ChatServices.OpenAI.Special;
 
-public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<ResponseApiService> logger) : ChatService
+public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<ResponseApiService> logger, ResponseWebSocketTraceRecorder? traceRecorder = null) : ChatService
 {
     private static readonly TimeSpan WebSocketConnectTimeout = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan WebSocketUnsupportedBackoff = TimeSpan.FromSeconds(1800);
@@ -419,7 +419,8 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
     private static async IAsyncEnumerable<ChatSegment> ProcessResponseEvents(
         IAsyncEnumerable<string> eventPayloads,
         Action<string>? onTerminalResponseId,
-        [EnumeratorCancellation] CancellationToken cancellationToken)
+        [EnumeratorCancellation] CancellationToken cancellationToken,
+        Action<string>? onTerminalEventPayload = null)
     {
         int fcIndex = 0;
         bool hasTools = false;
@@ -498,6 +499,7 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
             else if (eventType is "response.completed" or "response.incomplete" or "response.failed")
             {
                 terminalEventSeen = true;
+                onTerminalEventPayload?.Invoke(payload);
                 JsonElement? responseEl = json.TryGetProperty("response", out JsonElement respEl) ? respEl : null;
                 JsonElement? usageEl = responseEl?.TryGetProperty("usage", out JsonElement responseUsageEl) == true
                     ? responseUsageEl
@@ -827,14 +829,16 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
         Dictionary<string, string> headers = BuildWebSocketHeaders(model, modelKey);
         string connectionKey = $"{modelKey.ModelKeyId}|{modelKey.Id}|{model.CurrentSnapshot.DeploymentName}|{webSocketUrl}";
         TimeSpan connectTimeout = WebSocketConnectTimeout;
+        using ResponseWebSocketTraceScope? traceScope = traceRecorder?.Begin(webSocketUrl, headers);
 
         IResponseWebSocketTransport transport;
         try
         {
             transport = await session.GetOrOpenAsync(connectionKey, uri, headers, connectTimeout, cancellationToken);
         }
-        catch
+        catch (Exception ex)
         {
+            traceScope?.Fail(ex);
             await session.InvalidateAsync();
             throw;
         }
@@ -846,21 +850,25 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
         logger.LogDebug(
             "Responses WebSocket sending response.create: url={WebSocketUrl}, model={DeploymentName}, incremental={Incremental}, previousResponseId={PreviousResponseId}, inputItems={InputItems}",
             webSocketUrl, model.CurrentSnapshot.DeploymentName, incremental, session.PreviousResponseId, inputItems);
+        traceScope?.SetRequestBody(payload);
         try
         {
             await transport.SendTextAsync(payload, cancellationToken);
         }
-        catch
+        catch (Exception ex)
         {
+            traceScope?.Fail(ex);
             await session.InvalidateAsync();
             throw;
         }
 
         string? completedResponseId = null;
+        string? terminalEventPayload = null;
         await using (IAsyncEnumerator<ChatSegment> enumerator = ProcessResponseEvents(
             ReadWebSocketEventData(transport, cancellationToken),
             responseId => completedResponseId = responseId,
-            cancellationToken).GetAsyncEnumerator(cancellationToken))
+            cancellationToken,
+            payload => terminalEventPayload = payload).GetAsyncEnumerator(cancellationToken))
         {
             while (true)
             {
@@ -869,8 +877,9 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
                 {
                     hasNext = await enumerator.MoveNextAsync();
                 }
-                catch
+                catch (Exception ex)
                 {
+                    traceScope?.Fail(ex, terminalEventPayload);
                     await session.InvalidateAsync();
                     throw;
                 }
@@ -888,9 +897,11 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
         {
             session.OnResponseCompleted(completedResponseId, request.Messages.Count);
             logger.LogDebug("Responses WebSocket completed response {ResponseId}", completedResponseId);
+            traceScope?.Complete(terminalEventPayload);
         }
         else
         {
+            traceScope?.Fail(new CustomChatServiceException(DBFinishReason.UpstreamError, "Responses WebSocket stream ended without a terminal response."), terminalEventPayload);
             await session.InvalidateAsync();
         }
     }
