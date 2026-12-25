@@ -23,6 +23,7 @@ using Chats.BE.Services.Keycloak;
 using Chats.BE.Services.RequestTracing;
 using Chats.BE.Services.TitleSummary;
 using Chats.BE.Services.Mcp;
+using Chats.BE.Services.ProviderFiles;
 
 namespace Chats.BE;
 
@@ -147,6 +148,7 @@ public class Program
         builder.Services.AddHostedService<RequestTracePersistService>();
         builder.Services.AddHostedService<RequestTraceScheduledDeleteService>();
         builder.Services.Configure<ChatOptions>(builder.Configuration.GetSection("Chat"));
+        builder.Services.AddProviderFiles(builder.Configuration);
 
         builder.Services.AddUrlEncryption();
         builder.Services.AddHttpContextAccessor();
