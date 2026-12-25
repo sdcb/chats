@@ -47,3 +47,20 @@ BEGIN
     PRINT N'    -> dbo.ModelSnapshot.SupportsWebSockets 已存在，跳过';
 END
 GO
+
+-- Provider Files API per-model-key opt-in (default false; enable per model key in admin).
+IF OBJECT_ID(N'dbo.ModelKeySnapshot', N'U') IS NULL
+BEGIN
+    THROW 51801, N'[ModelKeySnapshot] dbo.ModelKeySnapshot 不存在，无法迁移', 1;
+END
+IF COL_LENGTH(N'dbo.ModelKeySnapshot', N'SupportsFilesApi') IS NULL
+BEGIN
+    PRINT N'[ModelKeySnapshot] 新增 SupportsFilesApi 列';
+    ALTER TABLE dbo.ModelKeySnapshot ADD SupportsFilesApi BIT NOT NULL CONSTRAINT DF_ModelKeySnapshot_SupportsFilesApi DEFAULT (0);
+    PRINT N'    -> 已新增 dbo.ModelKeySnapshot.SupportsFilesApi（默认 false）';
+END
+ELSE
+BEGIN
+    PRINT N'    -> dbo.ModelKeySnapshot.SupportsFilesApi 已存在，跳过';
+END
+GO

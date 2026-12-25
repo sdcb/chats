@@ -34,6 +34,8 @@ public partial class ModelKeySnapshot
     [Unicode(false)]
     public string? CustomBody { get; set; }
 
+    public bool SupportsFilesApi { get; set; }
+
     public DateTime CreatedAt { get; set; }
 
     [InverseProperty("CurrentSnapshot")]

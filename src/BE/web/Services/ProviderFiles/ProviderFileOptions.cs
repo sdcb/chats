@@ -11,11 +11,7 @@ public sealed class ProviderFileOptions
     /// <summary>Global switch. When false all requests keep the inline (base64/URL) behaviour.</summary>
     public bool Enabled { get; set; } = true;
 
-    /// <summary>Model key ids for which provider file ids must never be used.</summary>
-    public short[] DisabledModelKeyIds { get; set; } = [];
-
-    /// <summary>Model provider ids (DBModelProvider) for which provider file ids must never be used.</summary>
-    public short[] DisabledProviderIds { get; set; } = [];
+    // Per-key opt-in is ModelKeySnapshot.SupportsFilesApi (admin checkbox), not configuration.
 
     /// <summary>
     /// Lifetime requested from OpenAI-compatible Files APIs (expires_after). 0 or negative = keep permanently.

@@ -724,6 +724,8 @@
   "API Type": "API 类型",
   "Use Async API": "使用异步 API",
   "Supports WebSockets": "支持 WebSockets",
+  "Supports Files API": "支持 Files API",
+  "Uploads images to the provider Files API (OpenAI/Azure/DeepSeek/Anthropic) and references them by file id instead of resending base64 content. Falls back to inline content automatically when the provider rejects the Files API.": "将图片上传到服务商的 Files API（OpenAI/Azure/DeepSeek/Anthropic），请求时通过 file_id 引用，避免每次重复发送 base64 内容；服务商不支持 Files API 时自动回退到内联内容。",
   "Reuses one Responses API WebSocket connection across tool-call steps within a turn, sending only incremental input with previous_response_id. Falls back to HTTP SSE automatically when WebSocket is not supported.": "在同一个对话轮次内复用一条 Responses API WebSocket 连接处理多个工具调用步骤，后续步骤只发送增量输入和 previous_response_id；上游不支持 WebSocket 时自动回退到 HTTP SSE。",
   "Designed for heavy reasoning models (e.g., gpt-5-pro) to prevent gateway timeouts. It sends a request and polls for status, avoiding long-held connections. Note that this increases first-token latency. Enable only if necessary.": "专为重推理模型（如 gpt-5-pro）设计，用于防止网关超时。它发送请求后通过轮询检查状态，避免长时间占用连接。注意这会增加首 Token 延迟。仅在必要时启用。",
   "Allow Vision": "允许视觉识别",

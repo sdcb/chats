@@ -31,6 +31,7 @@ public class ModelKeysController(ChatsDB db) : ControllerBase
                 Secret = x.CurrentSnapshot.Secret,
                 CustomHeaders = x.CurrentSnapshot.CustomHeaders,
                 CustomBody = x.CurrentSnapshot.CustomBody,
+                SupportsFilesApi = x.CurrentSnapshot.SupportsFilesApi,
                 CreatedAt = x.CreatedAt,
                 EnabledModelCount = db.Models.Count(m => m.Enabled && m.CurrentSnapshot.ModelKeyId == x.Id),
                 TotalModelCount = db.Models.Count(m => m.CurrentSnapshot.ModelKeyId == x.Id)
@@ -78,7 +79,8 @@ public class ModelKeysController(ChatsDB db) : ControllerBase
             || modelKey.CurrentSnapshot.Host != request.Host
             || modelKey.CurrentSnapshot.Secret != secret
             || modelKey.CurrentSnapshot.CustomHeaders != request.CustomHeaders
-            || modelKey.CurrentSnapshot.CustomBody != request.CustomBody)
+            || modelKey.CurrentSnapshot.CustomBody != request.CustomBody
+            || modelKey.CurrentSnapshot.SupportsFilesApi != request.SupportsFilesApi)
         {
             DateTime now = DateTime.UtcNow;
             modelKey.CurrentSnapshot = new ModelKeySnapshot
@@ -90,6 +92,7 @@ public class ModelKeysController(ChatsDB db) : ControllerBase
                 Secret = secret,
                 CustomHeaders = request.CustomHeaders,
                 CustomBody = request.CustomBody,
+                SupportsFilesApi = request.SupportsFilesApi,
                 CreatedAt = now,
             };
             modelKey.UpdatedAt = now;
@@ -169,6 +172,7 @@ public class ModelKeysController(ChatsDB db) : ControllerBase
                 Secret = request.Secret,
                 CustomHeaders = request.CustomHeaders,
                 CustomBody = request.CustomBody,
+                SupportsFilesApi = request.SupportsFilesApi,
                 CreatedAt = now,
             },
         };

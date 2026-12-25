@@ -470,6 +470,7 @@ export class GetModelKeysResult {
   secret: string | null;
   customHeaders: string | null;
   customBody: string | null;
+  supportsFilesApi: boolean;
   createdAt: string;
 
   constructor(dto: any) {
@@ -482,6 +483,7 @@ export class GetModelKeysResult {
     this.secret = dto.secret;
     this.customHeaders = dto.customHeaders;
     this.customBody = dto.customBody;
+    this.supportsFilesApi = dto.supportsFilesApi ?? false;
     this.createdAt = dto.createdAt;
   }
 
@@ -510,6 +512,7 @@ export interface PostModelKeysParams {
   secret: string | null;
   customHeaders: string | null;
   customBody: string | null;
+  supportsFilesApi: boolean;
 }
 
 export interface PostPromptParams {
