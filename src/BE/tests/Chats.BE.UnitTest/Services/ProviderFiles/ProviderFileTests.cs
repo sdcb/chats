@@ -111,7 +111,7 @@ public sealed class ProviderFileTests
         return new Harness { Service = service, Http = http, Time = time, Provider = sp };
     }
 
-    private static ModelKeySnapshot Key(DBModelProvider provider, string? host = null, short keyId = 7) => new()
+    private static ModelKeySnapshot Key(DBModelProvider provider, string? host = null, short keyId = 7, bool supportsFilesApi = true) => new()
     {
         Id = 70,
         ModelKeyId = keyId,
@@ -119,6 +119,7 @@ public sealed class ProviderFileTests
         Secret = "secret-value",
         Host = host,
         ModelProviderId = (short)provider,
+        SupportsFilesApi = supportsFilesApi,
     };
 
     private static DBFile PngFile(int id = 42) => new()
@@ -310,13 +311,23 @@ public sealed class ProviderFileTests
     }
 
     [Fact]
-    public void ResolveTarget_HonoursConfigSwitches()
+    public void ResolveTarget_HonoursModelKeySwitchAndGlobalConfig()
     {
-        ModelKeySnapshot key = Key(DBModelProvider.DeepSeek);
-        Assert.Null(CreateHarness(options: new ProviderFileOptions { Enabled = false }).Service.ResolveTarget(key, DBApiType.AnthropicMessages));
-        Assert.Null(CreateHarness(options: new ProviderFileOptions { DisabledModelKeyIds = [7] }).Service.ResolveTarget(key, DBApiType.AnthropicMessages));
-        Assert.Null(CreateHarness(options: new ProviderFileOptions { DisabledProviderIds = [(short)DBModelProvider.DeepSeek] }).Service.ResolveTarget(key, DBApiType.AnthropicMessages));
-        Assert.NotNull(CreateHarness().Service.ResolveTarget(key, DBApiType.AnthropicMessages));
+        ModelKeySnapshot enabledKey = Key(DBModelProvider.DeepSeek);
+        ModelKeySnapshot disabledKey = Key(DBModelProvider.DeepSeek, supportsFilesApi: false);
+
+        Assert.Null(CreateHarness(options: new ProviderFileOptions { Enabled = false }).Service.ResolveTarget(enabledKey, DBApiType.AnthropicMessages));
+        Assert.Null(CreateHarness().Service.ResolveTarget(disabledKey, DBApiType.AnthropicMessages));
+        Assert.NotNull(CreateHarness().Service.ResolveTarget(enabledKey, DBApiType.AnthropicMessages));
+        Assert.NotNull(CreateHarness().Service.ResolveTarget(Key(DBModelProvider.AzureAIFoundry), DBApiType.OpenAIResponse));
+    }
+
+    [Fact]
+    public void ResolveTarget_UnsupportedProviderStillReturnsNullEvenWhenKeyEnablesIt()
+    {
+        ModelKeySnapshot key = Key(DBModelProvider.Ollama);
+
+        Assert.Null(CreateHarness().Service.ResolveTarget(key, DBApiType.OpenAIChatCompletion));
     }
 
     [Fact]

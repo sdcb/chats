@@ -39,8 +39,7 @@ public class ProviderFileService(
     {
         ProviderFileOptions opt = Options;
         if (!opt.Enabled
-            || opt.DisabledModelKeyIds.Contains(modelKey.ModelKeyId)
-            || opt.DisabledProviderIds.Contains(modelKey.ModelProviderId)
+            || !modelKey.SupportsFilesApi
             || string.IsNullOrEmpty(modelKey.Secret))
         {
             return null;

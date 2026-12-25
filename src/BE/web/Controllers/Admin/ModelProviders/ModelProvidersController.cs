@@ -61,6 +61,7 @@ public class ModelProvidersController(ChatsDB db) : ControllerBase
                 Secret = x.CurrentSnapshot.Secret,
                 CustomHeaders = x.CurrentSnapshot.CustomHeaders,
                 CustomBody = x.CurrentSnapshot.CustomBody,
+                SupportsFilesApi = x.CurrentSnapshot.SupportsFilesApi,
                 CreatedAt = x.CreatedAt,
                 EnabledModelCount = db.Models.Count(m => m.Enabled && m.CurrentSnapshot.ModelKeyId == x.Id),
                 TotalModelCount = db.Models.Count(m => m.CurrentSnapshot.ModelKeyId == x.Id)

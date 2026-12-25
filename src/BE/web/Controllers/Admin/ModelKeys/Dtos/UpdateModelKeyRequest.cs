@@ -24,4 +24,7 @@ public record UpdateModelKeyRequest
     [JsonPropertyName("customBody")]
     [ValidateCustomBodyPatch]
     public string? CustomBody { get; init; }
+
+    [JsonPropertyName("supportsFilesApi")]
+    public required bool SupportsFilesApi { get; init; }
 }
