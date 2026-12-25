@@ -28,7 +28,7 @@ Sdcb Chats 是一个强大且灵活的大语言模型前端，支持 22+ 主流 
 - 🖼️ 图像处理：新增 WebP 支持，图像头解析迁移到 Sdcb.SimdCodecs 2.0.0
 - ⬆️ 升级提示：使用框架依赖版（`chats.zip`）需将 ASP.NET Core 运行时升级到 10.0.14 或更高；从 1.16 及更早版本升级时，SQL Server 和 SQLite 部署仍需运行 `1.17.0` 数据库迁移脚本
 
-👉 [查看 1.17.1 发布说明](./doc/zh-CN/release-notes/1.17.1.md) · [查看全部版本](./doc/zh-CN/release-notes/README.md)
+👉 [查看 1.17.2 发布说明](./doc/zh-CN/release-notes/1.17.2.md) · [查看全部版本](./doc/zh-CN/release-notes/README.md)
 
 ## 快速开始
 

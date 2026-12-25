@@ -28,7 +28,7 @@ Sdcb Chats is a powerful and flexible frontend for large language models, suppor
 - 🖼️ Image processing: adds WebP support and migrates image header parsing to Sdcb.SimdCodecs 2.0.0
 - ⬆️ Upgrade notes: users of the framework-dependent package (`chats.zip`) must upgrade the ASP.NET Core runtime to 10.0.14 or later; when upgrading from 1.16 or earlier, SQL Server and SQLite deployments must still run the `1.17.0` database migration
 
-👉 [View 1.17.1 Release Notes](./doc/en-US/release-notes/1.17.1.md) · [View All Releases](./doc/en-US/release-notes/README.md)
+👉 [View 1.17.2 Release Notes](./doc/en-US/release-notes/1.17.2.md) · [View All Releases](./doc/en-US/release-notes/README.md)
 
 ## Quick Start
 
