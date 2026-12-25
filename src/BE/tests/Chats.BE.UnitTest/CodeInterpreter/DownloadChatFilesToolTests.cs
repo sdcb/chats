@@ -1,4 +1,3 @@
-
 using Chats.BE.Infrastructure.Functional;
 using Chats.BE.Services.CodeInterpreter;
 using Chats.BE.Services.FileServices;
@@ -17,8 +16,6 @@ namespace Chats.BE.UnitTest.CodeInterpreter;
 
 public sealed class DownloadChatFilesToolTests
 {
-
-
     private sealed class FakeFileServiceFactory(IReadOnlyDictionary<string, byte[]> blobs) : IFileServiceFactory
     {
         public IFileService Create(FileService dbfs) => new InMemoryFileService(blobs);
@@ -45,8 +42,6 @@ public sealed class DownloadChatFilesToolTests
         public Task<bool> Delete(string storageKey, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
     }
-
-
 
     private sealed class ThrowingUrlEncryptionService : IUrlEncryptionService
     {
@@ -95,20 +90,14 @@ public sealed class DownloadChatFilesToolTests
             DbSession = session,
             ShellPrefix = ["/bin/sh", "-lc"],
             UsedInThisTurn = false,
-            ArtifactsSnapshot = new Dictionary<string, FileEntry>(StringComparer.Ordinal),
-            SnapshotTaken = true,
         };
 
         return ctx;
     }
 
-    [Fact]
-    public async Task DownloadChatFiles_ShouldOnlyListAndUploadMatchedFiles()
+    private static FileService CreateLocalFileService()
     {
-        string dbName = Guid.NewGuid().ToString();
-        using ServiceProvider sp = CreateServiceProvider(dbName);
-
-        FileService localFs = new()
+        return new FileService
         {
             Id = 1,
             FileServiceTypeId = (byte)DBFileServiceType.Local,
@@ -118,25 +107,17 @@ public sealed class DownloadChatFilesToolTests
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
+    }
 
-        byte[] zipBytes = [0x50, 0x4B, 0x03, 0x04, 0x00];
-        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D];
-
-        string zipStorageKey = "maze_game.zip";
-        string pngStorageKey = "maze.png";
-        Dictionary<string, byte[]> blobs = new(StringComparer.Ordinal)
+    private static DBFile CreateDbFile(int id, string fileName, string storageKey, byte[] bytes, FileService localFs)
+    {
+        return new DBFile
         {
-            [zipStorageKey] = zipBytes,
-            [pngStorageKey] = pngBytes,
-        };
-
-        DBFile zip = new()
-        {
-            Id = 1,
-            FileName = "maze_game.zip",
-            StorageKey = zipStorageKey,
-            Size = zipBytes.Length,
-            MediaType = "application/zip",
+            Id = id,
+            FileName = fileName,
+            StorageKey = storageKey,
+            Size = bytes.Length,
+            MediaType = "application/octet-stream",
             FileServiceId = localFs.Id,
             FileService = localFs,
             ClientInfoId = 1,
@@ -145,36 +126,22 @@ public sealed class DownloadChatFilesToolTests
             ClientInfo = null!,
             CreateUser = null!,
         };
+    }
 
-        DBFile png = new()
-        {
-            Id = 2,
-            FileName = "maze.png",
-            StorageKey = pngStorageKey,
-            Size = pngBytes.Length,
-            MediaType = "image/png",
-            FileServiceId = localFs.Id,
-            FileService = localFs,
-            ClientInfoId = 1,
-            CreateUserId = 1,
-            CreatedAt = DateTime.UtcNow,
-            ClientInfo = null!,
-            CreateUser = null!,
-        };
-
-        Step step = new()
+    private static Step CreateFileStep(params DBFile[] files)
+    {
+        return new Step
         {
             TurnId = 1,
-            ChatRoleId = 1,
+            ChatRoleId = (byte)DBChatRole.User,
             CreatedAt = DateTime.UtcNow,
             Turn = new ChatTurn { Id = 1, ChatId = 1, Chat = null! },
-            StepContents = new List<StepContent>
-                {
-                    StepContent.FromFile(png),
-                    StepContent.FromFile(zip),
-                }
+            StepContents = [.. files.Select(x => StepContent.FromFile(x))],
         };
+    }
 
+    private static async Task<ChatDockerSession> CreateSessionAsync(ServiceProvider sp)
+    {
         DateTime now = DateTime.UtcNow;
         ChatDockerSession session = new()
         {
@@ -189,26 +156,142 @@ public sealed class DownloadChatFilesToolTests
             ExpiresAt = now.AddMinutes(10),
         };
 
-        using (IServiceScope scope = sp.CreateScope())
-        {
-            ChatsDB db = scope.ServiceProvider.GetRequiredService<ChatsDB>();
-            db.ChatDockerSessions.Add(session);
-            await db.SaveChangesAsync();
-        }
+        using IServiceScope scope = sp.CreateScope();
+        ChatsDB db = scope.ServiceProvider.GetRequiredService<ChatsDB>();
+        db.ChatDockerSessions.Add(session);
+        await db.SaveChangesAsync();
+        return session;
+    }
 
+    [Fact]
+    public async Task DownloadChatFiles_ShouldOnlyListAndUploadMatchedFiles()
+    {
+        string dbName = Guid.NewGuid().ToString();
+        using ServiceProvider sp = CreateServiceProvider(dbName);
+
+        FileService localFs = CreateLocalFileService();
+        byte[] zipBytes = [0x50, 0x4B, 0x03, 0x04, 0x00];
+        byte[] pngBytes = [0x89, 0x50, 0x4E, 0x47, 0x0D];
+
+        Dictionary<string, byte[]> blobs = new(StringComparer.Ordinal)
+        {
+            ["maze_game.zip"] = zipBytes,
+            ["maze.png"] = pngBytes,
+        };
+
+        DBFile zip = CreateDbFile(1, "maze_game.zip", "maze_game.zip", zipBytes, localFs);
+        DBFile png = CreateDbFile(2, "maze.png", "maze.png", pngBytes, localFs);
+        Step step = CreateFileStep(png, zip);
+
+        ChatDockerSession session = await CreateSessionAsync(sp);
         FakeDockerService docker = new();
         CodeInterpreterExecutor exec = CreateExecutor(sp, docker, blobs, new CodePodConfig { WorkDir = "/workspace" });
         CodeInterpreterExecutor.TurnContext ctx = CreateCtx(session, [step]);
 
-        Result<string> done = await exec.DownloadChatFiles(ctx, session.Label, ["maze_game.zip"], CancellationToken.None);
+        Result<string> done = await exec.DownloadChatFiles(
+            ctx,
+            session.Label,
+            ["maze_game.zip"],
+            overwrite: false,
+            cancellationToken: CancellationToken.None);
 
         Assert.True(done.IsSuccess);
         Assert.Contains("maze_game.zip", done.Value);
+        Assert.Contains("type: application/octet-stream", done.Value);
         Assert.DoesNotContain("maze.png", done.Value);
 
         Assert.Single(docker.Uploads);
         Assert.Equal("container-1", docker.Uploads[0].ContainerId);
         Assert.Equal("/workspace/maze_game.zip", docker.Uploads[0].Path);
         Assert.Equal(zipBytes, docker.Uploads[0].Content);
+    }
+
+    [Fact]
+    public async Task DownloadChatFiles_ShouldSkipExistingFile_UnlessOverwriteIsTrue()
+    {
+        string dbName = Guid.NewGuid().ToString();
+        using ServiceProvider sp = CreateServiceProvider(dbName);
+
+        FileService localFs = CreateLocalFileService();
+        byte[] zipBytes = [0x50, 0x4B, 0x03, 0x04, 0x00];
+        byte[] existingBytes = [0x01, 0x02, 0x03];
+        Dictionary<string, byte[]> blobs = new(StringComparer.Ordinal)
+        {
+            ["maze_game.zip"] = zipBytes,
+        };
+        DBFile zip = CreateDbFile(1, "maze_game.zip", "maze_game.zip", zipBytes, localFs);
+        Step step = CreateFileStep(zip);
+
+        ChatDockerSession session = await CreateSessionAsync(sp);
+        FakeDockerService docker = new();
+        docker.AddFile(session.ContainerId, "/workspace/maze_game.zip", existingBytes);
+        CodeInterpreterExecutor exec = CreateExecutor(sp, docker, blobs, new CodePodConfig { WorkDir = "/workspace" });
+        CodeInterpreterExecutor.TurnContext ctx = CreateCtx(session, [step]);
+
+        Result<string> skipped = await exec.DownloadChatFiles(
+            ctx,
+            session.Label,
+            ["maze_game.zip"],
+            overwrite: false,
+            cancellationToken: CancellationToken.None);
+
+        Assert.True(skipped.IsSuccess);
+        Assert.Contains("Already present (skipped; pass overwrite=true to replace):", skipped.Value);
+        Assert.Contains("maze_game.zip", skipped.Value);
+        Assert.Empty(docker.Uploads);
+
+        Result<string> overwritten = await exec.DownloadChatFiles(
+            ctx,
+            session.Label,
+            ["maze_game.zip"],
+            overwrite: true,
+            cancellationToken: CancellationToken.None);
+
+        Assert.True(overwritten.IsSuccess);
+        Assert.Contains("Downloaded:", overwritten.Value);
+        Assert.DoesNotContain("Already present", overwritten.Value);
+        Assert.Single(docker.Uploads);
+        Assert.Equal(zipBytes, docker.Uploads[0].Content);
+    }
+
+    [Fact]
+    public async Task DownloadChatFiles_ShouldReportDownloadedAndSkippedTogether()
+    {
+        string dbName = Guid.NewGuid().ToString();
+        using ServiceProvider sp = CreateServiceProvider(dbName);
+
+        FileService localFs = CreateLocalFileService();
+        byte[] aBytes = "new-a"u8.ToArray();
+        byte[] bBytes = "new-b"u8.ToArray();
+        Dictionary<string, byte[]> blobs = new(StringComparer.Ordinal)
+        {
+            ["a.txt"] = aBytes,
+            ["b.txt"] = bBytes,
+        };
+        DBFile a = CreateDbFile(1, "a.txt", "a.txt", aBytes, localFs);
+        DBFile b = CreateDbFile(2, "b.txt", "b.txt", bBytes, localFs);
+        Step step = CreateFileStep(a, b);
+
+        ChatDockerSession session = await CreateSessionAsync(sp);
+        FakeDockerService docker = new();
+        docker.AddFile(session.ContainerId, "/workspace/a.txt", "old-a"u8.ToArray());
+        CodeInterpreterExecutor exec = CreateExecutor(sp, docker, blobs, new CodePodConfig { WorkDir = "/workspace" });
+        CodeInterpreterExecutor.TurnContext ctx = CreateCtx(session, [step]);
+
+        Result<string> result = await exec.DownloadChatFiles(
+            ctx,
+            session.Label,
+            ["*.txt"],
+            overwrite: false,
+            cancellationToken: CancellationToken.None);
+
+        Assert.True(result.IsSuccess);
+        Assert.Contains("Downloaded:", result.Value);
+        Assert.Contains("b.txt", result.Value);
+        Assert.Contains("Already present (skipped; pass overwrite=true to replace):", result.Value);
+        Assert.Contains("a.txt", result.Value);
+        Assert.Single(docker.Uploads);
+        Assert.Equal("/workspace/b.txt", docker.Uploads[0].Path);
+        Assert.Equal(bBytes, docker.Uploads[0].Content);
     }
 }

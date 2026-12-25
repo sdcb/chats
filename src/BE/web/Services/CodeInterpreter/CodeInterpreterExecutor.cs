@@ -5,6 +5,7 @@ using Chats.BE.Services.FileServices;
 using Chats.BE.Services.Models.ChatServices.OpenAI;
 using Chats.BE.Services.Models.Neutral;
 using Chats.DB;
+using Chats.DB.Enums;
 using Chats.DockerInterface;
 using Chats.DockerInterface.Models;
 using Microsoft.AspNetCore.StaticFiles;
@@ -29,7 +30,10 @@ public sealed class CodeInterpreterExecutor(
     ILogger<CodeInterpreterExecutor> logger)
 {
     private static readonly AttributedToolRegistry _toolRegistry = new(typeof(CodeInterpreterExecutor));
+    internal const string DeliverFileToolName = "deliver_file";
     internal const string ViewImageToolName = "view_image";
+    internal const int MaxGeneratedFilesInContext = 20;
+    private const string DeliverFileDescription = "Deliver an existing file from a docker session to the user as a downloadable chat attachment. ALWAYS use this tool when the user should receive or download a file; do not copy files to a special directory. One call delivers one explicit file; call again for each file or package multiple files into a single archive first.";
     private const string ViewImageDescription = "Attach an image file from the docker session so a vision model can inspect it.";
 
     private readonly IDockerService _docker = docker;
@@ -41,6 +45,8 @@ public sealed class CodeInterpreterExecutor(
     private readonly ILogger<CodeInterpreterExecutor> _logger = logger;
 
     public sealed record PendingFileArtifact(string SourcePath, string FileName, string ContentType, byte[] Bytes);
+    internal enum CloudFileOrigin { UserUploaded, Generated }
+    internal sealed record CloudFileEntry(DBFile File, CloudFileOrigin Origin);
 
     public static readonly string[] ToolNames = _toolRegistry.ToolNames.ToArray();
 
@@ -161,7 +167,7 @@ public sealed class CodeInterpreterExecutor(
 
         sb.AppendLine("You have access to sandboxed code interpreter environments.");
         sb.AppendLine($"- Working directory: {codePodConfig.Value.WorkDir}");
-        sb.AppendLine($"- Artifacts directory: {codePodConfig.Value.WorkDir}/{codePodConfig.Value.ArtifactsDir}, MUST copy to this folder so user can download it!");
+        sb.AppendLine("- Use deliver_file to deliver an existing file from a session to the user as a downloadable chat attachment; do not rely on any special directory.");
         sb.AppendLine("- Call create_docker_session to get a sessionId.");
 
         return NeutralSystemMessage.FromText(sb.ToString());
@@ -169,21 +175,15 @@ public sealed class CodeInterpreterExecutor(
 
     public string? BuildCloudFilesContextPrefix(IEnumerable<Step> messageSteps)
     {
-        List<DBFile> cloudFiles = CollectCloudFiles(messageSteps);
-
-        if (cloudFiles.Count == 0)
+        List<CloudFileEntry> entries = CollectCloudFileEntries(messageSteps);
+        if (entries.Count == 0)
         {
             return null;
         }
 
         StringBuilder sb = new();
-        sb.AppendLine("[Cloud Files Available]");
-        foreach (DBFile file in cloudFiles)
-        {
-            sb.AppendLine($"- {ToAIModelReadable(file)}");
-        }
-        sb.AppendLine("Use download_chat_files with wildcard patterns matching the file names above.");
-        return sb.ToString();
+        AppendCloudFileSections(sb, entries);
+        return sb.ToString().TrimEnd();
     }
 
     public string? BuildCodeInterpreterContextPrefix(IEnumerable<ChatTurn> messageTurns)
@@ -191,7 +191,7 @@ public sealed class CodeInterpreterExecutor(
 
     internal static string? BuildCodeInterpreterContextPrefix(IEnumerable<ChatTurn> messageTurns, DateTime utcNow)
     {
-        List<DBFile> cloudFiles = CollectCloudFiles(messageTurns.SelectMany(t => t.Steps));
+        List<CloudFileEntry> cloudFiles = CollectCloudFileEntries(messageTurns.SelectMany(t => t.Steps));
         List<ChatDockerSession> activeSessions = CollectActiveSessions(messageTurns, utcNow);
 
         if (cloudFiles.Count == 0 && activeSessions.Count == 0)
@@ -203,12 +203,7 @@ public sealed class CodeInterpreterExecutor(
 
         if (cloudFiles.Count > 0)
         {
-            sb.AppendLine("[Cloud Files Available]");
-            foreach (DBFile file in cloudFiles)
-            {
-                sb.AppendLine($"- {ToAIModelReadable(file)}");
-            }
-            sb.AppendLine("Use download_chat_files with wildcard patterns matching the file names above.");
+            AppendCloudFileSections(sb, cloudFiles);
             sb.AppendLine();
         }
 
@@ -225,18 +220,62 @@ public sealed class CodeInterpreterExecutor(
         return sb.ToString().TrimEnd();
     }
 
+    private static void AppendCloudFileSections(StringBuilder sb, IReadOnlyList<CloudFileEntry> entries)
+    {
+        List<DBFile> userFiles = [.. entries
+            .Where(x => x.Origin == CloudFileOrigin.UserUploaded)
+            .Select(x => x.File)];
+        List<DBFile> generatedFiles = [.. entries
+            .Where(x => x.Origin == CloudFileOrigin.Generated)
+            .Select(x => x.File)];
+
+        if (userFiles.Count > 0)
+        {
+            sb.AppendLine("[User Uploaded Files]");
+            foreach (DBFile file in userFiles)
+            {
+                sb.AppendLine($"- {ToAIModelReadable(file)}");
+            }
+            sb.AppendLine("Use download_chat_files when you need one of these files in the sandbox. Check the active session first; if the file already exists there, do not download it again unless you intentionally want to replace it (overwrite=true).");
+        }
+
+        if (generatedFiles.Count > 0)
+        {
+            if (userFiles.Count > 0)
+            {
+                sb.AppendLine();
+            }
+
+            int omitted = Math.Max(0, generatedFiles.Count - MaxGeneratedFilesInContext);
+            IEnumerable<DBFile> visibleGeneratedFiles = omitted > 0
+                ? generatedFiles.TakeLast(MaxGeneratedFilesInContext)
+                : generatedFiles;
+
+            sb.AppendLine("[Generated Files]");
+            foreach (DBFile file in visibleGeneratedFiles)
+            {
+                sb.AppendLine($"- {file.FileName}");
+            }
+            if (omitted > 0)
+            {
+                sb.AppendLine($"({omitted} older generated files omitted.)");
+            }
+            sb.AppendLine("Outputs from earlier assistant/tool steps. If an active session exists, they may already be in the sandbox; download them only when you need to modify or recover them.");
+        }
+    }
+
     static string ToAIModelReadable(DBFile file)
     {
-        return $"{file.FileName} (size:{HumanizeFileSize(file.Size)}{ImageRelated(file)})";
-
-        static string ImageRelated(DBFile file)
+        List<string> details = [$"size: {HumanizeFileSize(file.Size)}"];
+        if (!string.IsNullOrWhiteSpace(file.MediaType))
         {
-            if (file.FileImageInfo != null)
-            {
-                return $", resolution: {file.FileImageInfo.Width}x{file.FileImageInfo.Height}";
-            }
-            return "";
+            details.Add($"type: {file.MediaType}");
         }
+        if (file.FileImageInfo != null)
+        {
+            details.Add($"resolution: {file.FileImageInfo.Width}x{file.FileImageInfo.Height}");
+        }
+        return $"{file.FileName} ({string.Join(", ", details)})";
     }
 
     internal static string HumanizeFileSize(long fileSize)
@@ -263,12 +302,11 @@ public sealed class CodeInterpreterExecutor(
         {
             public required ChatDockerSession DbSession { get; init; }
             public required string[] ShellPrefix { get; init; }
-            public Dictionary<string, FileEntry> ArtifactsSnapshot { get; set; } = new(StringComparer.Ordinal);
-            public bool SnapshotTaken { get; set; }
             public bool UsedInThisTurn { get; set; }
             public List<PendingFileArtifact> PendingArtifacts { get; } = [];
-            public HashSet<string> PendingArtifactPaths { get; } = new(StringComparer.Ordinal);
             public long PendingArtifactsBytesThisTurn { get; set; }
+            public int PendingArtifactsCountThisTurn { get; set; }
+            public Dictionary<string, string> ArtifactHashesThisTurn { get; } = new(StringComparer.Ordinal);
         }
     }
 
@@ -491,7 +529,7 @@ public sealed class CodeInterpreterExecutor(
             if (state.PendingArtifacts.Count == 0) continue;
             result.AddRange(state.PendingArtifacts);
             state.PendingArtifacts.Clear();
-            state.PendingArtifactPaths.Clear();
+            // Keep per-turn byte/count/hash tracking so later tool calls can dedupe and enforce limits.
         }
         return result;
     }
@@ -629,12 +667,6 @@ public sealed class CodeInterpreterExecutor(
             UsedInThisTurn = true,
         };
         ctx.SessionsBySessionId[label!] = state;
-
-        if (!state.SnapshotTaken)
-        {
-            state.ArtifactsSnapshot = await SnapshotArtifacts(state.DbSession.ContainerId, cancellationToken);
-            state.SnapshotTaken = true;
-        }
 
         string info = dbSession.AIReableDockerInfo;
         try
@@ -775,7 +807,6 @@ public sealed class CodeInterpreterExecutor(
         string output = CommandExitEventFormatter.FormatForRunCommand(exit);
 
         await TouchSession(state.DbSession.Id, cancellationToken);
-        await SyncArtifactsAfterToolCall(ctx, state, cancellationToken);
 
         yield return new ToolCompletedToolProgressDelta
         {
@@ -807,10 +838,111 @@ public sealed class CodeInterpreterExecutor(
         await _docker.UploadFileAsync(state.DbSession.ContainerId, resolvedPath, bytes, cancellationToken);
         await TouchSession(state.DbSession.Id, cancellationToken);
 
-        await SyncArtifactsAfterToolCall(ctx, state, cancellationToken);
-
         int lineCount = string.IsNullOrEmpty(text) ? 0 : text.Split(["\r\n", "\n"], StringSplitOptions.None).Length;
         return Result.Ok($"Wrote {lineCount} lines to {resolvedPath}");
+    }
+
+    [ToolFunction(DeliverFileDescription)]
+    internal async Task<Result<string>> DeliverFile(
+        TurnContext ctx,
+        [Required]
+        [ToolParam("Session id returned by create_docker_session.")]
+        string sessionId,
+        [Required]
+        [ToolParam("Path of the existing file inside the docker session. Relative paths are resolved under the work directory.")]
+        string path,
+        [ToolParam("Optional display and download file name. Defaults to the source file's base name.")]
+        string? fileName,
+        CancellationToken cancellationToken)
+    {
+        Result<TurnContext.SessionState> ensureResult = await EnsureSession(ctx, sessionId, cancellationToken);
+        if (!ensureResult.IsSuccess)
+        {
+            return Result.Fail<string>(ensureResult.Error!);
+        }
+
+        TurnContext.SessionState state = ensureResult.Value!;
+        state.UsedInThisTurn = true;
+
+        string resolvedPath = ResolveContainerPath(path);
+        string sourceName = Path.GetFileName(resolvedPath);
+        if (string.IsNullOrWhiteSpace(sourceName))
+        {
+            return Result.Fail<string>("deliver_file expects a file path, not a directory.");
+        }
+
+        string displayName = sourceName;
+        if (!string.IsNullOrWhiteSpace(fileName))
+        {
+            displayName = fileName.Trim();
+            if (displayName is "." or ".."
+                || displayName.Contains('/')
+                || displayName.Contains('\\')
+                || displayName.Any(char.IsControl))
+            {
+                return Result.Fail<string>("fileName must be a simple file name without path separators.");
+            }
+        }
+
+        if (displayName.Length > 200)
+        {
+            return Result.Fail<string>("fileName must be 200 characters or fewer.");
+        }
+
+        FileEntry? fileEntry = await TryGetFileEntry(state.DbSession.ContainerId, resolvedPath, cancellationToken);
+        if (fileEntry != null)
+        {
+            if (fileEntry.IsDirectory)
+            {
+                return Result.Fail<string>($"'{sourceName}' is a directory. deliver_file expects a file path.");
+            }
+
+            if (fileEntry.Size <= 0)
+            {
+                return Result.Fail<string>($"'{sourceName}' is empty and cannot be delivered.");
+            }
+
+            if (_options.MaxSingleUploadBytes is long maxSingleUploadBytes && fileEntry.Size > maxSingleUploadBytes)
+            {
+                return Result.Fail<string>($"'{sourceName}' is too large to deliver ({HumanizeFileSize(fileEntry.Size)} > {HumanizeFileSize(maxSingleUploadBytes)}).");
+            }
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = await _docker.DownloadFileAsync(state.DbSession.ContainerId, resolvedPath, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to download file from session {sessionId}: {path}", sessionId, resolvedPath);
+            return Result.Fail<string>($"Failed to read '{sourceName}' from the docker session. Make sure the file exists at {resolvedPath}.");
+        }
+
+        if (bytes.Length == 0)
+        {
+            return Result.Fail<string>($"'{sourceName}' is empty and cannot be delivered.");
+        }
+
+        if (_options.MaxSingleUploadBytes is long maxBytes && bytes.Length > maxBytes)
+        {
+            return Result.Fail<string>($"'{sourceName}' is too large to deliver ({HumanizeFileSize(bytes.Length)} > {HumanizeFileSize(maxBytes)}).");
+        }
+
+        string contentType = GuessContentType(displayName);
+        if (!TryAddPendingArtifact(state, resolvedPath, displayName, contentType, bytes, out bool alreadyAttached, out string? limitError))
+        {
+            return Result.Fail<string>(limitError!);
+        }
+
+        await TouchSession(state.DbSession.Id, cancellationToken);
+
+        if (alreadyAttached)
+        {
+            return Result.Ok($"Already delivered in this turn: {displayName} ({HumanizeFileSize(bytes.Length)}, {contentType}); the same content is already attached.");
+        }
+
+        return Result.Ok($"Delivered to user: {displayName} ({HumanizeFileSize(bytes.Length)}, {contentType}).");
     }
 
     [ToolFunction("Download cloud files (from chat history) into /app")]
@@ -821,7 +953,9 @@ public sealed class CodeInterpreterExecutor(
         [ToolParam("Wildcard patterns matching cloud file names.")]
         [MinLength(1)]
         string[] patterns,
-        CancellationToken cancellationToken)
+        [ToolParam("Overwrite files that already exist in the session. Defaults to false.")]
+        bool overwrite = false,
+        CancellationToken cancellationToken = default)
     {
         Result<TurnContext.SessionState> ensureResult = await EnsureSession(ctx, sessionId, cancellationToken);
         if (!ensureResult.IsSuccess)
@@ -836,10 +970,22 @@ public sealed class CodeInterpreterExecutor(
 
         List<DBFile> cloudFiles = CollectCloudFiles(ctx.MessageSteps);
         List<DBFile> downloaded = [];
+        List<DBFile> skipped = [];
 
         foreach (DBFile file in cloudFiles)
         {
             if (!patternsList.Any(p => WildcardMatcher.IsMatch(p, file.FileName))) continue;
+
+            string targetPath = ResolveContainerPath(file.FileName);
+            if (!overwrite)
+            {
+                FileEntry? existing = await TryGetFileEntry(state.DbSession.ContainerId, targetPath, cancellationToken);
+                if (existing != null)
+                {
+                    skipped.Add(file);
+                    continue;
+                }
+            }
 
             IFileService fs = _fileServiceFactory.Create(file.FileService);
             await using Stream s = await fs.Download(file.StorageKey, cancellationToken);
@@ -847,7 +993,6 @@ public sealed class CodeInterpreterExecutor(
             await s.CopyToAsync(ms, cancellationToken);
             byte[] bytes = ms.ToArray();
 
-            string targetPath = ResolveContainerPath(file.FileName);
             await _docker.UploadFileAsync(state.DbSession.ContainerId, targetPath, bytes, cancellationToken);
 
             downloaded.Add(file);
@@ -855,17 +1000,34 @@ public sealed class CodeInterpreterExecutor(
 
         await TouchSession(state.DbSession.Id, cancellationToken);
 
-        if (downloaded.Count == 0)
+        if (downloaded.Count == 0 && skipped.Count == 0)
         {
             return Result.Ok("No files matched the given patterns.");
         }
 
         StringBuilder sb = new();
-        sb.AppendLine("Downloaded:");
-        foreach (DBFile file in downloaded)
+        if (downloaded.Count > 0)
         {
-            sb.AppendLine($"- {ToAIModelReadable(file)}");
+            sb.AppendLine("Downloaded:");
+            foreach (DBFile file in downloaded)
+            {
+                sb.AppendLine($"- {ToAIModelReadable(file)}");
+            }
         }
+
+        if (skipped.Count > 0)
+        {
+            if (downloaded.Count > 0)
+            {
+                sb.AppendLine();
+            }
+            sb.AppendLine("Already present (skipped; pass overwrite=true to replace):");
+            foreach (DBFile file in skipped)
+            {
+                sb.AppendLine($"- {ToAIModelReadable(file)}");
+            }
+        }
+
         return Result.Ok(sb.ToString().TrimEnd());
     }
 
@@ -945,41 +1107,53 @@ public sealed class CodeInterpreterExecutor(
             return Result.Fail<string>($"'{fileName}' is too large to view ({HumanizeFileSize(bytes.Length)} > {HumanizeFileSize(maxBytes)}).");
         }
 
-        if (_fileImageInfoService.GetImageInfo(fileName, contentType, bytes) == null)
+        FileImageInfo? imageInfo = _fileImageInfoService.GetImageInfo(fileName, contentType, bytes);
+        if (imageInfo == null)
         {
             return Result.Fail<string>($"'{fileName}' is not a valid image file.");
         }
 
-        if (_options.MaxTotalUploadBytesPerTurn is long maxTotalBytes
-            && state.PendingArtifactsBytesThisTurn + bytes.Length > maxTotalBytes)
+        if (!TryAddPendingArtifact(state, resolvedPath, fileName, contentType, bytes, out bool alreadyAttached, out string? limitError))
         {
-            return Result.Fail<string>("Image output limit for this turn was exceeded.");
+            return Result.Fail<string>(limitError!);
         }
-
-        state.PendingArtifacts.Add(new PendingFileArtifact(resolvedPath, fileName, contentType, bytes));
-        state.PendingArtifactsBytesThisTurn += bytes.Length;
 
         await TouchSession(state.DbSession.Id, cancellationToken);
 
-        return Result.Ok(string.Empty);
+        if (alreadyAttached)
+        {
+            return Result.Ok($"Image already attached in this turn: {fileName} ({imageInfo.Width}x{imageInfo.Height}).");
+        }
+
+        return Result.Ok($"Attached image {fileName} ({imageInfo.Width}x{imageInfo.Height}) for the next model step; the user can also see it in the chat.");
     }
 
     internal static List<DBFile> CollectCloudFiles(IEnumerable<Step> steps)
+        => [.. CollectCloudFileEntries(steps).Select(x => x.File)];
+
+    internal static List<CloudFileEntry> CollectCloudFileEntries(IEnumerable<Step> steps)
     {
-        Dictionary<string, DBFile> result = [];
+        Dictionary<string, (CloudFileEntry Entry, int Order)> byName = new(StringComparer.Ordinal);
+        int order = 0;
 
         foreach (Step step in steps)
         {
             if (step.StepContents == null) continue;
+            CloudFileOrigin origin = step.ChatRoleId == (byte)DBChatRole.User
+                ? CloudFileOrigin.UserUploaded
+                : CloudFileOrigin.Generated;
+
             foreach (StepContent sc in step.StepContents)
             {
                 DBFile? f = sc.StepContentFile?.File;
                 if (f == null) continue;
-                result[f.FileName] = f;
+                byName[f.FileName] = (new CloudFileEntry(f, origin), order++);
             }
         }
 
-        return [.. result.Values];
+        return [.. byName.Values
+            .OrderBy(x => x.Order)
+            .Select(x => x.Entry)];
     }
 
     internal static List<ChatDockerSession> CollectActiveSessions(IEnumerable<ChatTurn> turns, DateTime utcNow)
@@ -1039,16 +1213,9 @@ public sealed class CodeInterpreterExecutor(
                 ShellPrefix = ParseShellPrefixCsv(dbSession.ShellPrefix, _codePodConfig.IsWindowsContainer),
                 UsedInThisTurn = true,
             };
-            state.ArtifactsSnapshot = await SnapshotArtifacts(state.DbSession.ContainerId, cancellationToken);
-            state.SnapshotTaken = true;
             ctx.SessionsBySessionId[sessionId] = state;
         }
 
-        if (!state.SnapshotTaken)
-        {
-            state.ArtifactsSnapshot = await SnapshotArtifacts(state.DbSession.ContainerId, cancellationToken);
-            state.SnapshotTaken = true;
-        }
         return Result.Ok(state);
     }
 
@@ -1139,38 +1306,15 @@ public sealed class CodeInterpreterExecutor(
         }
     }
 
-    private async Task<Dictionary<string, FileEntry>> SnapshotArtifacts(string containerId, CancellationToken cancellationToken)
-    {
-        List<FileEntry> entries;
-        try
-        {
-            entries = await _docker.ListDirectoryAsync(containerId, $"{_codePodConfig.WorkDir}/{_codePodConfig.ArtifactsDir}", cancellationToken);
-        }
-        catch
-        {
-            // artifacts dir may not exist yet.
-            return new Dictionary<string, FileEntry>(StringComparer.Ordinal);
-        }
-
-        Dictionary<string, FileEntry> dict = new(StringComparer.Ordinal);
-        foreach (FileEntry e in entries)
-        {
-            if (e.IsDirectory) continue;
-            string path = e.Path.Replace('\\', '/');
-            dict[path] = e;
-
-            // Safety: cap tracking size.
-            if (dict.Count >= _options.MaxArtifactsFilesToUpload) break;
-        }
-
-        return dict;
-    }
-
     private async Task<FileEntry?> TryGetFileEntry(string containerId, string path, CancellationToken cancellationToken)
     {
         string normalizedPath = path.Replace('\\', '/');
         string? directoryPath = Path.GetDirectoryName(normalizedPath.Replace('/', Path.DirectorySeparatorChar))?.Replace('\\', '/');
-        directoryPath = string.IsNullOrWhiteSpace(directoryPath) ? "/" : NormalizeRootedContainerPath(directoryPath);
+        directoryPath = string.IsNullOrWhiteSpace(directoryPath)
+            ? "/"
+            : IsWindowsDriveAbsolutePath(directoryPath)
+                ? NormalizeAbsoluteContainerPath(directoryPath)
+                : NormalizeRootedContainerPath(directoryPath);
 
         try
         {
@@ -1183,54 +1327,45 @@ public sealed class CodeInterpreterExecutor(
         }
     }
 
-    private async Task SyncArtifactsAfterToolCall(TurnContext ctx, TurnContext.SessionState state, CancellationToken cancellationToken)
+    private bool TryAddPendingArtifact(
+        TurnContext.SessionState state,
+        string sourcePath,
+        string fileName,
+        string contentType,
+        byte[] bytes,
+        out bool alreadyAttached,
+        out string? error)
     {
-        // Compare artifacts snapshot and enqueue newly changed files as in-memory blobs.
-        Dictionary<string, FileEntry> after = await SnapshotArtifacts(state.DbSession.ContainerId, cancellationToken);
+        alreadyAttached = false;
+        error = null;
 
-        List<FileEntry> changed = [];
-        foreach (FileEntry entry in after.Values)
+        string hash = Convert.ToHexString(SHA256.HashData(bytes));
+        if (state.ArtifactHashesThisTurn.TryGetValue(sourcePath, out string? existingHash)
+            && string.Equals(existingHash, hash, StringComparison.Ordinal))
         {
-            if (!state.ArtifactsSnapshot.TryGetValue(entry.Path, out FileEntry? before))
-            {
-                changed.Add(entry);
-                continue;
-            }
-
-            if (before.Size != entry.Size || before.LastModified != entry.LastModified)
-            {
-                changed.Add(entry);
-            }
+            alreadyAttached = true;
+            return true;
         }
 
-        // Update snapshot so next tool calls are relative.
-        state.ArtifactsSnapshot = after;
-
-        if (changed.Count == 0) return;
-
-        // Safety: cap tracked/uploaded artifacts per sync.
-        if (changed.Count > _options.MaxArtifactsFilesToUpload) return;
-
-        long total = state.PendingArtifactsBytesThisTurn;
-        foreach (FileEntry file in changed)
+        if (_options.MaxArtifactsFilesToUpload <= 0
+            || state.PendingArtifactsCountThisTurn >= _options.MaxArtifactsFilesToUpload)
         {
-            if (file.IsDirectory) continue;
-            if (state.PendingArtifactPaths.Contains(file.Path)) continue;
-
-            if (_options.MaxSingleUploadBytes is long maxSingle && file.Size > maxSingle) continue;
-            if (_options.MaxTotalUploadBytesPerTurn is long maxTotal && total > maxTotal) break;
-
-            byte[] bytes = await _docker.DownloadFileAsync(state.DbSession.ContainerId, file.Path, cancellationToken);
-            total += bytes.Length;
-
-            string fileName = Path.GetFileName(file.Path);
-            string contentType = GuessContentType(fileName);
-
-            state.PendingArtifacts.Add(new PendingFileArtifact(file.Path, fileName, contentType, bytes));
-            state.PendingArtifactPaths.Add(file.Path);
+            error = $"File delivery limit for this turn was exceeded (max {_options.MaxArtifactsFilesToUpload} files).";
+            return false;
         }
 
-        state.PendingArtifactsBytesThisTurn = total;
+        if (_options.MaxTotalUploadBytesPerTurn is long maxTotalBytes
+            && state.PendingArtifactsBytesThisTurn + bytes.Length > maxTotalBytes)
+        {
+            error = $"File delivery limit for this turn was exceeded ({HumanizeFileSize(state.PendingArtifactsBytesThisTurn + bytes.Length)} > {HumanizeFileSize(maxTotalBytes)}).";
+            return false;
+        }
+
+        state.PendingArtifacts.Add(new PendingFileArtifact(sourcePath, fileName, contentType, bytes));
+        state.ArtifactHashesThisTurn[sourcePath] = hash;
+        state.PendingArtifactsBytesThisTurn += bytes.Length;
+        state.PendingArtifactsCountThisTurn++;
+        return true;
     }
 
     private static string GuessContentType(string fileName)
