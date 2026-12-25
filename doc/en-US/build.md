@@ -74,7 +74,6 @@ The default configuration is located in `appsettings.json`, but **it is strongly
   },
   "AllowedHosts": "*",
   "FE_URL": "http://localhost:3001",
-  "ENCRYPTION_PASSWORD": "this is used for encrypt auto increment int id, please set as a random string.",
   "DBType": "sqlite",
   "ConnectionStrings": {
     "ChatsDB": "Data Source=./AppData/chats.db"
@@ -91,7 +90,6 @@ The default configuration is located in `appsettings.json`, but **it is strongly
 | `FE_URL` | Frontend URL for CORS configuration | `http://localhost:3001` |
 | `DBType` | Database type | `sqlite` (supports `mssql`, `postgresql`) |
 | `ConnectionStrings:ChatsDB` | Database ADO.NET connection string | `Data Source=./AppData/chats.db` |
-| `ENCRYPTION_PASSWORD` | Key for encrypting auto-increment IDs | Recommended to set as random string |
 
 > For more detailed configuration instructions, please refer to the [Configuration Guide](./configuration.md).
 
