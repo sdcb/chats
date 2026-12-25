@@ -187,6 +187,7 @@ public class Program
 
         // before run:
         await app.Services.GetRequiredService<InitService>().Init();
+        await app.Services.GetRequiredService<SystemSecretProvider>().InitializeAsync();
 
         await app.RunAsync();
     }

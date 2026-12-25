@@ -21,7 +21,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 | [`Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command`](#13-logginglevelmicrosoftentityframeworkcoredatabasecommand) | `Warning`                               | 控制SQL日志输出             |
 | [`AllowedHosts`](#14-allowedhosts)                                                                                               | `*`                                     | 限制允许的Host头            |
 | [`FE_URL`](#21-fe_url)                                                                                                           | `http://localhost:3001`                 | 必须配置，影响CORS策略      |
-| [`ENCRYPTION_PASSWORD`](#31-encryption_password)                                                                                 | 示例占位文本                            | 生产环境务必设置随机字符串  |
+| URL 加密密钥（数据库自动管理）                                                                                                   | 首次启动自动生成                        | 加密 ID、签名文件链接（见 3.1） |
 | [`DBType`](#41-dbtype)                                                                                                           | `sqlite`                                | 支持sqlite/mssql/postgresql |
 | [`ConnectionStrings:ChatsDB`](#42-connectionstringschatsdb)                                                                      | `Data Source=./AppData/chats.db`        | 必须配置                    |
 | [`CodePod:IsWindowsContainer`](#51-codepodiswindowscontainer)                                                                    | `false`                                 | 影响Docker端点和命令        |
@@ -44,7 +44,7 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 | [`RequestTraceQueue:Capacity`](#91-requesttracequeuecapacity)                                                                    | `1000`                                  | RequestTrace 内存队列容量   |
 | [`RequestTraceCleanup:Enabled`](#92-requesttracecleanupenabled)                                                                  | `true`                                  | 控制定时自动删除是否启用    |
 | [`JwtValidPeriod`](#71-jwtvalidperiod)                                                                                           | `1.00:00:00`                            | 1天，JWT有效期              |
-| [`JwtSecretKey`](#72-jwtsecretkey)                                                                                               | `null`                                  | 生产环境建议设置稳定密钥    |
+| [`JwtSecretKey`](#72-jwtsecretkey)                                                                                               | 自动生成（数据库管理）                  | JWT 签名密钥（见 7.2 节）   |
 | [`Chat:MaxTransientRetries`](#81-chatmaxtransientretries)                                                                        | `5`                                     | 模型请求瞬态错误重试次数    |
 
 ---
@@ -130,19 +130,21 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 ## 3. 链接/ID 加密
 
-### 3.1 `ENCRYPTION_PASSWORD`
+### 3.1 加密密钥（由数据库自动管理）
 
-- **类型**：字符串
-- **默认值**：示例占位文本（你应当替换）
+- **类型**：无需用户配置（存储在数据库 `Config` 表）
+- **默认值**：首次启动时使用密码学安全随机数自动生成
 - **用途**：
-  - 用于对系统中的自增整型 ID 做“URL 友好”的加密/混淆（例如分享链接、部分 API 路径参数等）。
-  - 若未配置（为空/全空白），后端会记录警告并退化为 **不加密**（NoOp）。
+  - 用于对系统中的自增整型 ID 做“URL 友好”的加密，并为匿名文件链接签名（例如分享链接、部分 API 路径参数）。
+  - 密钥只在启动时从数据库加载一次并缓存，重启后继续沿用同一个密钥，因此登录状态和旧链接不会因为重启失效。
+  - 密钥保存在 `Config` 表的保留项中，不能通过管理端全局配置 API 查看或修改。
 
-- **风险与建议**：
-  - 生产环境务必设置为**足够长且随机**的字符串，并且保持稳定；变更该值会导致旧的加密 ID/链接可能无法再被识别。
+- **从旧版本升级**：
+  - 如果首次启动时环境变量/配置里仍存在自定义的 `ENCRYPTION_PASSWORD`（且不是旧占位字符串），会一次性导入数据库以保持兼容。
+  - 旧的占位字符串会被忽略，改为自动生成随机密钥。
+  - 手动更换/轮换该密钥会使旧的加密 ID、签名链接和现有登录 token 失效。
 
-- **环境变量写法**：`ENCRYPTION_PASSWORD=...`
-- **命令行写法**：`--ENCRYPTION_PASSWORD=...`
+> 说明：`ENCRYPTION_PASSWORD` 环境变量已不再是必需配置，仅在数据库尚无密钥时作为旧版本迁移种子读取一次。
 
 ---
 
@@ -339,12 +341,12 @@ Chats 基于 .NET 配置系统读取配置，优先级从高到低为：
 
 ### 7.2 `JwtSecretKey`
 
-- **类型**：字符串或 `null`
-- **默认值**：`null`
+- **类型**：无需用户配置（存储在数据库 `Config` 表）
+- **默认值**：首次启动自动生成，重启后继续沿用。
 - **用途**：JWT 签名密钥。
 - **行为说明**：
-  - 若为空，系统会在进程启动时生成一个随机值作为密钥；这会导致**服务重启后旧 JWT 全部失效**（用户需要重新登录）。
-  - 生产环境建议配置一个稳定的随机字符串（并妥善保管）。
+  - 密钥持久化在数据库中，服务重启后不会再导致已有登录会话失效。
+  - 如果首次启动时仍存在旧的 `JwtSecretKey` 配置值，会一次性导入数据库以保持兼容；否则自动生成随机密钥。
 
 ---
 
