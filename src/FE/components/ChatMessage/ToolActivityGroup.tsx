@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useMemo, useState } from 'react';
+import { ReactNode, useMemo, useState } from 'react';
 
 import useTranslation from '@/hooks/useTranslation';
 
@@ -81,18 +81,7 @@ const ToolActivityGroup = ({
 }: Props) => {
   const { t } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
-  const [isManuallyToggled, setIsManuallyToggled] = useState(false);
   const hasFailure = segment.failedToolCount > 0 || messageFailed;
-
-  // 失败时自动展开，除非用户已经手动操作过。
-  useEffect(() => {
-    if (isManuallyToggled) {
-      return;
-    }
-    if (!isRunning && hasFailure) {
-      setIsOpen(true);
-    }
-  }, [hasFailure, isManuallyToggled, isRunning]);
 
   const activeToolItem = useMemo(() => {
     for (let i = segment.timeline.length - 1; i >= 0; i -= 1) {
@@ -112,7 +101,6 @@ const ToolActivityGroup = ({
 
   const toggleOpen = () => {
     setIsOpen((current) => !current);
-    setIsManuallyToggled(true);
   };
 
   const summaryParts: ReactNode[] = [];

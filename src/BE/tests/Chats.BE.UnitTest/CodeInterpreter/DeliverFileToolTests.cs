@@ -123,6 +123,8 @@ public sealed class DeliverFileToolTests
 
         Assert.Contains("custom prompt", text);
         Assert.Contains("deliver_file", text);
+        Assert.Contains("view_image only to inspect images", text);
+        Assert.Contains("do not print sandbox paths", text);
         Assert.Contains("brief one-sentence progress update", text);
         Assert.DoesNotContain("Artifacts directory", text);
         Assert.DoesNotContain("MUST copy", text);
@@ -332,5 +334,36 @@ public sealed class DeliverFileToolTests
         Assert.Contains("Delivered to user:", updated.Value);
         CodeInterpreterExecutor.PendingFileArtifact artifact = Assert.Single(executor.DrainPendingArtifacts(ctx));
         Assert.Equal(secondBytes, artifact.Bytes);
+    }
+
+    [Fact]
+    public async Task DeliverFile_ShouldDeliverAgain_AfterViewImageAttachedSameFile()
+    {
+        using ServiceProvider sp = CreateServiceProvider(nameof(DeliverFile_ShouldDeliverAgain_AfterViewImageAttachedSameFile));
+        FakeDockerService docker = new();
+        CodeInterpreterExecutor executor = CreateExecutor(sp, docker);
+        ChatDockerSession session = await SeedSessionAsync(sp);
+        CodeInterpreterExecutor.TurnContext ctx = CreateContext(session);
+        byte[] pngBytes = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+        docker.AddFile(session.ContainerId, "/app/chart.png", pngBytes);
+
+        Result<string> viewResult = await executor.ViewImage(ctx, session.Label, "/app/chart.png", CancellationToken.None);
+        Assert.True(viewResult.IsSuccess);
+        CodeInterpreterExecutor.PendingFileArtifact viewArtifact = Assert.Single(executor.DrainPendingArtifacts(ctx));
+        Assert.Equal("chart.png", viewArtifact.FileName);
+
+        Result<string> deliverResult = await executor.DeliverFile(ctx, session.Label, "/app/chart.png", fileName: "最终图表.png", CancellationToken.None);
+        Assert.True(deliverResult.IsSuccess);
+        Assert.Contains("Delivered to user: 最终图表.png", deliverResult.Value);
+        CodeInterpreterExecutor.PendingFileArtifact deliveredArtifact = Assert.Single(executor.DrainPendingArtifacts(ctx));
+        Assert.Equal("/app/chart.png", deliveredArtifact.SourcePath);
+        Assert.Equal("最终图表.png", deliveredArtifact.FileName);
+        Assert.Equal("image/png", deliveredArtifact.ContentType);
+        Assert.Equal(pngBytes, deliveredArtifact.Bytes);
+
+        Result<string> duplicate = await executor.DeliverFile(ctx, session.Label, "/app/chart.png", fileName: "最终图表.png", CancellationToken.None);
+        Assert.True(duplicate.IsSuccess);
+        Assert.Contains("Already delivered in this turn", duplicate.Value);
+        Assert.Empty(executor.DrainPendingArtifacts(ctx));
     }
 }

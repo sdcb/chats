@@ -28,6 +28,10 @@ export interface AssistantFileEntry {
   file: FileDef;
 }
 
+export interface AssistantDeliveredFileEntry extends AssistantFileEntry {
+  deliveryToolCallId: string;
+}
+
 export interface ToolActivityThinkingItem {
   kind: 'thinking';
   key: string;
@@ -73,6 +77,7 @@ export type AssistantDisplayBlock =
 export interface ToolActivityPresentation {
   blocks: AssistantDisplayBlock[];
   files: AssistantFileEntry[];
+  deliveredFiles: AssistantDeliveredFileEntry[];
   errors: AssistantErrorEntry[];
   hasWork: boolean;
   thinkingCount: number;
@@ -100,6 +105,40 @@ const isToolCallResponseComplete = (
   return !!toolResponse && toolResponse.progress === undefined;
 };
 
+interface ToolFileTarget {
+  sessionId?: string;
+  path?: string;
+  fileName?: string;
+}
+
+const normalizeToolFilePath = (path: string): string => {
+  const normalized = path.trim().replace(/\\/g, '/').replace(/\/+/g, '/');
+  const rooted = normalized.startsWith('/') ? normalized : `/app/${normalized}`;
+  return rooted.length > 1 && rooted.endsWith('/')
+    ? rooted.slice(0, -1)
+    : rooted;
+};
+
+const getPathBaseName = (path: string): string => {
+  const lastSlash = path.lastIndexOf('/');
+  return lastSlash >= 0 ? path.slice(lastSlash + 1) : path;
+};
+
+const getFileTargetKey = (
+  sessionId: string | undefined,
+  path: string | undefined,
+): string | undefined => (path ? `${sessionId ?? ''}|${path}` : undefined);
+
+const getToolFileTarget = (toolCall: ToolCallContent): ToolFileTarget => {
+  const args = parseToolArgs(toolCall.p);
+  const rawPath = getStringArg(args, 'path');
+  return {
+    sessionId: getStringArg(args, 'sessionId'),
+    path: rawPath ? normalizeToolFilePath(rawPath) : undefined,
+    fileName: getStringArg(args, 'fileName'),
+  };
+};
+
 export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
   const toolCallsById = new Map<string, ToolCallContent>();
   const toolResponsesById = new Map<string, ToolResponseContent>();
@@ -117,7 +156,15 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
     });
   });
 
-  const filesByToolCallId = new Map<string, FileDef[]>();
+  const filesByToolCallId = new Map<string, AssistantFileEntry[]>();
+  const viewImageFileEntries: Array<{
+    call: ToolCallContent;
+    entry: AssistantFileEntry;
+  }> = [];
+  const deliverFileArtifactsByCallId = new Map<
+    string,
+    AssistantFileEntry[]
+  >();
   const files: AssistantFileEntry[] = [];
   let lastSeenToolCallId: string | undefined;
 
@@ -149,17 +196,126 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
 
       const ownerId =
         lastResponseId ?? (stepOnlyContainsFiles ? lastSeenToolCallId : undefined);
-      const ownerName = ownerId ? toolCallsById.get(ownerId)?.n : undefined;
+      const ownerCall = ownerId ? toolCallsById.get(ownerId) : undefined;
+      const ownerName = ownerCall?.n;
 
-      if (ownerId && ownerName === 'view_image') {
+      if (ownerId && ownerCall && ownerName === 'view_image') {
+        const entry: AssistantFileEntry = { content, file };
         const artifacts = filesByToolCallId.get(ownerId) ?? [];
-        artifacts.push(file);
+        artifacts.push(entry);
         filesByToolCallId.set(ownerId, artifacts);
+        viewImageFileEntries.push({ call: ownerCall, entry });
         return;
       }
 
-      // deliver_file artifacts and legacy/unknown attachments stay visible outside the work log.
+      if (ownerId && ownerName === 'deliver_file') {
+        const artifacts = deliverFileArtifactsByCallId.get(ownerId) ?? [];
+        artifacts.push({ content, file });
+        deliverFileArtifactsByCallId.set(ownerId, artifacts);
+        return;
+      }
+
+      // Legacy/unknown attachments stay visible outside the work log.
       files.push({ content, file });
+    });
+  });
+
+  const viewImageByPathKey = new Map<string, AssistantFileEntry>();
+  const viewImageByBaseKey = new Map<string, AssistantFileEntry[]>();
+  viewImageFileEntries.forEach(({ call, entry }) => {
+    const target = getToolFileTarget(call);
+    const pathKey = getFileTargetKey(target.sessionId, target.path);
+    if (pathKey && !viewImageByPathKey.has(pathKey)) {
+      viewImageByPathKey.set(pathKey, entry);
+    }
+    if (target.path) {
+      const baseKey = getFileTargetKey(
+        target.sessionId,
+        getPathBaseName(target.path),
+      );
+      if (baseKey) {
+        const matches = viewImageByBaseKey.get(baseKey) ?? [];
+        matches.push(entry);
+        viewImageByBaseKey.set(baseKey, matches);
+      }
+    }
+  });
+
+  const deliveredFiles: AssistantDeliveredFileEntry[] = [];
+  const deliveredFileIds = new Set<string>();
+  const deliveredSourceKeys = new Set<string>();
+  const withDisplayFileName = (
+    entry: AssistantFileEntry,
+    fileName: string | undefined,
+  ): AssistantFileEntry => {
+    if (!fileName || entry.file.fileName === fileName) {
+      return entry;
+    }
+    return { ...entry, file: { ...entry.file, fileName } };
+  };
+
+  steps.forEach((step) => {
+    step.contents.forEach((content) => {
+      if (
+        content.$type !== MessageContentType.toolCall ||
+        content.n !== 'deliver_file'
+      ) {
+        return;
+      }
+
+      const response = toolResponsesById.get(content.u);
+      if (!response || response.isSuccess === false) {
+        return;
+      }
+
+      const target = getToolFileTarget(content);
+      const sourceKey = getFileTargetKey(target.sessionId, target.path);
+      const directArtifacts = deliverFileArtifactsByCallId.get(content.u) ?? [];
+      if (directArtifacts.length > 0) {
+        directArtifacts.forEach((artifact) => {
+          const entry = withDisplayFileName(artifact, target.fileName);
+          if (!deliveredFileIds.has(entry.file.id)) {
+            deliveredFileIds.add(entry.file.id);
+            deliveredFiles.push({
+              ...entry,
+              deliveryToolCallId: content.u,
+            });
+          }
+          if (sourceKey) {
+            deliveredSourceKeys.add(sourceKey);
+          }
+        });
+        return;
+      }
+
+      if (sourceKey && deliveredSourceKeys.has(sourceKey)) {
+        return;
+      }
+
+      // Compatibility for historical messages: older backend deduplicated
+      // deliver_file against an earlier view_image attachment and produced no
+      // deliver_file-owned file entry. Promote the matching view_image artifact
+      // into the visible delivered-files section.
+      let matched = sourceKey ? viewImageByPathKey.get(sourceKey) : undefined;
+      if (!matched && target.path) {
+        const baseKey = getFileTargetKey(
+          target.sessionId,
+          getPathBaseName(target.path),
+        );
+        const matches = baseKey ? viewImageByBaseKey.get(baseKey) : undefined;
+        if (matches && matches.length > 0) {
+          matched = matches[matches.length - 1];
+        }
+      }
+      if (!matched) {
+        return;
+      }
+
+      const entry = withDisplayFileName(matched, target.fileName);
+      deliveredFiles.push({ ...entry, deliveryToolCallId: content.u });
+      if (sourceKey) {
+        deliveredSourceKeys.add(sourceKey);
+      }
     });
   });
 
@@ -242,7 +398,9 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
           key: `tool-${step.id || stepIndex}-${content.u || content.i || contentIndex}`,
           toolCall: content,
           toolResponse,
-          artifacts: filesByToolCallId.get(content.u) ?? [],
+          artifacts: (filesByToolCallId.get(content.u) ?? []).map(
+            (entry) => entry.file,
+          ),
           step,
           failed,
           finished: isToolCallResponseComplete(content, toolResponse),
@@ -297,6 +455,7 @@ export const buildToolActivity = (steps: IStep[]): ToolActivityPresentation => {
   return {
     blocks,
     files,
+    deliveredFiles,
     errors,
     hasWork: blocks.some((block) => block.kind === 'work'),
     thinkingCount,
@@ -340,8 +499,10 @@ export const getToolActivitySummary = (toolCall: ToolCallContent): string => {
       break;
     case 'write_file':
     case 'view_image':
-    case 'deliver_file':
       detail = getStringArg(args, 'path');
+      break;
+    case 'deliver_file':
+      detail = getStringArg(args, 'fileName') || getStringArg(args, 'path');
       break;
     case 'destroy_session':
       detail = getStringArg(args, 'sessionId');

@@ -131,7 +131,7 @@ public sealed class CodeInterpreterViewImageTests
 
         Assert.True(result.IsSuccess);
         Assert.Contains("Attached image chart.png (1x1)", result.Value);
-        Assert.Contains("user can also see it", result.Value);
+        Assert.Contains("Use deliver_file", result.Value);
         CodeInterpreterExecutor.PendingFileArtifact artifact = Assert.Single(artifacts);
         Assert.Equal("chart.png", artifact.FileName);
         Assert.Equal("image/png", artifact.ContentType);

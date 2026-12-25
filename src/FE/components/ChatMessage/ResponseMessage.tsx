@@ -6,6 +6,7 @@ import useMathCopy from '@/hooks/useMathCopy';
 import { isChatting } from '@/utils/chats';
 import { copyTextToClipboard } from '@/utils/clipboard';
 import {
+  AssistantDeliveredFileEntry,
   AssistantFileEntry,
   AssistantTextEntry,
   buildToolActivity,
@@ -15,7 +16,6 @@ import {
   ChatSpanStatus,
   ChatStatus,
   EMPTY_ID,
-  FileDef,
   getFileUrl,
   MessageContentType,
   ResponseContent,
@@ -29,7 +29,7 @@ import ToolActivityGroup from './ToolActivityGroup';
 import StepInfoBubble from './StepInfoBubble';
 
 import ChatError from '../ChatError/ChatError';
-import { IconCopy, IconEdit } from '../Icons';
+import { IconCopy, IconDownload, IconEdit } from '../Icons';
 import Tips from '../Tips/Tips';
 import { Button } from '../ui/button';
 import { Textarea } from '../ui/textarea';
@@ -179,17 +179,14 @@ const ResponseMessage = (props: Props) => {
     }
   }, [editId]);
 
-  // 收集所有图片URL用于预览（类型守卫确保 c 上有属性）
-  const imageContents = content.filter(
-    (c): c is ResponseContent & { c: FileDef | string } =>
-      c.$type === MessageContentType.fileId ||
-      c.$type === MessageContentType.tempFileId,
-  );
-  const messageImageUrls = imageContents.map((c) => getFileUrl(c.c));
+  // 只将外层可见文件纳入预览画廊，避免折叠的 view_image 中间图在交付后产生重复图片。
+  const visibleImageUrls = [...activity.deliveredFiles, ...activity.files]
+    .filter((entry) => entry.file.contentType.startsWith('image/'))
+    .map((entry) => getFileUrl(entry.file));
   const previewGalleryImages =
     groupImageUrls && groupImageUrls.length > 0
       ? groupImageUrls
-      : messageImageUrls;
+      : visibleImageUrls;
 
   const shouldShowSkeleton =
     (messageStatus === ChatSpanStatus.Pending ||
@@ -440,6 +437,70 @@ const ResponseMessage = (props: Props) => {
     );
   };
 
+  const renderDeliveredFileEntry = (
+    entry: AssistantDeliveredFileEntry,
+    key: string,
+  ) => {
+    const fileName = entry.file.fileName || t('File');
+    const fileUrl = getFileUrl(entry.file);
+
+    if (entry.content.$type === MessageContentType.tempFileId) {
+      return (
+        <div key={key} data-testid="delivered-file" data-file-name={fileName}>
+          {renderFileEntry(entry, key)}
+        </div>
+      );
+    }
+
+    if (entry.file.contentType.startsWith('image/')) {
+      return (
+        <div
+          key={key}
+          data-testid="delivered-file"
+          data-file-name={fileName}
+          className="w-fit max-w-full overflow-hidden rounded-lg border border-border bg-muted/20"
+        >
+          <FilePreview
+            file={entry.file}
+            maxHeight={300}
+            className="!border-0"
+            onImageClick={handleImageClick}
+            imageGallery={previewGalleryImages}
+          />
+          <div className="flex items-center gap-2 border-t border-border/70 px-2.5 py-1.5">
+            <span
+              className="min-w-0 flex-1 truncate text-xs font-medium"
+              title={fileName}
+            >
+              {fileName}
+            </span>
+            <a
+              href={fileUrl}
+              download={fileName || undefined}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              aria-label={t('Download')}
+            >
+              <IconDownload size={15} />
+              <span>{t('Download')}</span>
+            </a>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div key={key} data-testid="delivered-file" data-file-name={fileName}>
+        <FilePreview
+          file={entry.file}
+          onImageClick={handleImageClick}
+          imageGallery={previewGalleryImages}
+        />
+      </div>
+    );
+  };
+
   return (
     <>
       {/* 图片预览组件 */}
@@ -479,7 +540,25 @@ const ResponseMessage = (props: Props) => {
         );
       })}
 
-      {/* 交付文件/其他可见文件 */}
+      {/* 交付文件统一显示在最终回复下方 */}
+      {activity.deliveredFiles.length > 0 && (
+        <div className="mt-1 space-y-1.5" data-testid="delivered-files">
+          <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            <IconDownload size={14} />
+            <span>{t('Delivered files')}</span>
+          </div>
+          <div className="flex flex-wrap items-start gap-2">
+            {activity.deliveredFiles.map((entry, index) =>
+              renderDeliveredFileEntry(
+                entry,
+                `delivered-${entry.deliveryToolCallId || 'x'}-${entry.file.id || index}`,
+              ),
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 其他可见附件（旧消息或非 deliver_file 生成的文件） */}
       {activity.files.length > 0 && (
         <div className="flex flex-wrap gap-2" data-testid="visible-files">
           {activity.files.map((entry, index) =>
