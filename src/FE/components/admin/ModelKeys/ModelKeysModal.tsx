@@ -213,7 +213,7 @@ const ModelKeysModal = (props: IProps) => {
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent className="min-w-[375px] w-3/5">
+      <DialogContent className="min-w-[375px] w-3/5 max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {selected ? t('Edit Model Keys') : t('Add Model Keys')}
@@ -284,73 +284,77 @@ const ModelKeysModal = (props: IProps) => {
                 <FormInput label={t('Name')} field={field} />
               )}
             />
-            {initialConfig?.initialHost !== null && (
-              <FormField
-                key="host"
-                control={form.control}
-                name="host"
-                render={({ field }) => (
-                  <FormInput label={t('Host')} field={field} />
-                )}
-              />
-            )}
-            {initialConfig?.initialSecret !== null && (
-              <FormField
-                key="secret"
-                control={form.control}
-                name="secret"
-                render={({ field }) => (
-                  <FormTextarea rows={2} label={t('Secret')} field={field} />
-                )}
-              />
-            )}
-            <FormField
-              key="customHeaders"
-              control={form.control}
-              name="customHeaders"
-              render={({ field }) => (
-                <FormTextarea
-                  rows={4}
-                  label={t('Custom Headers')}
-                  options={{ placeholder: 'Authorization: Bearer <token>\nX-Trace-Id: demo-request' }}
-                  field={field}
+            <div className="grid grid-cols-1 gap-x-4 lg:grid-cols-2">
+              {initialConfig?.initialHost !== null && (
+                <FormField
+                  key="host"
+                  control={form.control}
+                  name="host"
+                  render={({ field }) => (
+                    <FormInput label={t('Host')} field={field} />
+                  )}
                 />
               )}
-            />
-            <FormField
-              key="customBody"
-              control={form.control}
-              name="customBody"
-              render={({ field }) => (
-                <FormTextarea
-                  rows={6}
-                  label={t('Custom Body')}
-                  options={{ placeholder: '[\n  { "op": "replace", "path": "/temperature", "value": 0.7 },\n  { "op": "add", "path": "/thinking", "value": { "type": "disabled" } }\n]' }}
-                  field={field}
+              {initialConfig?.initialSecret !== null && (
+                <FormField
+                  key="secret"
+                  control={form.control}
+                  name="secret"
+                  render={({ field }) => (
+                    <FormTextarea rows={2} label={t('Secret')} field={field} />
+                  )}
                 />
               )}
-            />
-            {providerSupportsFilesApi && (
+            </div>
+            <div className="grid grid-cols-1 gap-x-4 lg:grid-cols-2">
               <FormField
-                key="supportsFilesApi"
+                key="customHeaders"
                 control={form.control}
-                name="supportsFilesApi"
+                name="customHeaders"
                 render={({ field }) => (
-                  <div className="mt-4">
-                    <LabelSwitch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                      label={t('Supports Files API')!}
-                      tooltip={t(
-                        'Uploads images to the provider Files API (OpenAI/Azure/DeepSeek/Anthropic) and references them by file id instead of resending base64 content. Falls back to inline content automatically when the provider rejects the Files API.',
-                      )}
-                    />
-                  </div>
+                  <FormTextarea
+                    rows={5}
+                    label={t('Custom Headers')}
+                    options={{ placeholder: 'Authorization: Bearer <token>\nX-Trace-Id: demo-request' }}
+                    field={field}
+                  />
                 )}
               />
-            )}
-            <DialogFooter className="pt-4">
-              <div className="flex gap-4">
+              <FormField
+                key="customBody"
+                control={form.control}
+                name="customBody"
+                render={({ field }) => (
+                  <FormTextarea
+                    rows={5}
+                    label={t('Custom Body')}
+                    options={{ placeholder: '[\n  { "op": "replace", "path": "/temperature", "value": 0.7 },\n  { "op": "add", "path": "/thinking", "value": { "type": "disabled" } }\n]' }}
+                    field={field}
+                  />
+                )}
+              />
+            </div>
+            <DialogFooter className="flex-col gap-4 pt-4 sm:flex-row sm:items-center sm:justify-between sm:space-x-0">
+              {providerSupportsFilesApi && (
+                <div className="flex items-center">
+                  <FormField
+                    key="supportsFilesApi"
+                    control={form.control}
+                    name="supportsFilesApi"
+                    render={({ field }) => (
+                      <LabelSwitch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                        label={t('Supports Files API')!}
+                        tooltip={t(
+                          'Uploads images to the provider Files API (OpenAI/Azure/DeepSeek/Anthropic) and references them by file id instead of resending base64 content. Falls back to inline content automatically when the provider rejects the Files API.',
+                        )}
+                      />
+                    )}
+                  />
+                </div>
+              )}
+              <div className="flex gap-4 sm:ml-auto">
                 {selected && selected.enabledModelCount === 0 && (
                   <Button
                     type="button"
