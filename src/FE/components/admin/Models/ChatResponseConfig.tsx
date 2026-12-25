@@ -143,6 +143,20 @@ const ChatResponseConfig: React.FC<ChatResponseConfigProps> = ({ control, setVal
               )}
             />
           )}
+          {apiType === 1 && (
+            <FormField
+              control={control}
+              name="supportsWebSockets"
+              render={({ field }) => (
+                <LabelSwitch
+                  checked={field.value}
+                  onCheckedChange={field.onChange}
+                  label={t('Supports WebSockets')!}
+                  tooltip={t('Reuses one Responses API WebSocket connection across tool-call steps within a turn, sending only incremental input with previous_response_id. Falls back to HTTP SSE automatically when WebSocket is not supported.')}
+                />
+              )}
+            />
+          )}
         </div>
       </div>
 

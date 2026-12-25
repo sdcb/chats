@@ -1,19 +1,8 @@
-﻿namespace Chats.BE.Services.Sessions;
+﻿using Chats.BE.Services.Configs;
 
-public class JwtKeyManager(IConfiguration configuration)
+namespace Chats.BE.Services.Sessions;
+
+public class JwtKeyManager(SystemSecretProvider secretProvider)
 {
-    string _generated = Guid.NewGuid().ToString();
-
-    public string GetOrCreateSecretKey()
-    {
-        string? secretKey = configuration["JwtSecretKey"];
-        if (!string.IsNullOrEmpty(secretKey))
-        {
-            return secretKey;
-        }
-        else
-        {
-            return _generated;
-        }
-    }
+    public string GetOrCreateSecretKey() => secretProvider.GetRequiredSecret(DBConfigKey.JwtSecretKey);
 }

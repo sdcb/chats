@@ -32,6 +32,9 @@ public record ModelKeyDto
     [JsonPropertyName("customBody")]
     public required string? CustomBody { get; init; }
 
+    [JsonPropertyName("supportsFilesApi")]
+    public required bool SupportsFilesApi { get; init; }
+
     [JsonPropertyName("createdAt")]
     public required DateTime CreatedAt { get; init; }
 

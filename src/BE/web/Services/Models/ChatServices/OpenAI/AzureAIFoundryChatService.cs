@@ -44,6 +44,9 @@ public class AzureAIFoundryChatService(IHttpClientFactory httpClientFactory) : C
             Name = modelKey.Name,
             Host = TransformAzureAIFoundryHost(modelKey.Host),
             Secret = modelKey.Secret,
+            CustomHeaders = modelKey.CustomHeaders,
+            CustomBody = modelKey.CustomBody,
+            SupportsFilesApi = modelKey.SupportsFilesApi,
             CreatedAt = modelKey.CreatedAt,
         };
     }

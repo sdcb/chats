@@ -35,6 +35,7 @@ export type FEModelProvider = {
   name: string;
   icon: string;
   allowWebSearch?: boolean;
+  supportsFilesApi?: boolean;
 };
 
 export const feModelProviders: FEModelProvider[] = [
@@ -44,6 +45,7 @@ export const feModelProviders: FEModelProvider[] = [
     name: 'Azure AI Foundry',
     icon: '/logos/azure-ai-foundry.svg',
     allowWebSearch: true,
+    supportsFilesApi: true,
   },
   {
     id: DBModelProvider.HunYuan,
@@ -62,6 +64,7 @@ export const feModelProviders: FEModelProvider[] = [
     name: 'OpenAI',
     icon: '/logos/openai.svg',
     allowWebSearch: true,
+    supportsFilesApi: true,
   },
   {
     id: DBModelProvider.QianFan,
@@ -90,6 +93,7 @@ export const feModelProviders: FEModelProvider[] = [
     name: 'DeepSeek',
     icon: '/logos/deepseek.svg',
     allowWebSearch: true,
+    supportsFilesApi: true,
   },
   {
     id: DBModelProvider.X_AI,
@@ -132,6 +136,7 @@ export const feModelProviders: FEModelProvider[] = [
     name: 'Anthropic',
     icon: '/logos/anthropic.svg',
     allowWebSearch: true,
+    supportsFilesApi: true,
   },
   {
     id: DBModelProvider.Mimo,

@@ -1,19 +1,12 @@
-﻿
+﻿using Chats.BE.Services.Configs;
+
 namespace Chats.BE.Services.UrlEncryption;
 
-public class UrlEncryptionFactory(ILogger<UrlEncryptionFactory> logger, IConfiguration configuration)
+public class UrlEncryptionFactory(SystemSecretProvider secretProvider)
 {
     public IUrlEncryptionService Create()
     {
-        string? idHasherPassword = configuration["ENCRYPTION_PASSWORD"];
-        if (string.IsNullOrWhiteSpace(idHasherPassword))
-        {
-            logger.LogWarning("ENCRYPTION_PASSWORD is not set, using NoOpIdEncryptionService");
-            return new NoOpUrlEncryptionService();
-        }
-        else
-        {
-            return new UrlEncryptionService(idHasherPassword);
-        }
+        string key = secretProvider.GetRequiredSecret(DBConfigKey.UrlEncryptionKey);
+        return new UrlEncryptionService(key);
     }
 }

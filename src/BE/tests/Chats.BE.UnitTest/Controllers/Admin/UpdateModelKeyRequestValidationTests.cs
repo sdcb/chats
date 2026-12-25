@@ -60,7 +60,8 @@ public class UpdateModelKeyRequestValidationTests
             ModelProviderId = 1,
             Name = "test-key",
             Host = "https://example.com",
-            Secret = "secret"
+            Secret = "secret",
+            SupportsFilesApi = false,
         };
     }
 }

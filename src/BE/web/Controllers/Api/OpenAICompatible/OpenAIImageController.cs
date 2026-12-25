@@ -364,13 +364,15 @@ public class OpenAIImageController(
         };
     }
 
-    private static string? ParseQualityToEffort(string? quality)
+    internal static string? ParseQualityToEffort(string? quality)
     {
         return quality?.Trim().ToLowerInvariant() switch
         {
             "low" => ReasoningEfforts.Low,
             "medium" => ReasoningEfforts.Medium,
             "high" => ReasoningEfforts.High,
+            "xhigh" => ReasoningEfforts.XHigh,
+            "max" => ReasoningEfforts.Max,
             "auto" => null,
             null => null,
             _ => null,

@@ -3,6 +3,7 @@ using Chats.DB.Enums;
 using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.Services.Models.Dtos;
 using Chats.BE.Controllers.Users.Usages.Dtos;
+using Chats.BE.Services.Models.ChatServices;
 using Chats.BE.Services.Models.ChatServices.OpenAI;
 using Chats.BE.Services.Models.Neutral;
 using Tokenizer = Microsoft.ML.Tokenizers.Tokenizer;
@@ -48,6 +49,12 @@ public record ChatRequest
 
     public bool Streamed { get; init; } = true;
 
+    /// <summary>
+    /// Optional per-turn Responses API WebSocket session (set by web chat when processing a turn).
+    /// Allows multiple tool-call steps inside one turn to reuse one socket and previous_response_id.
+    /// </summary>
+    public ResponseWebSocketSession? ResponseWebSocketSession { get; init; }
+
     public float? TopP { get; init; }
 
     public long? Seed { get; init; }
@@ -91,7 +98,7 @@ public record ChatRequest
                 NeutralTextContent text => tokenizer.CountTokens(text.Content),
                 NeutralErrorContent error => tokenizer.CountTokens(error.Content),
                 NeutralThinkContent think => tokenizer.CountTokens(think.Content),
-                NeutralFileUrlContent or NeutralFileBlobContent or NeutralFileContent => TokensPerImage,
+                NeutralFileUrlContent or NeutralFileBlobContent or NeutralFileContent or NeutralProviderFileContent => TokensPerImage,
                 NeutralToolCallContent toolCall => tokenizer.CountTokens(toolCall.Id) + tokenizer.CountTokens(toolCall.Name) + tokenizer.CountTokens(toolCall.Parameters) + TokenPerToolCall,
                 NeutralToolCallResponseContent toolResp => tokenizer.CountTokens(toolResp.Response),
                 _ => 0

@@ -19,7 +19,7 @@ Chats reads configuration based on the .NET configuration system, with priority 
 | [`Logging:LogLevel:Microsoft.EntityFrameworkCore.Database.Command`](#13-logginglevelmicrosoftentityframeworkcoredatabasecommand) | `None`                                  | Controls SQL log output                       |
 | [`AllowedHosts`](#14-allowedhosts)                                                                                               | `*`                                     | Restricts allowed Host headers                |
 | [`FE_URL`](#21-fe_url)                                                                                                           | `http://localhost:3001`                 | Required, affects CORS policy                 |
-| [`ENCRYPTION_PASSWORD`](#31-encryption_password)                                                                                 | Example placeholder text                | Must set random string in production          |
+| URL encryption key (DB-managed)                                                                                                  | Auto-generated on first run             | Encrypts IDs and signs file links (see 3.1)   |
 | [`DBType`](#41-dbtype)                                                                                                           | `sqlite`                                | Supports sqlite/mssql/postgresql              |
 | [`ConnectionStrings:ChatsDB`](#42-connectionstringschatsdb)                                                                      | `Data Source=./AppData/chats.db`        | Required                                      |
 | [`CodePod:IsWindowsContainer`](#51-codepodiswindowscontainer)                                                                    | `false`                                 | Affects Docker endpoint and commands          |
@@ -42,7 +42,7 @@ Chats reads configuration based on the .NET configuration system, with priority 
 | [`RequestTraceQueue:Capacity`](#91-requesttracequeuecapacity)                                                                    | `1000`                                  | Request trace in-memory queue capacity        |
 | [`RequestTraceCleanup:Enabled`](#92-requesttracecleanupenabled)                                                                  | `true`                                  | Controls whether scheduled auto-delete runs   |
 | [`JwtValidPeriod`](#71-jwtvalidperiod)                                                                                           | `1.00:00:00`                            | 1 day, JWT validity period                    |
-| [`JwtSecretKey`](#72-jwtsecretkey)                                                                                               | `null`                                  | Recommended to set stable key in production   |
+| [`JwtSecretKey`](#72-jwtsecretkey)                                                                                               | Auto-generated (DB-managed)             | JWT signing key (see section 7.2)             |
 | [`Chat:MaxTransientRetries`](#81-chatmaxtransientretries)                                                                        | `5`                                     | Transient model request retry count           |
 
 ## 1. General Configuration
@@ -126,19 +126,21 @@ This section introduces some common configuration items that apply to most appli
 
 ## 3. Link/ID Encryption
 
-### 3.1 `ENCRYPTION_PASSWORD`
+### 3.1 Encryption key (automatically managed in the database)
 
-- **Type**: String
-- **Default**: Example placeholder text (you should replace it)
+- **Type**: Not user-configurable (stored in the database `Config` table)
+- **Default**: Automatically generated on first startup with a cryptographically secure random value.
 - **Purpose**:
-  - Used for "URL-friendly" encryption/obfuscation of auto-incrementing integer IDs in the system (e.g., share links, some API path parameters, etc.).
-  - If not configured (empty/whitespace), the backend logs a warning and falls back to **no encryption** (NoOp).
+  - Used for "URL-friendly" encryption of auto-incrementing integer IDs and for signing anonymous file links (e.g., share links, some API path parameters).
+  - The key is loaded once at startup and reused across restarts, so logins remain valid and old links stay recognizable as long as the database is kept.
+  - The key is stored under a reserved key in the `Config` table and cannot be viewed or modified through the admin global-config API.
 
-- **Risks and recommendations**:
-  - In production, be sure to set this to a **sufficiently long and random** string, and keep it stable; changing this value will cause old encrypted IDs/links to potentially become unrecognizable.
+- **Upgrading from older versions**:
+  - If a custom `ENCRYPTION_PASSWORD` is present in the environment/configuration on first startup and is not the old placeholder value, it is imported into the database once for backward compatibility.
+  - The shipped placeholder value is ignored; a random key is generated instead.
+  - Changing/rotating this key invalidates old encrypted IDs, signed links, and existing login tokens.
 
-- **Environment variable syntax**: `ENCRYPTION_PASSWORD=...`
-- **Command-line syntax**: `--ENCRYPTION_PASSWORD=...`
+> Note: The `ENCRYPTION_PASSWORD` environment variable is no longer required and is only read once as a legacy migration seed when the database has no stored key yet.
 
 ---
 
@@ -335,12 +337,12 @@ The `CodeInterpreter` configuration group controls: the default sandbox image to
 
 ### 7.2 `JwtSecretKey`
 
-- **Type**: String or `null`
-- **Default**: `null`
+- **Type**: Not user-configurable (stored in the database `Config` table)
+- **Default**: Automatically generated on first startup and reused across restarts.
 - **Purpose**: JWT signing key.
 - **Behavior**:
-  - If empty, the system generates a random value as the key when the process starts; this causes **all old JWTs to become invalid after service restart** (users need to log in again).
-  - For production environments, it's recommended to configure a stable random string (and keep it secure).
+  - The key is persisted in the database, so restarting the service no longer invalidates existing login sessions.
+  - If an old `JwtSecretKey` configuration value exists on first startup, it is imported into the database once for backward compatibility; otherwise a random key is generated.
 
 ---
 

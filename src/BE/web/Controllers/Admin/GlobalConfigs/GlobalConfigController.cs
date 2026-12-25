@@ -18,6 +18,11 @@ public class GlobalConfigController(
     [HttpGet("{id}")]
     public async Task<ActionResult<GlobalConfigDto?>> GetGlobalConfig([FromRoute] string id, CancellationToken cancellationToken)
     {
+        if (DBConfigKey.IsReserved(id))
+        {
+            return NotFound();
+        }
+
         GlobalConfigDto? data = await db.Configs
             .Where(x => x.Key == id)
             .Select(x => new GlobalConfigDto()
@@ -44,6 +49,11 @@ public class GlobalConfigController(
     [HttpPut]
     public async Task<ActionResult> UpdateGlobalConfig([FromBody] GlobalConfigDto req, CancellationToken cancellationToken)
     {
+        if (DBConfigKey.IsReserved(req.Key))
+        {
+            return BadRequest("Config key is reserved.");
+        }
+
         Config? config = await db.Configs.FindAsync([req.Key], cancellationToken);
         if (config == null)
         {
@@ -80,6 +90,11 @@ public class GlobalConfigController(
     [HttpDelete]
     public async Task<ActionResult> DeleteGlobalConfig([FromQuery] string id, CancellationToken cancellationToken)
     {
+        if (DBConfigKey.IsReserved(id))
+        {
+            return NotFound();
+        }
+
         Config? config = await db.Configs.FindAsync([id], cancellationToken);
         if (config == null)
         {
