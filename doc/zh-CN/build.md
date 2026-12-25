@@ -74,7 +74,6 @@ git clone https://github.com/sdcb/chats.git
   },
   "AllowedHosts": "*",
   "FE_URL": "http://localhost:3001",
-  "ENCRYPTION_PASSWORD": "this is used for encrypt auto increment int id, please set as a random string.",
   "DBType": "sqlite",
   "ConnectionStrings": {
     "ChatsDB": "Data Source=./AppData/chats.db"
@@ -91,7 +90,6 @@ git clone https://github.com/sdcb/chats.git
 | `FE_URL`                    | 前端 URL，用于 CORS 跨域配置 | `http://localhost:3001`                |
 | `DBType`                    | 数据库类型                   | `sqlite`（支持 `mssql`、`postgresql`） |
 | `ConnectionStrings:ChatsDB` | 数据库 ADO.NET 连接字符串    | `Data Source=./AppData/chats.db`       |
-| `ENCRYPTION_PASSWORD`       | 用于加密自增 ID 的密钥       | 建议设置为随机字符串                   |
 
 > 更详细的配置说明，请见[配置说明文档](./configuration.md)。
 
