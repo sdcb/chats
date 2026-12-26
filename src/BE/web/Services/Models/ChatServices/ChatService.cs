@@ -181,13 +181,15 @@ public abstract partial class ChatService
             }
 
             List<NeutralContent> processedContents = [];
+            bool isUserMessage = message.Role == NeutralChatRole.User;
 
             foreach (NeutralContent content in message.Contents)
             {
                 NeutralContent? toAdd = await FilterSingleContent(
                     content,
                     supportsVisionLink,
-                    allowVision && message.Role == NeutralChatRole.User,
+                    allowVision && isUserMessage,
+                    isUserMessage,
                     fup,
                     cancellationToken);
 
@@ -218,7 +220,7 @@ public abstract partial class ChatService
             {
                 foreach (NeutralContent toolContent in toolMessage.Contents)
                 {
-                    NeutralContent? filtered = await FilterSingleContent(toolContent, supportsVisionLink, allowVision: false, fileUrlProvider, ct);
+                    NeutralContent? filtered = await FilterSingleContent(toolContent, supportsVisionLink, allowVision: false, isUserContent: false, fileUrlProvider, ct);
                     if (filtered != null)
                     {
                         contents.Add(filtered);
@@ -237,7 +239,7 @@ public abstract partial class ChatService
 
                 foreach (NeutralContent attachedContent in group.AttachedContents)
                 {
-                    NeutralContent? filtered = await FilterSingleContent(attachedContent, supportsVisionLink, allowGroupImages, fileUrlProvider, ct);
+                    NeutralContent? filtered = await FilterSingleContent(attachedContent, supportsVisionLink, allowGroupImages, isUserContent: false, fileUrlProvider, ct);
                     if (filtered != null)
                     {
                         contents.Add(filtered);
@@ -252,6 +254,7 @@ public abstract partial class ChatService
             NeutralContent content,
             bool supportsVisionLink,
             bool allowVision,
+            bool isUserContent,
             FileUrlProvider fileUrlProvider,
             CancellationToken ct)
         {
@@ -264,22 +267,70 @@ public abstract partial class ChatService
                 return providerContent;
             }
 
-            return content switch
+            static bool IsImageMediaType(string? mediaType)
+                => !string.IsNullOrWhiteSpace(mediaType)
+                   && mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase);
+
+            static CustomChatServiceException VisionNotSupported()
+                => new(DBFinishReason.BadParameter, "Current model does not support image input (allowVision=false).");
+
+            switch (content)
             {
-                NeutralFileContent file when allowVision => file.File.MediaType switch
-                {
-                    var x when SupportedContentTypes.Contains("*") || SupportedContentTypes.Contains(x ?? "") => supportsVisionLink
-                        ? fileUrlProvider.CreateNeutralImagePart(file.File)
-                        : fileUrlProvider.CreateNeutralImagePartForceDownload(file.File),
-                    _ => null
-                },
-                NeutralFileContent => null,
-                NeutralFileUrlContent fileUrl when allowVision => supportsVisionLink
-                    ? content
-                    : await DownloadImagePart(fileUrl.Url, ct),
-                NeutralFileUrlContent => null,
-                _ => content
-            };
+                case NeutralFileContent file:
+                    if (allowVision)
+                    {
+                        return file.File.MediaType switch
+                        {
+                            var x when SupportedContentTypes.Contains("*") || SupportedContentTypes.Contains(x ?? "") => supportsVisionLink
+                                ? fileUrlProvider.CreateNeutralImagePart(file.File)
+                                : fileUrlProvider.CreateNeutralImagePartForceDownload(file.File),
+                            _ => null
+                        };
+                    }
+                    if (isUserContent && IsImageMediaType(file.File.MediaType))
+                    {
+                        throw VisionNotSupported();
+                    }
+                    return null;
+
+                case NeutralFileUrlContent fileUrl:
+                    if (allowVision)
+                    {
+                        return supportsVisionLink
+                            ? content
+                            : await DownloadImagePart(fileUrl.Url, ct);
+                    }
+                    if (isUserContent)
+                    {
+                        throw VisionNotSupported();
+                    }
+                    return null;
+
+                case NeutralFileBlobContent blob when IsImageMediaType(blob.MediaType):
+                    if (allowVision)
+                    {
+                        return content;
+                    }
+                    if (isUserContent)
+                    {
+                        throw VisionNotSupported();
+                    }
+                    return null;
+
+                case NeutralProviderFileContent providerFile when providerFile.IsImage:
+                    if (allowVision)
+                    {
+                        return content;
+                    }
+                    if (isUserContent)
+                    {
+                        throw VisionNotSupported();
+                    }
+                    return null;
+
+                default:
+                    return content;
+            }
         }
 
         static bool IsViewImageResponse(IList<NeutralMessage> allMessages, int toolMessageIndex, string toolCallId)

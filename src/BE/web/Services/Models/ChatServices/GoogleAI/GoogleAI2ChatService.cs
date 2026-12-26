@@ -281,6 +281,14 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
     private JsonObject BuildNativeRequestBody(ChatRequest request, bool allowImageGeneration)
     {
         Model model = request.GetRequiredModel();
+        if (request.AllowParallelToolCalls == false && request.Tools.Count > 0)
+        {
+            throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                "Gemini target does not support disabling parallel tool calls (parallel_tool_calls=false / disable_parallel_tool_use).");
+        }
+
+        IList<ChatTool> effectiveTools = ChatRequest.FilterToolsByChoice(request.Tools, request.ToolChoice);
         JsonObject body = new()
         {
             ["model"] = NormalizeModelName(model.CurrentSnapshot.DeploymentName),
@@ -300,13 +308,93 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
             body["systemInstruction"] = systemInstruction;
         }
 
-        JsonArray? tools = BuildTools(request);
+        JsonArray? tools = BuildTools(request, effectiveTools);
         if (tools != null && tools.Count > 0)
         {
             body["tools"] = tools;
         }
 
+        JsonObject? toolConfig = BuildToolConfig(request, effectiveTools);
+        if (toolConfig != null)
+        {
+            body["toolConfig"] = toolConfig;
+        }
+
         return body;
+    }
+
+    private static JsonObject? BuildToolConfig(ChatRequest request, IList<ChatTool> effectiveTools)
+    {
+        Model model = request.GetRequiredModel();
+        NeutralToolChoice? toolChoice = request.ToolChoice;
+        string? mode = null;
+        JsonArray? allowedFunctionNames = null;
+
+        if (toolChoice != null)
+        {
+            mode = toolChoice.Mode switch
+            {
+                NeutralToolChoiceMode.Auto => "AUTO",
+                NeutralToolChoiceMode.None => "NONE",
+                NeutralToolChoiceMode.Required => "ANY",
+                NeutralToolChoiceMode.Specific => "ANY",
+                _ => throw new CustomChatServiceException(DBFinishReason.BadParameter, $"Unsupported tool choice mode '{toolChoice.Mode}'.")
+            };
+
+            List<string>? names = toolChoice.Mode == NeutralToolChoiceMode.Specific
+                ? (string.IsNullOrWhiteSpace(toolChoice.ToolName) ? null : [toolChoice.ToolName])
+                : toolChoice.AllowedToolNames?.ToList();
+            if (names is { Count: > 0 })
+            {
+                allowedFunctionNames = [];
+                foreach (string name in names)
+                {
+                    allowedFunctionNames.Add(name);
+                }
+            }
+        }
+        else if (effectiveTools.OfType<FunctionTool>().Any(tool => tool.FunctionSchemaIsStrict == true)
+                 && SupportsValidatedMode(model))
+        {
+            mode = "VALIDATED";
+        }
+
+        if (mode == null)
+        {
+            return null;
+        }
+
+        JsonObject functionCallingConfig = new() { ["mode"] = mode };
+        if (allowedFunctionNames is { Count: > 0 })
+        {
+            functionCallingConfig["allowedFunctionNames"] = allowedFunctionNames;
+        }
+
+        return new JsonObject
+        {
+            ["functionCallingConfig"] = functionCallingConfig
+        };
+    }
+
+    private static bool SupportsValidatedMode(Model model)
+    {
+        string name = model.CurrentSnapshot.DeploymentName;
+        string prefix = "gemini-";
+        if (!name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string rest = name[prefix.Length..];
+        int digitCount = 0;
+        while (digitCount < rest.Length && char.IsDigit(rest[digitCount]))
+        {
+            digitCount++;
+        }
+
+        return digitCount > 0
+            && int.TryParse(rest[..digitCount], out int major)
+            && major >= 3;
     }
 
     private static JsonArray BuildSafetySettings()
@@ -399,12 +487,12 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         };
     }
 
-    private static JsonArray? BuildTools(ChatRequest request)
+    private static JsonArray? BuildTools(ChatRequest request, IList<ChatTool> effectiveTools)
     {
         Model model = request.GetRequiredModel();
         JsonArray tools = [];
 
-        JsonObject? functionTool = BuildFunctionDeclarations(request);
+        JsonObject? functionTool = BuildFunctionDeclarations(request, effectiveTools);
         if (functionTool != null)
         {
             tools.Add(functionTool);
@@ -429,7 +517,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         return tools.Count > 0 ? tools : null;
     }
 
-    private static JsonObject? BuildFunctionDeclarations(ChatRequest request)
+    private static JsonObject? BuildFunctionDeclarations(ChatRequest request, IList<ChatTool> effectiveTools)
     {
         Model model = request.GetRequiredModel();
         if (!model.CurrentSnapshot.AllowToolCall)
@@ -437,7 +525,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
             return null;
         }
 
-        FunctionTool[] functionTools = request.Tools.OfType<FunctionTool>().ToArray();
+        FunctionTool[] functionTools = effectiveTools.OfType<FunctionTool>().ToArray();
         if (functionTools.Length == 0)
         {
             return null;
@@ -456,7 +544,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
                 declaration["description"] = tool.FunctionDescription;
             }
 
-            declaration["parameters"] = BuildGoogleSchema(tool.FunctionParameters);
+            declaration["parametersJsonSchema"] = BuildGoogleJsonSchema(tool.FunctionParameters);
             declarations.Add(declaration);
         }
 
@@ -466,256 +554,56 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         };
     }
 
-    private static JsonObject BuildGoogleSchema(string? openAiSchema)
+    private static JsonObject BuildGoogleJsonSchema(string? openAiSchema)
     {
-        JsonObject schema = new()
+        if (string.IsNullOrWhiteSpace(openAiSchema))
         {
-            ["type"] = "OBJECT"
-        };
-
-        if (string.IsNullOrEmpty(openAiSchema))
-        {
-            return schema;
+            return new JsonObject { ["type"] = "object" };
         }
 
-        JsonNode? parsed;
         try
         {
-            parsed = JsonNode.Parse(openAiSchema);
+            JsonNode? parsed = JsonNode.Parse(openAiSchema);
+            if (parsed is JsonObject root)
+            {
+                JsonObject schema = (JsonObject)root.DeepClone();
+                // Gemini rejects the JSON Schema meta keyword $schema.
+                schema.Remove("$schema");
+                return schema;
+            }
         }
         catch (JsonException)
         {
-            return schema;
         }
 
-        if (parsed is not JsonObject root)
-        {
-            return schema;
-        }
-
-        return ConvertSchema(root);
-    }
-
-    private static JsonObject ConvertSchema(JsonObject source)
-    {
-        JsonObject schema = new()
-        {
-            ["type"] = GetSchemaType(source, out bool isNullable)
-        };
-
-        if (isNullable)
-        {
-            schema["nullable"] = true;
-        }
-
-        if (TryGetStringValue(source, "description", out string? description))
-        {
-            schema["description"] = description;
-        }
-
-        if (source.TryGetPropertyValue("nullable", out JsonNode? nullableNode) && nullableNode is JsonValue nullableValue && nullableValue.TryGetValue(out bool explicitNullable) && explicitNullable)
-        {
-            schema["nullable"] = true;
-        }
-
-        if (source.TryGetPropertyValue("enum", out JsonNode? enumNode) && enumNode is JsonArray enumArray)
-        {
-            JsonArray convertedEnum = [];
-            foreach (JsonNode? node in enumArray)
-            {
-                if (node is JsonValue enumValue && enumValue.TryGetValue(out string? enumItem) && enumItem != null)
-                {
-                    convertedEnum.Add(enumItem);
-                }
-            }
-
-            if (convertedEnum.Count > 0)
-            {
-                schema["enum"] = convertedEnum;
-            }
-        }
-
-        if (source.TryGetPropertyValue("items", out JsonNode? itemsNode) && itemsNode is JsonObject itemsObject)
-        {
-            schema["items"] = ConvertSchema(itemsObject);
-        }
-
-        if (source.TryGetPropertyValue("properties", out JsonNode? propsNode) && propsNode is JsonObject props)
-        {
-            JsonObject properties = [];
-            foreach ((string key, JsonNode? value) in props)
-            {
-                if (value is JsonObject propertyObject)
-                {
-                    properties[key] = ConvertSchema(propertyObject);
-                }
-            }
-
-            if (properties.Count > 0)
-            {
-                schema["properties"] = properties;
-            }
-        }
-
-        CopyStringArrayProperty(source, schema, "required");
-        CopyInt64Property(source, schema, "minItems");
-        CopyInt64Property(source, schema, "maxItems");
-        CopyInt64Property(source, schema, "minProperties");
-        CopyInt64Property(source, schema, "maxProperties");
-        CopyInt64Property(source, schema, "minLength");
-        CopyInt64Property(source, schema, "maxLength");
-        CopyNumberProperty(source, schema, "minimum");
-        CopyNumberProperty(source, schema, "maximum");
-
-        if (TryGetStringValue(source, "pattern", out string? pattern))
-        {
-            schema["pattern"] = pattern;
-        }
-
-        return schema;
-    }
-
-    private static string GetSchemaType(JsonObject source, out bool isNullable)
-    {
-        isNullable = false;
-
-        if (source.TryGetPropertyValue("type", out JsonNode? typeNode))
-        {
-            if (typeNode is JsonValue typeValue && typeValue.TryGetValue(out string? singleType) && !string.IsNullOrWhiteSpace(singleType))
-            {
-                return ConvertSchemaType(singleType);
-            }
-
-            if (typeNode is JsonArray typeArray)
-            {
-                string? resolvedType = null;
-                foreach (JsonNode? node in typeArray)
-                {
-                    if (node is not JsonValue value || !value.TryGetValue(out string? currentType) || string.IsNullOrWhiteSpace(currentType))
-                    {
-                        continue;
-                    }
-
-                    if (string.Equals(currentType, "null", StringComparison.OrdinalIgnoreCase))
-                    {
-                        isNullable = true;
-                        continue;
-                    }
-
-                    resolvedType ??= currentType;
-                }
-
-                if (resolvedType != null)
-                {
-                    return ConvertSchemaType(resolvedType);
-                }
-
-                if (isNullable)
-                {
-                    return "NULL";
-                }
-            }
-        }
-
-        if (source.ContainsKey("properties"))
-        {
-            return "OBJECT";
-        }
-
-        if (source.ContainsKey("items"))
-        {
-            return "ARRAY";
-        }
-
-        return "STRING";
-    }
-
-    private static bool TryGetStringValue(JsonObject source, string propertyName, out string? value)
-    {
-        value = null;
-
-        if (source.TryGetPropertyValue(propertyName, out JsonNode? node) && node is JsonValue jsonValue && jsonValue.TryGetValue(out string? stringValue) && stringValue != null)
-        {
-            value = stringValue;
-            return true;
-        }
-
-        return false;
-    }
-
-    private static void CopyStringArrayProperty(JsonObject source, JsonObject target, string propertyName)
-    {
-        if (source.TryGetPropertyValue(propertyName, out JsonNode? node) && node is JsonArray sourceArray)
-        {
-            JsonArray targetArray = [];
-            foreach (JsonNode? item in sourceArray)
-            {
-                if (item is JsonValue value && value.TryGetValue(out string? stringItem) && stringItem != null)
-                {
-                    targetArray.Add(stringItem);
-                }
-            }
-
-            if (targetArray.Count > 0)
-            {
-                target[propertyName] = targetArray;
-            }
-        }
-    }
-
-    private static void CopyInt64Property(JsonObject source, JsonObject target, string propertyName)
-    {
-        if (!source.TryGetPropertyValue(propertyName, out JsonNode? node) || node is not JsonValue value)
-        {
-            return;
-        }
-
-        if (value.TryGetValue(out long int64Value))
-        {
-            target[propertyName] = int64Value.ToString();
-        }
-    }
-
-    private static void CopyNumberProperty(JsonObject source, JsonObject target, string propertyName)
-    {
-        if (!source.TryGetPropertyValue(propertyName, out JsonNode? node) || node is not JsonValue value)
-        {
-            return;
-        }
-
-        if (value.TryGetValue(out decimal decimalValue))
-        {
-            target[propertyName] = decimalValue;
-        }
-    }
-
-    private static string ConvertSchemaType(string? type)
-    {
-        return type switch
-        {
-            "integer" => "INTEGER",
-            "null" => "NULL",
-            "string" => "STRING",
-            "number" => "NUMBER",
-            "boolean" => "BOOLEAN",
-            "array" => "ARRAY",
-            "object" => "OBJECT",
-            _ => "STRING"
-        };
+        return new JsonObject { ["type"] = "object" };
     }
 
     private static JsonArray ConvertMessages(IList<NeutralMessage> messages)
     {
         JsonArray result = [];
+        Dictionary<string, string> toolCallNames = [];
         foreach (NeutralMessage message in messages)
         {
+            if (message.Role == NeutralChatRole.Assistant)
+            {
+                foreach (NeutralToolCallContent toolCall in message.Contents.OfType<NeutralToolCallContent>())
+                {
+                    if (!string.IsNullOrEmpty(toolCall.Id) && !string.IsNullOrEmpty(toolCall.Name))
+                    {
+                        toolCallNames[toolCall.Id] = toolCall.Name;
+                    }
+                }
+            }
+
             JsonObject content = new()
             {
                 ["role"] = message.Role switch
                 {
                     NeutralChatRole.User => "user",
                     NeutralChatRole.Assistant => "model",
-                    NeutralChatRole.Tool => "function",
+                    // Gemini expects function responses to be sent in a user turn.
+                    NeutralChatRole.Tool => "user",
                     NeutralChatRole.System => "user",
                     _ => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, $"Unsupported message role: {message.Role} in {nameof(GoogleAI2ChatService)}"),
                 }
@@ -725,7 +613,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
             {
                 NeutralChatRole.User => BuildUserParts(message),
                 NeutralChatRole.Assistant => BuildAssistantParts(message),
-                NeutralChatRole.Tool => BuildToolParts(message),
+                NeutralChatRole.Tool => BuildToolParts(message, toolCallNames),
                 NeutralChatRole.System => BuildUserParts(message),
                 _ => throw new NotSupportedException($"Unsupported message role: {message.Role} in {nameof(GoogleAI2ChatService)}"),
             };
@@ -814,7 +702,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         }
     }
 
-    private static JsonArray BuildToolParts(NeutralMessage message)
+    private static JsonArray BuildToolParts(NeutralMessage message, IReadOnlyDictionary<string, string> toolCallNames)
     {
         IReadOnlyList<NeutralToolResponseGroup> groups = message.GetToolResponseGroups();
         if (groups.Count == 0)
@@ -825,7 +713,7 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         JsonArray parts = [];
         foreach (NeutralToolResponseGroup group in groups)
         {
-            parts.Add(ToolCallMessageToPart(group));
+            parts.Add(ToolCallMessageToPart(group, toolCallNames));
 
             foreach (NeutralContent attachedContent in group.AttachedContents.Where(c => c is not NeutralFileBlobContent))
             {
@@ -840,11 +728,17 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
         return parts;
     }
 
-    private static JsonObject ToolCallMessageToPart(NeutralToolResponseGroup group)
+    private static JsonObject ToolCallMessageToPart(NeutralToolResponseGroup group, IReadOnlyDictionary<string, string> toolCallNames)
     {
+        string toolCallId = group.ToolResponse.ToolCallId;
+        string functionName = toolCallNames.TryGetValue(toolCallId, out string? mappedName) && !string.IsNullOrWhiteSpace(mappedName)
+            ? mappedName
+            : toolCallId;
+
         JsonObject functionResponse = new()
         {
-            ["name"] = group.ToolResponse.ToolCallId,
+            ["id"] = toolCallId,
+            ["name"] = functionName,
             ["response"] = new JsonObject
             {
                 ["result"] = group.ToolResponse.Response,
@@ -899,10 +793,45 @@ public class GoogleAI2ChatService(IHttpClientFactory httpClientFactory) : ChatCo
             NeutralThinkContent => null,
             NeutralToolCallContent => null,
             NeutralToolCallResponseContent => null,
+            NeutralDocumentContent document => ToGoogleDocumentPart(document),
+            NeutralRawBlockContent rawBlock => throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                $"Gemini target does not support content block type '{rawBlock.Type}'."),
             NeutralFileUrlContent => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "FileUrl content is not supported for Google AI. Please convert to binary data first."),
             NeutralFileContent => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "File content should be materialized before sending to Google AI."),
             _ => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, $"Unsupported content type: {content.GetType().Name}")
         };
+    }
+
+    private static JsonObject ToGoogleDocumentPart(NeutralDocumentContent document)
+    {
+        if (!string.IsNullOrWhiteSpace(document.ProviderFileId))
+        {
+            throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                "Gemini target does not support provider file_id document content.");
+        }
+
+        if (document.Data != null)
+        {
+            return new JsonObject
+            {
+                ["inlineData"] = new JsonObject
+                {
+                    ["mimeType"] = document.MediaType ?? "application/octet-stream",
+                    ["data"] = Convert.ToBase64String(document.Data)
+                }
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(document.Url))
+        {
+            throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                "Gemini target does not support document URL content.");
+        }
+
+        throw new CustomChatServiceException(DBFinishReason.BadParameter, "Document content has no supported source.");
     }
 
     private static JsonNode? ParseJson(string? json)

@@ -1,3 +1,4 @@
+using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.Controllers.Users.Usages.Dtos;
 using Chats.BE.Services;
 using Chats.BE.Services.FileServices;
@@ -124,16 +125,19 @@ public sealed class ChatServiceVisionFilterTests
     }
 
     [Fact]
-    public async Task FilterVision_ShouldDropUserFileLinks_WhenVisionDisabled()
+    public async Task FilterVision_ShouldThrowBadParameter_ForUserFileLinks_WhenVisionDisabled()
     {
         TestChatService service = new();
         FileUrlProvider fup = CreateFileUrlProvider();
 
         IList<NeutralMessage> messages = [NeutralMessage.FromUser(NeutralFileUrlContent.Create("https://example.com/image.png"))];
 
-        NeutralMessage filtered = Assert.Single(await service.FilterAsync(true, false, messages, fup, CancellationToken.None));
+        CustomChatServiceException ex = await Assert.ThrowsAsync<CustomChatServiceException>(
+            () => service.FilterAsync(true, false, messages, fup, CancellationToken.None));
 
-        Assert.Empty(filtered.Contents);
+        Assert.Equal(DBFinishReason.BadParameter, ex.ErrorCode);
+        Assert.Contains("image", ex.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("vision", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private sealed class DefaultHttpClientFactory : IHttpClientFactory

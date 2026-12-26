@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Chats.BE.Controllers.Chats.Chats;
+using Chats.DB.Enums;
 
 namespace Chats.BE.Services.Models.Neutral.Conversions;
 
@@ -32,18 +34,16 @@ public static class AnthropicConversions
                 _ => throw new ArgumentException($"Unknown role: {role}")
             };
 
-            List<NeutralContent> contents = ParseContent(content);
-
             if (chatRole == NeutralChatRole.User)
             {
-                AppendUserMessageContents(messages, contents);
+                ParseUserMessage(messages, content);
             }
             else
             {
                 messages.Add(new NeutralMessage
                 {
                     Role = chatRole,
-                    Contents = contents
+                    Contents = ParseContent(content)
                 });
             }
         }
@@ -51,43 +51,69 @@ public static class AnthropicConversions
         return messages;
     }
 
-    private static void AppendUserMessageContents(List<NeutralMessage> messages, IEnumerable<NeutralContent> contents)
+    private static void ParseUserMessage(List<NeutralMessage> messages, JsonNode content)
     {
-        List<NeutralContent> userBuffer = [];
-
-        foreach (NeutralContent content in contents)
+        if (content is JsonValue stringValue && stringValue.TryGetValue(out string? text))
         {
-            if (content is NeutralToolCallResponseContent)
+            if (!string.IsNullOrEmpty(text))
             {
-                if (userBuffer.Count > 0)
-                {
-                    messages.Add(new NeutralMessage
-                    {
-                        Role = NeutralChatRole.User,
-                        Contents = [.. userBuffer]
-                    });
-                    userBuffer.Clear();
-                }
-
-                messages.Add(new NeutralMessage
-                {
-                    Role = NeutralChatRole.Tool,
-                    Contents = [content]
-                });
-                continue;
+                messages.Add(NeutralMessage.FromUserText(text));
             }
-
-            userBuffer.Add(content);
+            return;
         }
 
-        if (userBuffer.Count > 0)
+        if (content is not JsonArray contentArray)
         {
+            return;
+        }
+
+        List<NeutralContent> userBuffer = [];
+        void FlushUserBuffer()
+        {
+            if (userBuffer.Count == 0)
+            {
+                return;
+            }
+
             messages.Add(new NeutralMessage
             {
                 Role = NeutralChatRole.User,
-                Contents = userBuffer
+                Contents = [.. userBuffer]
             });
+            userBuffer.Clear();
         }
+
+        foreach (JsonNode? blockNode in contentArray)
+        {
+            if (blockNode is not JsonObject block)
+            {
+                continue;
+            }
+
+            string? type = (string?)block["type"];
+            if (type == "tool_result")
+            {
+                FlushUserBuffer();
+                List<NeutralContent> toolResultContents = ParseToolResultBlock(block);
+                if (toolResultContents.Count > 0)
+                {
+                    messages.Add(new NeutralMessage
+                    {
+                        Role = NeutralChatRole.Tool,
+                        Contents = toolResultContents
+                    });
+                }
+                continue;
+            }
+
+            NeutralContent? contentItem = ParseSingleContentBlock(block);
+            if (contentItem != null)
+            {
+                userBuffer.Add(contentItem);
+            }
+        }
+
+        FlushUserBuffer();
     }
 
     /// <summary>
@@ -147,95 +173,281 @@ public static class AnthropicConversions
         {
             foreach (JsonNode? block in contentArray)
             {
-                if (block == null) continue;
-
-                string? type = (string?)block["type"];
-                NeutralCacheControl? cacheControl = ParseCacheControl(block["cache_control"]);
-
-                switch (type)
+                if (block is not JsonObject blockObject)
                 {
-                    case "text":
-                        string? blockText = (string?)block["text"];
-                        if (!string.IsNullOrEmpty(blockText))
-                        {
-                            contents.Add(NeutralTextContent.Create(blockText, cacheControl));
-                        }
-                        break;
+                    continue;
+                }
 
-                    case "image":
-                        JsonNode? source = block["source"];
-                        if (source != null)
-                        {
-                            string? sourceType = (string?)source["type"];
-                            if (sourceType == "base64")
-                            {
-                                string? mediaType = (string?)source["media_type"] ?? "image/jpeg";
-                                string? data = (string?)source["data"];
-                                if (!string.IsNullOrEmpty(data))
-                                {
-                                    byte[] imageBytes = Convert.FromBase64String(data);
-                                    contents.Add(NeutralFileBlobContent.Create(imageBytes, mediaType, cacheControl));
-                                }
-                            }
-                            else if (sourceType == "url")
-                            {
-                                string? url = (string?)source["url"];
-                                if (!string.IsNullOrEmpty(url))
-                                {
-                                    contents.Add(NeutralFileUrlContent.Create(url, cacheControl));
-                                }
-                            }
-                        }
-                        break;
+                if ((string?)blockObject["type"] == "tool_result")
+                {
+                    contents.AddRange(ParseToolResultBlock(blockObject));
+                    continue;
+                }
 
-                    case "tool_use":
-                        string? toolId = (string?)block["id"];
-                        string? toolName = (string?)block["name"];
-                        JsonNode? input = block["input"];
-                        if (!string.IsNullOrEmpty(toolId) && !string.IsNullOrEmpty(toolName))
-                        {
-                            string inputJson = input?.ToJsonString() ?? "{}";
-                            contents.Add(NeutralToolCallContent.Create(toolId, toolName, inputJson, cacheControl));
-                        }
-                        break;
-
-                    case "tool_result":
-                        string? toolUseId = (string?)block["tool_use_id"];
-                        bool isError = (bool?)block["is_error"] ?? false;
-                        JsonNode? resultContent = block["content"];
-                        if (!string.IsNullOrEmpty(toolUseId))
-                        {
-                            string? response = resultContent switch
-                            {
-                                JsonValue jv when jv.TryGetValue(out string? s) => s,
-                                JsonArray arr => string.Join("\n", arr.Select(ExtractResultText)),
-                                _ => resultContent?.ToJsonString()
-                            };
-                            contents.Add(NeutralToolCallResponseContent.Create(toolUseId, response ?? "", !isError, 0, cacheControl));
-                        }
-                        break;
-
-                    case "thinking":
-                        string? thinking = (string?)block["thinking"];
-                        string? signature = (string?)block["signature"];
-                        if (!string.IsNullOrEmpty(thinking))
-                        {
-                            contents.Add(NeutralThinkContent.Create(thinking, signature, cacheControl));
-                        }
-                        break;
-
-                    case "redacted_thinking":
-                        string? redactedSig = (string?)block["data"];
-                        if (!string.IsNullOrEmpty(redactedSig))
-                        {
-                            contents.Add(NeutralThinkContent.Create("", redactedSig, cacheControl));
-                        }
-                        break;
+                NeutralContent? parsed = ParseSingleContentBlock(blockObject);
+                if (parsed != null)
+                {
+                    contents.Add(parsed);
                 }
             }
         }
 
         return contents;
+    }
+
+    private static NeutralContent? ParseSingleContentBlock(JsonObject block)
+    {
+        string? type = (string?)block["type"];
+        NeutralCacheControl? cacheControl = ParseCacheControl(block["cache_control"]);
+
+        switch (type)
+        {
+            case "text":
+            {
+                string? blockText = (string?)block["text"];
+                return string.IsNullOrEmpty(blockText)
+                    ? null
+                    : NeutralTextContent.Create(blockText, cacheControl);
+            }
+
+            case "image":
+                return ParseImageContent(block, cacheControl);
+
+            case "tool_use":
+            {
+                string? toolId = (string?)block["id"];
+                string? toolName = (string?)block["name"];
+                JsonNode? input = block["input"];
+                if (!string.IsNullOrEmpty(toolId) && !string.IsNullOrEmpty(toolName))
+                {
+                    string inputJson = input?.ToJsonString() ?? "{}";
+                    return NeutralToolCallContent.Create(toolId, toolName, inputJson, cacheControl);
+                }
+                return null;
+            }
+
+            case "document":
+                return ParseDocumentContent(block, cacheControl);
+
+            case "container_upload":
+            {
+                JsonObject raw = (JsonObject)block.DeepClone();
+                return NeutralRawBlockContent.Create("container_upload", raw, cacheControl);
+            }
+
+            case "thinking":
+            {
+                string? thinking = (string?)block["thinking"];
+                string? signature = (string?)block["signature"];
+                if (!string.IsNullOrEmpty(thinking))
+                {
+                    return NeutralThinkContent.Create(thinking, signature, cacheControl);
+                }
+                return null;
+            }
+
+            case "redacted_thinking":
+            {
+                string? redactedSig = (string?)block["data"];
+                if (!string.IsNullOrEmpty(redactedSig))
+                {
+                    return NeutralThinkContent.Create("", redactedSig, cacheControl);
+                }
+                return null;
+            }
+
+            default:
+                throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"Unsupported content block type '{type ?? "<null>"}'.");
+        }
+    }
+
+    private static List<NeutralContent> ParseToolResultBlock(JsonObject block)
+    {
+        string? toolUseId = (string?)block["tool_use_id"];
+        if (string.IsNullOrEmpty(toolUseId))
+        {
+            return [];
+        }
+
+        bool isError = (bool?)block["is_error"] ?? false;
+        NeutralCacheControl? cacheControl = ParseCacheControl(block["cache_control"]);
+        JsonNode? resultContent = block["content"];
+
+        string response = "";
+        List<NeutralContent> attachments = [];
+
+        if (resultContent is JsonValue stringValue && stringValue.TryGetValue(out string? text))
+        {
+            response = text ?? "";
+        }
+        else if (resultContent is JsonArray resultArray)
+        {
+            List<string> texts = [];
+            foreach (JsonNode? childNode in resultArray)
+            {
+                if (childNode is not JsonObject child)
+                {
+                    continue;
+                }
+
+                string? childType = (string?)child["type"];
+                switch (childType)
+                {
+                    case "text":
+                        string? childText = (string?)child["text"];
+                        if (childText != null)
+                        {
+                            texts.Add(childText);
+                        }
+                        break;
+
+                    case "image":
+                    {
+                        NeutralContent? image = ParseImageContent(child, ParseCacheControl(child["cache_control"]));
+                        if (image != null)
+                        {
+                            attachments.Add(image);
+                        }
+                        break;
+                    }
+
+                    case "document":
+                    {
+                        NeutralContent? document = ParseDocumentContent(child, ParseCacheControl(child["cache_control"]));
+                        if (document != null)
+                        {
+                            attachments.Add(document);
+                        }
+                        break;
+                    }
+
+                    default:
+                        throw new CustomChatServiceException(
+                            DBFinishReason.BadParameter,
+                            $"Unsupported tool_result content block type '{childType ?? "<null>"}'.");
+                }
+            }
+            response = string.Join("\n", texts);
+        }
+        else if (resultContent is JsonObject singleBlock)
+        {
+            // Only text is valid as a non-array shorthand; process it like a single block.
+            string? singleType = (string?)singleBlock["type"];
+            if (singleType == "text")
+            {
+                response = (string?)singleBlock["text"] ?? "";
+            }
+            else
+            {
+                NeutralContent? parsed = ParseSingleContentBlock(singleBlock);
+                if (parsed != null)
+                {
+                    attachments.Add(parsed);
+                }
+            }
+        }
+        else if (resultContent != null)
+        {
+            response = resultContent.ToJsonString();
+        }
+
+        List<NeutralContent> contents =
+        [
+            NeutralToolCallResponseContent.Create(toolUseId, response, !isError, 0, cacheControl),
+            .. attachments
+        ];
+        return contents;
+    }
+
+    private static NeutralContent? ParseImageContent(JsonObject block, NeutralCacheControl? cacheControl)
+    {
+        JsonNode? source = block["source"];
+        if (source is not JsonObject sourceObj)
+        {
+            return null;
+        }
+
+        string? sourceType = (string?)sourceObj["type"];
+        if (sourceType == "base64")
+        {
+            string? mediaType = (string?)sourceObj["media_type"] ?? "image/jpeg";
+            string? data = (string?)sourceObj["data"];
+            if (!string.IsNullOrEmpty(data))
+            {
+                byte[] imageBytes = Convert.FromBase64String(data);
+                return NeutralFileBlobContent.Create(imageBytes, mediaType, cacheControl);
+            }
+        }
+        else if (sourceType == "url")
+        {
+            string? url = (string?)sourceObj["url"];
+            if (!string.IsNullOrEmpty(url))
+            {
+                return NeutralFileUrlContent.Create(url, cacheControl);
+            }
+        }
+
+        return null;
+    }
+
+    private static NeutralContent? ParseDocumentContent(JsonObject block, NeutralCacheControl? cacheControl)
+    {
+        JsonNode? sourceNode = block["source"];
+        if (sourceNode is not JsonObject source)
+        {
+            throw new CustomChatServiceException(DBFinishReason.BadParameter, "Anthropic document block is missing a source object.");
+        }
+
+        string? title = (string?)block["title"];
+        string? sourceType = (string?)source["type"];
+        switch (sourceType)
+        {
+            case "base64":
+            {
+                string mediaType = (string?)source["media_type"] ?? "application/pdf";
+                string? data = (string?)source["data"];
+                if (string.IsNullOrEmpty(data))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "Anthropic document base64 source is missing data.");
+                }
+                byte[] bytes = Convert.FromBase64String(data);
+                return NeutralDocumentContent.FromBlob(bytes, mediaType, title, cacheControl);
+            }
+            case "url":
+            {
+                string? url = (string?)source["url"];
+                if (string.IsNullOrWhiteSpace(url))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "Anthropic document URL source is missing url.");
+                }
+                return NeutralDocumentContent.FromUrl(url, title, cacheControl: cacheControl);
+            }
+            case "file":
+            {
+                string? fileId = (string?)source["file_id"];
+                if (string.IsNullOrWhiteSpace(fileId))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "Anthropic document file source is missing file_id.");
+                }
+                return NeutralDocumentContent.FromProviderFile(fileId, title, cacheControl: cacheControl);
+            }
+            case "text":
+            {
+                string? data = (string?)source["data"];
+                if (string.IsNullOrEmpty(data))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "Anthropic document text source is missing data.");
+                }
+                string text = string.IsNullOrWhiteSpace(title) ? data : $"[{title}]\n{data}";
+                return NeutralTextContent.Create(text, cacheControl);
+            }
+            default:
+                throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"Unsupported Anthropic document source type '{sourceType ?? "<null>"}'.");
+        }
     }
 
     private static NeutralCacheControl? ParseCacheControl(JsonNode? cacheControlNode)
@@ -246,16 +458,5 @@ public static class AnthropicConversions
         if (string.IsNullOrEmpty(type)) return null;
 
         return new NeutralCacheControl { Type = type };
-    }
-
-    private static string? ExtractResultText(JsonNode? node)
-    {
-        if (node == null) return null;
-        string? type = (string?)node["type"];
-        if (type == "text")
-        {
-            return (string?)node["text"];
-        }
-        return node.ToJsonString();
     }
 }

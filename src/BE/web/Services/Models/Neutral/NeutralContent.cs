@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using DBFile = Chats.DB.File;
 
 namespace Chats.BE.Services.Models.Neutral;
@@ -16,7 +17,7 @@ public abstract record NeutralContent
     /// <summary>
     /// Returns true if this content represents a file (FileUrl, FileBlob, or FileId).
     /// </summary>
-    public bool IsFile => this is NeutralFileUrlContent or NeutralFileBlobContent or NeutralFileContent or NeutralProviderFileContent;
+    public bool IsFile => this is NeutralFileUrlContent or NeutralFileBlobContent or NeutralFileContent or NeutralProviderFileContent or NeutralDocumentContent;
 }
 
 /// <summary>
@@ -79,6 +80,113 @@ public record NeutralProviderFileContent : NeutralContent
 
     public static NeutralProviderFileContent Create(string remoteFileId, string mediaType, NeutralCacheControl? cacheControl = null)
         => new() { RemoteFileId = remoteFileId, MediaType = mediaType, CacheControl = cacheControl };
+}
+
+/// <summary>
+/// Document/file content with filename metadata. Supports inline binary, URL and provider file id sources.
+/// </summary>
+public record NeutralDocumentContent : NeutralContent
+{
+    public string? FileName { get; init; }
+    public string? MediaType { get; init; }
+    public byte[]? Data { get; init; }
+    public string? Url { get; init; }
+    public string? ProviderFileId { get; init; }
+
+    public bool HasInlineData => Data != null;
+    public bool HasUrl => !string.IsNullOrEmpty(Url);
+    public bool HasProviderFileId => !string.IsNullOrEmpty(ProviderFileId);
+
+    public static NeutralDocumentContent FromBlob(
+        byte[] data,
+        string mediaType,
+        string? fileName = null,
+        NeutralCacheControl? cacheControl = null)
+        => new()
+        {
+            Data = data,
+            MediaType = mediaType,
+            FileName = fileName,
+            CacheControl = cacheControl,
+        };
+
+    public static NeutralDocumentContent FromUrl(
+        string url,
+        string? fileName = null,
+        string? mediaType = null,
+        NeutralCacheControl? cacheControl = null)
+        => new()
+        {
+            Url = url,
+            FileName = fileName,
+            MediaType = mediaType,
+            CacheControl = cacheControl,
+        };
+
+    public static NeutralDocumentContent FromProviderFile(
+        string providerFileId,
+        string? fileName = null,
+        string? mediaType = null,
+        NeutralCacheControl? cacheControl = null)
+        => new()
+        {
+            ProviderFileId = providerFileId,
+            FileName = fileName,
+            MediaType = mediaType,
+            CacheControl = cacheControl,
+        };
+
+    public static bool TryParseDataUrl(string value, out string mediaType, out byte[] data)
+    {
+        mediaType = string.Empty;
+        data = [];
+        if (!value.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        int commaIndex = value.IndexOf(',');
+        if (commaIndex <= 5)
+        {
+            return false;
+        }
+
+        string header = value[5..commaIndex];
+        bool isBase64 = header.EndsWith(";base64", StringComparison.OrdinalIgnoreCase);
+        mediaType = (isBase64 ? header[..^7] : header).Split(';')[0];
+        if (string.IsNullOrWhiteSpace(mediaType))
+        {
+            mediaType = "application/octet-stream";
+        }
+
+        string payload = value[(commaIndex + 1)..];
+        try
+        {
+            data = isBase64 ? Convert.FromBase64String(payload) : System.Text.Encoding.UTF8.GetBytes(Uri.UnescapeDataString(payload));
+            return true;
+        }
+        catch (FormatException)
+        {
+            return false;
+        }
+    }
+}
+
+/// <summary>
+/// Provider-specific raw content block that can only be passed through to the originating provider.
+/// </summary>
+public record NeutralRawBlockContent : NeutralContent
+{
+    public required string Type { get; init; }
+    public required JsonObject Json { get; init; }
+
+    public static NeutralRawBlockContent Create(string type, JsonObject json, NeutralCacheControl? cacheControl = null)
+        => new()
+        {
+            Type = type,
+            Json = json,
+            CacheControl = cacheControl,
+        };
 }
 
 /// <summary>

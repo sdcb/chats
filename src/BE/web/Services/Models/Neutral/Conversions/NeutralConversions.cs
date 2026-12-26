@@ -1,4 +1,6 @@
 using System.Text.Json.Nodes;
+using Chats.BE.Controllers.Chats.Chats;
+using Chats.DB.Enums;
 
 namespace Chats.BE.Services.Models.Neutral;
 
@@ -220,6 +222,58 @@ public static class NeutralConversions
                             }
                         }
                         break;
+
+                    case "file":
+                    {
+                        JsonNode? fileNode = part["file"];
+                        if (fileNode is not JsonObject fileObj)
+                        {
+                            throw new CustomChatServiceException(
+                                DBFinishReason.BadParameter,
+                                "Content part 'file' must contain a file object.");
+                        }
+
+                        string? fileName = (string?)fileObj["filename"];
+                        string? fileId = (string?)fileObj["file_id"];
+                        string? fileData = (string?)fileObj["file_data"];
+                        string? fileUrl = (string?)fileObj["file_url"];
+
+                        if (!string.IsNullOrWhiteSpace(fileId))
+                        {
+                            yield return NeutralDocumentContent.FromProviderFile(fileId, fileName);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(fileData))
+                        {
+                            if (!NeutralDocumentContent.TryParseDataUrl(fileData, out string mediaType, out byte[] bytes))
+                            {
+                                throw new CustomChatServiceException(
+                                    DBFinishReason.BadParameter,
+                                    "Content part 'file' has invalid file_data; expected a base64 data URL.");
+                            }
+                            yield return NeutralDocumentContent.FromBlob(bytes, mediaType, fileName);
+                        }
+                        else if (!string.IsNullOrWhiteSpace(fileUrl))
+                        {
+                            yield return NeutralDocumentContent.FromUrl(fileUrl, fileName);
+                        }
+                        else
+                        {
+                            throw new CustomChatServiceException(
+                                DBFinishReason.BadParameter,
+                                "Content part 'file' must specify file_id, file_data, or file_url.");
+                        }
+                        break;
+                    }
+
+                    case "input_audio":
+                        throw new CustomChatServiceException(
+                            DBFinishReason.BadParameter,
+                            "Unsupported content part type 'input_audio'.");
+
+                    default:
+                        throw new CustomChatServiceException(
+                            DBFinishReason.BadParameter,
+                            $"Unsupported content part type '{type ?? "<null>"}'.");
                 }
             }
         }

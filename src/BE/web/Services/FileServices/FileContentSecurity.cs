@@ -1,4 +1,5 @@
 using Microsoft.Net.Http.Headers;
+using System.Diagnostics.CodeAnalysis;
 using System.Text;
 
 namespace Chats.BE.Services.FileServices;
@@ -97,7 +98,7 @@ public static class FileContentSecurity
         return string.IsNullOrEmpty(normalized) ? null : normalized;
     }
 
-    private static bool TryDetectKnownMediaType(ReadOnlySpan<byte> content, out string? mediaType)
+    private static bool TryDetectKnownMediaType(ReadOnlySpan<byte> content, [NotNullWhen(true)] out string? mediaType)
     {
         if (content.Length >= 8
             && content[..8].SequenceEqual(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }))

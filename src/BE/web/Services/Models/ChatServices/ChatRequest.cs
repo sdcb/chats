@@ -37,6 +37,8 @@ public record ChatRequest
 
     public IList<ChatTool> Tools { get; init; } = [];
 
+    public NeutralToolChoice? ToolChoice { get; init; }
+
     /// <summary>
     /// Enables the model provider's built-in code execution capability (e.g., Gemini codeExecution).
     /// This is intentionally NOT exposed to WebChat/API callers by default; unit tests may toggle it.
@@ -127,12 +129,17 @@ public record ChatRequest
     {
         ReasoningEfforts.ThrowIfInvalid(cco.ReasoningEffort);
 
+        IList<ChatTool> tools = cco.Tools;
+        NeutralToolChoice? toolChoice = cco.ToolChoice;
+        ValidateToolChoice(toolChoice, tools);
+
         return new ChatRequest
         {
             EndUserId = endUserId,
             Messages = messages,
             Streamed = streamed,
-            Tools = cco.Tools,
+            Tools = tools,
+            ToolChoice = toolChoice,
             TextFormat = cco.ResponseFormat,
             AllowParallelToolCalls = cco.AllowParallelToolCalls,
             TopP = cco.TopP,
@@ -150,5 +157,59 @@ public record ChatRequest
                 Effort = cco.ReasoningEffort,
             }
         };
+    }
+
+    public static IList<ChatTool> FilterToolsByChoice(IEnumerable<ChatTool> tools, NeutralToolChoice? toolChoice)
+    {
+        if (toolChoice?.AllowedToolNames is not { Count: > 0 } allowedNames)
+        {
+            return [.. tools];
+        }
+
+        HashSet<string> allowed = [.. allowedNames];
+        return [.. tools.Where(tool => tool is not FunctionTool functionTool || allowed.Contains(functionTool.FunctionName))];
+    }
+
+    public static void ValidateToolChoice(NeutralToolChoice? toolChoice, IEnumerable<ChatTool> tools)
+    {
+        if (toolChoice == null)
+        {
+            return;
+        }
+
+        HashSet<string> availableNames = [.. tools
+            .OfType<FunctionTool>()
+            .Select(tool => tool.FunctionName)];
+        // Anthropic built-in tools also have names.
+        foreach (ChatTool tool in tools)
+        {
+            if (tool is AnthropicBuiltInTool builtInTool)
+            {
+                availableNames.Add(builtInTool.Name);
+            }
+        }
+
+        if (toolChoice.Mode == NeutralToolChoiceMode.Specific)
+        {
+            if (string.IsNullOrWhiteSpace(toolChoice.ToolName) || !availableNames.Contains(toolChoice.ToolName))
+            {
+                throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"Tool choice references unknown tool '{toolChoice.ToolName}'.");
+            }
+        }
+
+        if (toolChoice.AllowedToolNames != null)
+        {
+            foreach (string allowedName in toolChoice.AllowedToolNames)
+            {
+                if (!availableNames.Contains(allowedName))
+                {
+                    throw new CustomChatServiceException(
+                        DBFinishReason.BadParameter,
+                        $"Tool choice references unknown tool '{allowedName}'.");
+                }
+            }
+        }
     }
 }

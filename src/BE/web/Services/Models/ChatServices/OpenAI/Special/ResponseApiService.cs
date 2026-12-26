@@ -1446,8 +1446,9 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
         }
 
         // Tools
+        IList<ChatTool> effectiveTools = ChatRequest.FilterToolsByChoice(request.Tools, request.ToolChoice);
         JsonArray functionTools = [];
-        foreach (FunctionTool tool in request.Tools.OfType<FunctionTool>())
+        foreach (FunctionTool tool in effectiveTools.OfType<FunctionTool>())
         {
             functionTools.Add(tool.ToResponseToolCall());
         }
@@ -1464,12 +1465,38 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
             body["tools"] = functionTools;
         }
 
+        if (request.ToolChoice != null)
+        {
+            body["tool_choice"] = BuildResponsesToolChoiceNode(request.ToolChoice);
+        }
+
+        if (request.AllowParallelToolCalls.HasValue)
+        {
+            body["parallel_tool_calls"] = request.AllowParallelToolCalls.Value;
+        }
+
         if (background)
         {
             body["background"] = true;
         }
 
         return body;
+    }
+
+    private static JsonNode BuildResponsesToolChoiceNode(NeutralToolChoice toolChoice)
+    {
+        return toolChoice.Mode switch
+        {
+            NeutralToolChoiceMode.Auto => JsonValue.Create("auto"),
+            NeutralToolChoiceMode.None => JsonValue.Create("none"),
+            NeutralToolChoiceMode.Required => JsonValue.Create("required"),
+            NeutralToolChoiceMode.Specific => new JsonObject
+            {
+                ["type"] = "function",
+                ["name"] = toolChoice.ToolName
+            },
+            _ => throw new CustomChatServiceException(DBFinishReason.BadParameter, $"Unsupported tool choice mode '{toolChoice.Mode}'.")
+        };
     }
 
     private static JsonArray BuildInputArray(ChatRequest request)
@@ -1656,12 +1683,51 @@ public class ResponseApiService(IHttpClientFactory httpClientFactory, ILogger<Re
                     ["file_id"] = providerFile.RemoteFileId
                 });
             }
+            else if (content is NeutralDocumentContent document)
+            {
+                parts.Add(BuildInputFilePart(document));
+            }
+            else if (content is NeutralRawBlockContent rawBlock)
+            {
+                throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"OpenAI Responses target does not support content block type '{rawBlock.Type}'.");
+            }
             else if (content is NeutralErrorContent error)
             {
                 parts.Add(new JsonObject { ["type"] = "input_text", ["text"] = error.Content });
             }
         }
         return parts;
+    }
+
+    private static JsonObject BuildInputFilePart(NeutralDocumentContent document)
+    {
+        JsonObject part = new() { ["type"] = "input_file" };
+        if (!string.IsNullOrWhiteSpace(document.FileName))
+        {
+            part["filename"] = document.FileName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(document.ProviderFileId))
+        {
+            part["file_id"] = document.ProviderFileId;
+            return part;
+        }
+
+        if (document.Data != null)
+        {
+            part["file_data"] = $"data:{document.MediaType ?? "application/octet-stream"};base64,{Convert.ToBase64String(document.Data)}";
+            return part;
+        }
+
+        if (!string.IsNullOrWhiteSpace(document.Url))
+        {
+            part["file_url"] = document.Url;
+            return part;
+        }
+
+        throw new CustomChatServiceException(DBFinishReason.BadParameter, "Document content has no supported source.");
     }
 
     private static JsonArray ContentToOutputParts(IList<NeutralContent> contents)

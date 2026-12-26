@@ -140,12 +140,13 @@ public class GoogleAI2ChatServiceTest
 
         JsonObject functionMessage = contents
             .Select(node => Assert.IsType<JsonObject>(node))
-            .First(content => (string?)content["role"] == "function");
+            .Last(content => (string?)content["role"] == "user");
 
         JsonArray parts = Assert.IsType<JsonArray>(functionMessage["parts"]);
         JsonObject functionResponsePart = Assert.IsType<JsonObject>(parts[0]);
         JsonObject functionResponse = Assert.IsType<JsonObject>(functionResponsePart["functionResponse"]);
-        Assert.Equal("call_1", (string?)functionResponse["name"]);
+        Assert.Equal("draw_chart", (string?)functionResponse["name"]);
+        Assert.Equal("call_1", (string?)functionResponse["id"]);
 
         JsonArray multimodalParts = Assert.IsType<JsonArray>(functionResponse["parts"]);
         JsonObject inlineData = Assert.IsType<JsonObject>(multimodalParts[0]?["inlineData"]);
@@ -211,7 +212,7 @@ public class GoogleAI2ChatServiceTest
     }
 
     [Fact]
-    public void BuildNativeRequestBody_FunctionToolWithNullableSchema_UsesGoogleNullableFields()
+    public void BuildNativeRequestBody_FunctionToolWithNullableSchema_PreservesJsonSchema()
     {
         GoogleAI2ChatService service = new(new DummyHttpClientFactory());
         ChatRequest request = CreateBaseChatRequest("gemini-3-flash-preview", "create session") with
@@ -258,17 +259,16 @@ public class GoogleAI2ChatServiceTest
         JsonObject functionTool = Assert.IsType<JsonObject>(tools[0]);
         JsonArray declarations = Assert.IsType<JsonArray>(functionTool["functionDeclarations"]);
         JsonObject declaration = Assert.IsType<JsonObject>(declarations[0]);
-        JsonObject parameters = Assert.IsType<JsonObject>(declaration["parameters"]);
-        JsonObject properties = Assert.IsType<JsonObject>(parameters["properties"]);
+        Assert.Null(declaration["parameters"]);
+        JsonObject schema = Assert.IsType<JsonObject>(declaration["parametersJsonSchema"]);
+        JsonObject properties = Assert.IsType<JsonObject>(schema["properties"]);
 
         JsonObject image = Assert.IsType<JsonObject>(properties["image"]);
-        Assert.Equal("STRING", image["type"]!.GetValue<string>());
-        Assert.True(image["nullable"]!.GetValue<bool>());
+        Assert.Equal(["string", "null"], image["type"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray());
         Assert.Equal("Docker image to use.", image["description"]!.GetValue<string>());
 
         JsonObject networkMode = Assert.IsType<JsonObject>(properties["networkMode"]);
-        Assert.Equal("STRING", networkMode["type"]!.GetValue<string>());
-        Assert.True(networkMode["nullable"]!.GetValue<bool>());
+        Assert.Equal(["string", "null"], networkMode["type"]!.AsArray().Select(node => node!.GetValue<string>()).ToArray());
         JsonArray enumValues = Assert.IsType<JsonArray>(networkMode["enum"]);
         Assert.Equal(["none", "bridge", "host"], enumValues.Select(node => node!.GetValue<string>()).ToArray());
     }

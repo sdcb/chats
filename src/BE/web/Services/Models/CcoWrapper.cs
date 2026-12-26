@@ -1,5 +1,7 @@
+using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.Services.Models.ChatServices.OpenAI;
 using Chats.BE.Services.Models.Neutral;
+using Chats.DB.Enums;
 using System.Globalization;
 using System.Text.Json.Nodes;
 
@@ -57,6 +59,116 @@ public class CcoWrapper(JsonObject json)
 
     public bool? AllowParallelToolCalls => (bool?)json["parallel_tool_calls"];
 
+    public NeutralToolChoice? ToolChoice => ParseToolChoice(json["tool_choice"]);
+
+    private static NeutralToolChoice? ParseToolChoice(JsonNode? node)
+    {
+        if (node == null)
+        {
+            return null;
+        }
+
+        if (node is JsonValue value && value.TryGetValue(out string? modeText))
+        {
+            return modeText switch
+            {
+                "auto" => NeutralToolChoice.Auto(),
+                "none" => NeutralToolChoice.None(),
+                "required" or "any" => NeutralToolChoice.Required(),
+                _ => throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"Unsupported tool_choice '{modeText}'."),
+            };
+        }
+
+        if (node is not JsonObject obj)
+        {
+            throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice must be a string or object.");
+        }
+
+        string? type = (string?)obj["type"];
+        switch (type)
+        {
+            case "function":
+            {
+                string? name = (string?)obj["function"]?["name"] ?? (string?)obj["name"];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice function is missing a tool name.");
+                }
+                return NeutralToolChoice.Specific(name);
+            }
+            case "tool":
+            {
+                string? name = (string?)obj["name"];
+                if (string.IsNullOrWhiteSpace(name))
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice tool is missing a tool name.");
+                }
+                return NeutralToolChoice.Specific(name);
+            }
+            case "allowed_tools":
+            {
+                JsonNode? allowedNode = obj["allowed_tools"];
+                if (allowedNode is not JsonObject allowedObj)
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice.allowed_tools must be an object.");
+                }
+
+                string mode = (string?)allowedObj["mode"] ?? "auto";
+                NeutralToolChoiceMode choiceMode = mode switch
+                {
+                    "auto" => NeutralToolChoiceMode.Auto,
+                    "none" => NeutralToolChoiceMode.None,
+                    "required" or "any" => NeutralToolChoiceMode.Required,
+                    _ => throw new CustomChatServiceException(
+                        DBFinishReason.BadParameter,
+                        $"Unsupported allowed_tools mode '{mode}'."),
+                };
+
+                List<string> allowedNames = [];
+                if (allowedObj["tools"] is JsonArray toolsArray)
+                {
+                    foreach (JsonNode? toolNode in toolsArray)
+                    {
+                        string? name = toolNode switch
+                        {
+                            JsonValue toolValue when toolValue.TryGetValue(out string? stringName) => stringName,
+                            JsonObject toolObj => (string?)toolObj["function"]?["name"] ?? (string?)toolObj["name"],
+                            _ => null,
+                        };
+                        if (!string.IsNullOrWhiteSpace(name))
+                        {
+                            allowedNames.Add(name);
+                        }
+                    }
+                }
+
+                if (allowedNames.Count == 0)
+                {
+                    throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice.allowed_tools must contain at least one tool name.");
+                }
+
+                return new NeutralToolChoice
+                {
+                    Mode = choiceMode,
+                    AllowedToolNames = allowedNames,
+                };
+            }
+            case "auto":
+                return NeutralToolChoice.Auto();
+            case "none":
+                return NeutralToolChoice.None();
+            case "required":
+            case "any":
+                return NeutralToolChoice.Required();
+            default:
+                throw new CustomChatServiceException(
+                    DBFinishReason.BadParameter,
+                    $"Unsupported tool_choice type '{type ?? "<null>"}'.");
+        }
+    }
+
     public ChatResponseFormat? ResponseFormat
     {
         get
@@ -103,11 +215,13 @@ public class CcoWrapper(JsonObject json)
 
                 string? description = (string?)function["description"];
                 JsonNode? parameters = function["parameters"];
+                bool? strict = (bool?)function["strict"];
 
                 tools.Add(FunctionTool.Create(
                     name,
                     description,
-                    parameters?.ToJsonString()
+                    parameters?.ToJsonString(),
+                    strict
                 ));
             }
             return tools;
