@@ -20,14 +20,22 @@ public sealed record FunctionTool : ChatTool
     public string? FunctionDescription { get; init; }
     public string? FunctionParameters { get; init; }
     public bool? FunctionSchemaIsStrict { get; init; }
+    public IReadOnlyList<string>? AllowedCallers { get; init; }
 
-    public static FunctionTool Create(string name, string? description = null, string? parameters = null)
+    public static FunctionTool Create(
+        string name,
+        string? description = null,
+        string? parameters = null,
+        bool? strict = null,
+        IReadOnlyList<string>? allowedCallers = null)
     {
         return new FunctionTool
         {
             FunctionName = name,
             FunctionDescription = description,
-            FunctionParameters = parameters
+            FunctionParameters = parameters,
+            FunctionSchemaIsStrict = strict,
+            AllowedCallers = allowedCallers
         };
     }
 
@@ -48,18 +56,16 @@ public sealed record FunctionTool : ChatTool
             function["parameters"] = JsonNode.Parse(FunctionParameters);
         }
 
-        JsonObject tool = new()
+        if (FunctionSchemaIsStrict == true)
+        {
+            function["strict"] = true;
+        }
+
+        return new JsonObject
         {
             ["type"] = "function",
             ["function"] = function
         };
-
-        if (FunctionSchemaIsStrict == true)
-        {
-            tool["strict"] = true;
-        }
-
-        return tool;
     }
 
     public JsonObject ToResponseToolCall()

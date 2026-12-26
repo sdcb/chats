@@ -611,13 +611,35 @@ public partial class ChatCompletionService(IHttpClientFactory httpClientFactory)
         }
 
         // Tools
-        JsonArray toolsArray = BuildFunctionToolsArray(request.Tools);
+        IList<ChatTool> effectiveTools = ChatRequest.FilterToolsByChoice(request.Tools, request.ToolChoice);
+        JsonArray toolsArray = BuildFunctionToolsArray(effectiveTools);
         if (toolsArray.Count > 0)
         {
             body["tools"] = toolsArray;
         }
 
+        if (request.ToolChoice != null)
+        {
+            body["tool_choice"] = BuildToolChoiceNode(request.ToolChoice);
+        }
+
         return body;
+    }
+
+    private static JsonNode BuildToolChoiceNode(NeutralToolChoice toolChoice)
+    {
+        return toolChoice.Mode switch
+        {
+            NeutralToolChoiceMode.Auto => JsonValue.Create("auto"),
+            NeutralToolChoiceMode.None => JsonValue.Create("none"),
+            NeutralToolChoiceMode.Required => JsonValue.Create("required"),
+            NeutralToolChoiceMode.Specific => new JsonObject
+            {
+                ["type"] = "function",
+                ["function"] = new JsonObject { ["name"] = toolChoice.ToolName }
+            },
+            _ => throw new CustomChatServiceException(DBFinishReason.BadParameter, $"Unsupported tool choice mode '{toolChoice.Mode}'.")
+        };
     }
 
     protected virtual JsonArray ParseHostedWebSearchAnnotations(JsonElement annotations)
@@ -862,9 +884,51 @@ public partial class ChatCompletionService(IHttpClientFactory httpClientFactory)
             NeutralToolCallContent => null, // Tool calls are handled separately
             NeutralToolCallResponseContent => null, // Tool responses are handled separately
             NeutralProviderFileContent providerFile => ToOpenAIProviderFilePart(providerFile),
+            NeutralDocumentContent document => ToOpenAIDocumentPart(document),
+            NeutralRawBlockContent rawBlock => throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                $"OpenAI ChatCompletions target does not support content block type '{rawBlock.Type}'."),
             NeutralFileContent => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "FileId content type should be converted to FileUrl or FileBlob before sending to OpenAI API in PreProcess."),
             _ => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, $"Content type {content.GetType().Name} is not supported.")
         };
+    }
+
+    protected virtual JsonObject ToOpenAIDocumentPart(NeutralDocumentContent document)
+    {
+        if (!string.IsNullOrWhiteSpace(document.ProviderFileId))
+        {
+            return new JsonObject
+            {
+                ["type"] = "file",
+                ["file"] = new JsonObject { ["file_id"] = document.ProviderFileId }
+            };
+        }
+
+        if (document.Data != null)
+        {
+            JsonObject file = new()
+            {
+                ["file_data"] = $"data:{document.MediaType ?? "application/octet-stream"};base64,{Convert.ToBase64String(document.Data)}"
+            };
+            if (!string.IsNullOrWhiteSpace(document.FileName))
+            {
+                file["filename"] = document.FileName;
+            }
+            return new JsonObject
+            {
+                ["type"] = "file",
+                ["file"] = file
+            };
+        }
+
+        if (!string.IsNullOrWhiteSpace(document.Url))
+        {
+            throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                "OpenAI ChatCompletions target does not support document/file URL input.");
+        }
+
+        throw new CustomChatServiceException(DBFinishReason.BadParameter, "Document content has no supported source.");
     }
 
     /// <summary>

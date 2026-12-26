@@ -2,8 +2,10 @@ using Chats.BE.Services.Models.ChatServices.OpenAI;
 using Chats.BE.Services.Models.Neutral;
 using Chats.BE.Services.Models.Neutral.Conversions;
 using System.Text.Json.Nodes;
+using Chats.BE.Controllers.Chats.Chats;
 using Chats.BE.Controllers.Users.Usages.Dtos;
 using Chats.DB;
+using Chats.DB.Enums;
 
 namespace Chats.BE.Services.Models;
 
@@ -65,8 +67,9 @@ public class AnthropicRequestWrapper(JsonObject json)
         // Parse messages using neutral conversions
         IList<NeutralMessage> messages = AnthropicConversions.ParseAnthropicMessages(MessagesNode);
         List<ChatTool> tools = ParseTools();
+        (NeutralToolChoice? toolChoice, bool? allowParallelToolCalls) = ParseToolChoice();
 
-        return new ChatRequest
+        ChatRequest request = new()
         {
             ChatConfig = config,
             EndUserId = userId,
@@ -74,9 +77,49 @@ public class AnthropicRequestWrapper(JsonObject json)
             Messages = messages,
             System = systemMessage,
             Tools = tools,
+            ToolChoice = toolChoice,
+            AllowParallelToolCalls = allowParallelToolCalls,
             TopP = TopP,
             Source = UsageSource.Api,
         };
+        ChatRequest.ValidateToolChoice(toolChoice, tools);
+        return request;
+    }
+
+    private (NeutralToolChoice? ToolChoice, bool? AllowParallelToolCalls) ParseToolChoice()
+    {
+        JsonNode? node = json["tool_choice"];
+        if (node == null)
+        {
+            return (null, null);
+        }
+
+        if (node is not JsonObject obj)
+        {
+            throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice must be an object.");
+        }
+
+        bool? allowParallel = null;
+        if (obj["disable_parallel_tool_use"] is JsonValue parallelValue && parallelValue.TryGetValue(out bool disableParallel))
+        {
+            allowParallel = !disableParallel;
+        }
+
+        string? type = (string?)obj["type"];
+        NeutralToolChoice? choice = type switch
+        {
+            "auto" => NeutralToolChoice.Auto(),
+            "none" => NeutralToolChoice.None(),
+            "any" => NeutralToolChoice.Required(),
+            "tool" => string.IsNullOrWhiteSpace((string?)obj["name"])
+                ? throw new CustomChatServiceException(DBFinishReason.BadParameter, "tool_choice tool is missing a tool name.")
+                : NeutralToolChoice.Specific((string)obj["name"]!),
+            _ => throw new CustomChatServiceException(
+                DBFinishReason.BadParameter,
+                $"Unsupported tool_choice type '{type ?? "<null>"}'."),
+        };
+
+        return (choice, allowParallel);
     }
 
     private List<ChatTool> ParseTools()
@@ -93,6 +136,15 @@ public class AnthropicRequestWrapper(JsonObject json)
             string? type = (string?)toolNode["type"];
             string? description = (string?)toolNode["description"];
             JsonNode? inputSchema = toolNode["input_schema"];
+            bool? strict = (bool?)toolNode["strict"];
+            List<string>? allowedCallers = null;
+            if (toolNode["allowed_callers"] is JsonArray allowedCallersArray)
+            {
+                allowedCallers = [.. allowedCallersArray
+                    .Select(item => (string?)item)
+                    .Where(item => !string.IsNullOrWhiteSpace(item))
+                    .Select(item => item!)];
+            }
 
             if (string.IsNullOrEmpty(name)) continue;
 
@@ -101,7 +153,9 @@ public class AnthropicRequestWrapper(JsonObject json)
                 tools.Add(FunctionTool.Create(
                     name,
                     description,
-                    inputSchema?.ToJsonString()
+                    inputSchema?.ToJsonString(),
+                    strict,
+                    allowedCallers
                 ));
             }
             else

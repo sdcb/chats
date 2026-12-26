@@ -329,6 +329,47 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
         ["source"] = new JsonObject { ["type"] = "file", ["file_id"] = providerFile.RemoteFileId }
     };
 
+    private static JsonObject CreateDocumentBlock(NeutralDocumentContent document)
+    {
+        JsonObject block = new() { ["type"] = "document" };
+        if (!string.IsNullOrWhiteSpace(document.FileName))
+        {
+            block["title"] = document.FileName;
+        }
+
+        if (!string.IsNullOrWhiteSpace(document.ProviderFileId))
+        {
+            block["source"] = new JsonObject
+            {
+                ["type"] = "file",
+                ["file_id"] = document.ProviderFileId
+            };
+        }
+        else if (document.Data != null)
+        {
+            block["source"] = new JsonObject
+            {
+                ["type"] = "base64",
+                ["media_type"] = document.MediaType ?? "application/octet-stream",
+                ["data"] = Convert.ToBase64String(document.Data)
+            };
+        }
+        else if (!string.IsNullOrWhiteSpace(document.Url))
+        {
+            block["source"] = new JsonObject
+            {
+                ["type"] = "url",
+                ["url"] = document.Url
+            };
+        }
+        else
+        {
+            throw new CustomChatServiceException(DBFinishReason.BadParameter, "Document content has no supported source.");
+        }
+
+        return block;
+    }
+
     protected virtual JsonNode? BuildThinkingNode(ChatRequest request, bool allowThinking)
     {
         if (allowThinking && request.ChatConfig.ThinkingBudget != null)
@@ -434,7 +475,8 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
             body["thinking"] = thinkingNode;
         }
 
-        JsonArray tools = BuildToolsArray(request.Tools);
+        IList<ChatTool> effectiveTools = ChatRequest.FilterToolsByChoice(request.Tools, request.ToolChoice);
+        JsonArray tools = BuildToolsArray(effectiveTools);
         if (SupportsHostedWebSearch
             && model.CurrentSnapshot.AllowSearch
             && request.ChatConfig.WebSearchEnabled
@@ -447,7 +489,48 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
             body["tools"] = tools;
         }
 
+        ApplyToolChoice(body, request);
+
         return body;
+    }
+
+    private static void ApplyToolChoice(JsonObject body, ChatRequest request)
+    {
+        NeutralToolChoice? toolChoice = request.ToolChoice;
+        bool disableParallel = request.AllowParallelToolCalls == false;
+
+        if (toolChoice == null && !disableParallel)
+        {
+            return;
+        }
+
+        JsonObject choiceNode;
+        if (toolChoice == null)
+        {
+            choiceNode = new JsonObject { ["type"] = "auto" };
+        }
+        else
+        {
+            choiceNode = toolChoice.Mode switch
+            {
+                NeutralToolChoiceMode.Auto => new JsonObject { ["type"] = "auto" },
+                NeutralToolChoiceMode.None => new JsonObject { ["type"] = "none" },
+                NeutralToolChoiceMode.Required => new JsonObject { ["type"] = "any" },
+                NeutralToolChoiceMode.Specific => new JsonObject
+                {
+                    ["type"] = "tool",
+                    ["name"] = toolChoice.ToolName
+                },
+                _ => throw new CustomChatServiceException(DBFinishReason.BadParameter, $"Unsupported tool choice mode '{toolChoice.Mode}'.")
+            };
+        }
+
+        if (disableParallel && toolChoice?.Mode != NeutralToolChoiceMode.None)
+        {
+            choiceNode["disable_parallel_tool_use"] = true;
+        }
+
+        body["tool_choice"] = choiceNode;
     }
 
     private static void AddSystemPrompt(JsonObject body, ChatRequest request)
@@ -542,18 +625,20 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
 
         static JsonObject ConvertFunctionTool(FunctionTool tool)
         {
-            JsonObject inputSchema = new() { ["type"] = "object" };
-
-            JsonObject? parameters = string.IsNullOrEmpty(tool.FunctionParameters) ? null : JsonSerializer.Deserialize<JsonObject>(tool.FunctionParameters);
-            if (parameters != null)
+            JsonObject inputSchema;
+            if (string.IsNullOrEmpty(tool.FunctionParameters))
             {
-                if (parameters.TryGetPropertyValue("properties", out JsonNode? props) && props != null)
+                inputSchema = new JsonObject { ["type"] = "object" };
+            }
+            else
+            {
+                JsonObject? parameters = JsonSerializer.Deserialize<JsonObject>(tool.FunctionParameters);
+                inputSchema = parameters != null
+                    ? (JsonObject)parameters.DeepClone()
+                    : new JsonObject { ["type"] = "object" };
+                if (!inputSchema.ContainsKey("type"))
                 {
-                    inputSchema["properties"] = JsonNode.Parse(props.ToJsonString());
-                }
-                if (parameters.TryGetPropertyValue("required", out JsonNode? req) && req != null)
-                {
-                    inputSchema["required"] = JsonNode.Parse(req.ToJsonString());
+                    inputSchema["type"] = "object";
                 }
             }
 
@@ -566,6 +651,21 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
             if (!string.IsNullOrEmpty(tool.FunctionDescription))
             {
                 result["description"] = tool.FunctionDescription;
+            }
+
+            if (tool.FunctionSchemaIsStrict == true)
+            {
+                result["strict"] = true;
+            }
+
+            if (tool.AllowedCallers is { Count: > 0 } allowedCallers)
+            {
+                JsonArray callers = [];
+                foreach (string caller in allowedCallers)
+                {
+                    callers.Add(caller);
+                }
+                result["allowed_callers"] = callers;
             }
 
             return result;
@@ -787,6 +887,8 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
                         }
                     },
                     NeutralProviderFileContent providerFile => CreateProviderFileBlock(providerFile),
+                    NeutralDocumentContent document => CreateDocumentBlock(document),
+                    NeutralRawBlockContent rawBlock => (JsonObject)rawBlock.Json.DeepClone(),
                     NeutralFileContent => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "FileId should be converted to FileUrl/FileBlob before conversion."),
                     _ => null
                 };
@@ -853,8 +955,10 @@ public class AnthropicChatService(IHttpClientFactory httpClientFactory) : ChatSe
                             AttachedContents = []
                         }),
                         NeutralProviderFileContent providerFile => CreateProviderFileBlock(providerFile),
+                        NeutralDocumentContent document => CreateDocumentBlock(document),
+                        NeutralRawBlockContent rawBlock => (JsonObject)rawBlock.Json.DeepClone(),
                         NeutralFileContent => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, "FileId should be converted to FileUrl/FileBlob before conversion."),
-                        _ => throw new CustomChatServiceException(DBFinishReason.InternalConfigIssue, $"Unsupported content type: {content.GetType().Name}")
+                        _ => throw new CustomChatServiceException(DBFinishReason.BadParameter, $"Unsupported content type: {content.GetType().Name}")
                     };
                 }
 
