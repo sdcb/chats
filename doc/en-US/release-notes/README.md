@@ -7,7 +7,18 @@ This page indexes all major version release notes for the Chats project, from th
 
 ---
 
-## [1.17.1](1.17.1.md) - 2026-11-22 ⭐ Latest Release
+## [1.17.2](1.17.2.md) - 2026-12-25 ⭐ Latest Release
+
+**Release status**: 1.17.2 is released. This is a security patch release; all users are encouraged to upgrade. No data migration is required.
+
+- 🔐 **Encryption & signing key hardening**: removes the public `ENCRYPTION_PASSWORD` placeholder and generates/persists URL encryption and JWT signing keys in the database, so restarts no longer invalidate logins
+- 🛡️ **Uploaded file serving hardening**: no longer trusts client Content-Type; unsafe types (HTML/SVG, etc.) are forced to download attachments with `nosniff` / CSP headers, including existing files
+
+[View Full Release Notes →](1.17.2.md)
+
+---
+
+## [1.17.1](1.17.1.md) - 2026-11-22
 
 **Release status**: 1.17.1 is released. This is a security patch release; all users are encouraged to upgrade.
 
