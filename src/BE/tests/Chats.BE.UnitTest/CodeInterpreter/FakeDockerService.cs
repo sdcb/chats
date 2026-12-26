@@ -12,6 +12,7 @@ public sealed class FakeDockerService : IDockerService
     public record UploadCall(string ContainerId, string Path, byte[] Content);
 
     private readonly Dictionary<(string containerId, string filePath), byte[]> _files = new();
+    private readonly HashSet<(string containerId, string directoryPath)> _directories = new();
 
     /// <summary>
     /// 配置对象
@@ -107,6 +108,38 @@ public sealed class FakeDockerService : IDockerService
         return $"{workDir}/{path}";
     }
 
+    public void AddDirectory(string containerId, string directoryPath)
+    {
+        string normalized = NormalizeForListing(directoryPath);
+        _directories.Add((containerId, normalized));
+    }
+
+    private static string NormalizeForListing(string path)
+    {
+        string normalized = path.Replace('\\', '/').Trim();
+        while (normalized.Contains("//", StringComparison.Ordinal))
+        {
+            normalized = normalized.Replace("//", "/", StringComparison.Ordinal);
+        }
+        if (normalized.Length > 1)
+        {
+            normalized = normalized.TrimEnd('/');
+        }
+        return normalized;
+    }
+
+    private static string GetParentDirectory(string normalizedPath)
+    {
+        int slash = normalizedPath.LastIndexOf('/');
+        return slash <= 0 ? "/" : normalizedPath[..slash];
+    }
+
+    private static string GetName(string normalizedPath)
+    {
+        int slash = normalizedPath.LastIndexOf('/');
+        return slash < 0 ? normalizedPath : normalizedPath[(slash + 1)..];
+    }
+
     #endregion
 
     #region IDockerService 实现
@@ -187,7 +220,41 @@ public sealed class FakeDockerService : IDockerService
     }
 
     public Task<List<FileEntry>> ListDirectoryAsync(string containerId, string path, CancellationToken cancellationToken = default)
-        => Task.FromResult(new List<FileEntry>());
+    {
+        string requestedDirectory = NormalizeForListing(path);
+        List<FileEntry> entries = [];
+
+        foreach (KeyValuePair<(string containerId, string filePath), byte[]> item in _files)
+        {
+            if (item.Key.containerId != containerId) continue;
+            string normalizedPath = NormalizeForListing(item.Key.filePath);
+            if (GetParentDirectory(normalizedPath) != requestedDirectory) continue;
+
+            entries.Add(new FileEntry
+            {
+                Path = normalizedPath,
+                Name = GetName(normalizedPath),
+                IsDirectory = false,
+                Size = item.Value.Length,
+            });
+        }
+
+        foreach ((string containerId, string directoryPath) directory in _directories)
+        {
+            if (directory.containerId != containerId) continue;
+            if (GetParentDirectory(directory.directoryPath) != requestedDirectory) continue;
+
+            entries.Add(new FileEntry
+            {
+                Path = directory.directoryPath,
+                Name = GetName(directory.directoryPath),
+                IsDirectory = true,
+                Size = 0,
+            });
+        }
+
+        return Task.FromResult(entries);
+    }
 
     public Task<byte[]> DownloadFileAsync(string containerId, string filePath, CancellationToken cancellationToken = default)
     {

@@ -23,6 +23,7 @@ using Chats.BE.Services.Keycloak;
 using Chats.BE.Services.RequestTracing;
 using Chats.BE.Services.TitleSummary;
 using Chats.BE.Services.Mcp;
+using Chats.BE.Services.ProviderFiles;
 
 namespace Chats.BE;
 
@@ -103,6 +104,7 @@ public class Program
         builder.Services.AddSingleton<GitHubReleaseChecker>();
         builder.Services.AddSingleton<IRequestTraceConfigProvider, RequestTraceConfigProvider>();
         builder.Services.AddSingleton<IRequestTraceQueue, RequestTraceQueue>();
+        builder.Services.AddSingleton<ResponseWebSocketTraceRecorder>();
         builder.Services.AddTransient<OutboundRequestTraceHandler>();
 
         builder.Services.AddScoped<CurrentUser>();
@@ -147,6 +149,7 @@ public class Program
         builder.Services.AddHostedService<RequestTracePersistService>();
         builder.Services.AddHostedService<RequestTraceScheduledDeleteService>();
         builder.Services.Configure<ChatOptions>(builder.Configuration.GetSection("Chat"));
+        builder.Services.AddProviderFiles(builder.Configuration);
 
         builder.Services.AddUrlEncryption();
         builder.Services.AddHttpContextAccessor();

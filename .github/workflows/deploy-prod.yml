@@ -1,0 +1,57 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to deploy (for example: v1.19.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: [self-hosted, Linux, X64, home-runner]
+    environment: production
+    steps:
+      - name: Validate release tag
+        env:
+          DEPLOY_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DEPLOY_TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag '$DEPLOY_TAG'. Expected format: vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
+            exit 1
+          fi
+          if [[ -n "${BASH_REMATCH[4]}" && ( "${BASH_REMATCH[4]}" == *"." || "${BASH_REMATCH[4]}" == *"-" || "${BASH_REMATCH[4]}" == *".-" || "${BASH_REMATCH[4]}" == *"-." ) ]]; then
+            echo "Invalid prerelease identifier in tag '$DEPLOY_TAG'." >&2
+            exit 1
+          fi
+          VERSION="${DEPLOY_TAG#v}"
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+          echo "IMAGE=docker.io/sdcb/chats:${VERSION}-linux-x64" >> "$GITHUB_ENV"
+
+      - name: Deploy to production
+        run: |
+          set -euo pipefail
+          cd /home/zhoujie/chats
+          docker manifest inspect "${IMAGE}" >/dev/null
+          STAMP=$(date +%Y%m%d_%H%M%S)
+          cp prod.env "prod.env.bak.${STAMP}"
+          sed -i "s/^PROD_TAG=.*/PROD_TAG=${VERSION}-linux-x64/" prod.env
+          docker pull "${IMAGE}"
+          docker compose --env-file=prod.env --project-name chats-prod up -d --remove-orphans
+          sleep 5
+          curl -fsS -o /dev/null http://127.0.0.1:8031/
+          {
+            echo "### Production deployment"
+            echo "- Image: \`${IMAGE}\`"
+            echo "- Backup: \`prod.env.bak.${STAMP}\`"
+            echo "- Container: \`$(docker ps --filter 'name=chats-prod' --format '{{.Names}}|{{.Image}}|{{.Status}}')\`"
+          } >> "$GITHUB_STEP_SUMMARY"

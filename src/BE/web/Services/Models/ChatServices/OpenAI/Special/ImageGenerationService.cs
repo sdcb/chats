@@ -439,6 +439,11 @@ public class ImageGenerationService(IHttpClientFactory httpClientFactory) : Chat
 
             if (!root.TryGetProperty("type", out JsonElement typeElement))
             {
+                foreach (ChatSegment segment in ProcessObjectStyleImageEvent(root, sw, eventIndex, item.Data))
+                {
+                    yield return segment;
+                }
+                eventIndex++;
                 continue;
             }
 
@@ -490,6 +495,132 @@ public class ImageGenerationService(IHttpClientFactory httpClientFactory) : Chat
 
             eventIndex++;
         }
+    }
+
+    /// <summary>
+    /// Handles OpenAI-compatible gateways that stream image results using an "object" field
+    /// instead of the standard "type" field. Example:
+    ///   {"object":"image.generation.chunk", ...progress only...}
+    ///   {"object":"image.generation.result","data":[{"b64_json":"..."}],"usage":{"input_tokens":...,"output_tokens":...}}
+    /// </summary>
+    private static IEnumerable<ChatSegment> ProcessObjectStyleImageEvent(JsonElement root, Stopwatch sw, int eventIndex, string rawData)
+    {
+        string? objectType = root.TryGetProperty("object", out JsonElement objectElement) && objectElement.ValueKind == JsonValueKind.String
+            ? objectElement.GetString()
+            : null;
+
+        if (objectType == "image.generation.chunk" || objectType == "image_edit.chunk")
+        {
+            // Progress-only event (progress_text / upstream_event_type); no image payload to emit.
+            yield break;
+        }
+
+        if (objectType != "image.generation.result" && objectType != "image_edit.result")
+        {
+            Console.WriteLine($"[{sw.Elapsed.TotalSeconds:F3}s] Unknown image event: {(rawData.Length > 200 ? rawData[..200] : rawData)} #{eventIndex}");
+            yield break;
+        }
+
+        List<ChatSegment> images = [];
+        if (root.TryGetProperty("data", out JsonElement dataElement) && dataElement.ValueKind == JsonValueKind.Array)
+        {
+            foreach (JsonElement dataItem in dataElement.EnumerateArray())
+            {
+                if (dataItem.ValueKind != JsonValueKind.Object
+                    || !dataItem.TryGetProperty("b64_json", out JsonElement b64Element)
+                    || b64Element.ValueKind != JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                string? b64Json = b64Element.GetString();
+                if (string.IsNullOrEmpty(b64Json))
+                {
+                    continue;
+                }
+
+                images.Add(ChatSegment.FromBase64Image(b64Json, ResolveContentType(dataItem, root, b64Json)));
+            }
+        }
+
+        ChatTokenUsage? usage = TryReadImageUsage(root);
+        Console.WriteLine($"[{sw.Elapsed.TotalSeconds:F3}s] {objectType} #{eventIndex}, images={images.Count}, input={usage?.InputTokens}, output={usage?.OutputTokens}");
+
+        foreach (ChatSegment image in images)
+        {
+            yield return image;
+        }
+        if (usage != null)
+        {
+            yield return ChatSegment.FromUsage(usage);
+        }
+        yield return ChatSegment.FromFinishReason(DBFinishReason.Success);
+    }
+
+    private static ChatTokenUsage? TryReadImageUsage(JsonElement root)
+    {
+        if (!root.TryGetProperty("usage", out JsonElement usageElement) || usageElement.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        int? inputTokens = TryGetInt32(usageElement, "input_tokens") ?? TryGetInt32(usageElement, "prompt_tokens");
+        int? outputTokens = TryGetInt32(usageElement, "output_tokens") ?? TryGetInt32(usageElement, "completion_tokens");
+        if (inputTokens == null && outputTokens == null)
+        {
+            return null;
+        }
+
+        return new ChatTokenUsage
+        {
+            InputTokens = inputTokens ?? 0,
+            OutputTokens = outputTokens ?? 0,
+            ReasoningTokens = 0,
+            CacheTokens = 0,
+        };
+    }
+
+    private static int? TryGetInt32(JsonElement element, string propertyName)
+    {
+        return element.TryGetProperty(propertyName, out JsonElement value)
+            && value.ValueKind == JsonValueKind.Number
+            && value.TryGetInt32(out int result)
+            ? result
+            : null;
+    }
+
+    private static string ResolveContentType(JsonElement dataItem, JsonElement root, string b64Json)
+    {
+        string? outputFormat = null;
+        if (dataItem.TryGetProperty("output_format", out JsonElement itemFormat) && itemFormat.ValueKind == JsonValueKind.String)
+        {
+            outputFormat = itemFormat.GetString();
+        }
+        else if (root.TryGetProperty("output_format", out JsonElement rootFormat) && rootFormat.ValueKind == JsonValueKind.String)
+        {
+            outputFormat = rootFormat.GetString();
+        }
+
+        if (!string.IsNullOrEmpty(outputFormat))
+        {
+            return GetContentTypeFromOutputFormat(outputFormat);
+        }
+
+        // Gateway omits output_format; detect the common image formats from base64 magic.
+        string prefix = b64Json.Length > 16 ? b64Json[..16] : b64Json;
+        if (prefix.StartsWith("/9j/", StringComparison.Ordinal))
+        {
+            return "image/jpeg";
+        }
+        if (prefix.StartsWith("R0lGOD", StringComparison.Ordinal))
+        {
+            return "image/gif";
+        }
+        if (prefix.StartsWith("UklGR", StringComparison.Ordinal))
+        {
+            return "image/webp";
+        }
+        return "image/png";
     }
 
     protected override Task<IList<NeutralMessage>> RewriteVisionMessages(bool supportsVisionLink, bool allowVision, IList<NeutralMessage> messages, FileUrlProvider fup, CancellationToken cancellationToken)

@@ -5,7 +5,7 @@ import { oneDark, oneLight } from 'react-syntax-highlighter/dist/cjs/styles/pris
 
 import useTranslation from '@/hooks/useTranslation';
 import { ChatSpanStatus, ToolCallContent, ToolResponseContent, ToolProgressDelta } from '@/types/chat';
-import { IconCheck, IconChevronRight, IconClipboard } from '@/components/Icons/index';
+import { IconCheck, IconChevronRight, IconCircleX, IconClipboard } from '@/components/Icons/index';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { isChatting } from '@/utils/chats';
 import { copyTextToClipboard } from '@/utils/clipboard';
@@ -17,6 +17,16 @@ interface ToolCallBlockProps {
 }
 
 const COMPLETED_AUTO_CLOSE_DELAY_MS = 1000;
+
+const formatToolDuration = (durationMs: number): string => {
+    if (durationMs < 1000) {
+        return `${Math.round(durationMs)}ms`;
+    }
+    if (durationMs < 10000) {
+        return `${(durationMs / 1000).toFixed(1)}s`;
+    }
+    return `${Math.round(durationMs / 1000)}s`;
+};
 
 interface WebSearchResult {
     type?: string;
@@ -211,6 +221,9 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
             case 'download_chat_files':
                 headerIcon = '📥';
                 break;
+            case 'deliver_file':
+                headerIcon = '📎';
+                break;
         }
 
         if (toolCall.n === 'web_search_call') {
@@ -315,6 +328,25 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
             return { header, headerIcon, metadataLine, displayParams };
         }
 
+        // deliver_file: 突出显示交付的文件名
+        if (toolCall.n === 'deliver_file') {
+            let header = toolCall.n;
+            if (obj) {
+                const fileName =
+                    typeof obj.fileName === 'string' && obj.fileName.trim().length > 0
+                        ? obj.fileName.trim()
+                        : null;
+                const path = typeof obj.path === 'string' && obj.path.trim().length > 0
+                    ? obj.path.trim()
+                    : null;
+                const displayName = fileName ?? path;
+                if (displayName) {
+                    header = `${toolCall.n}: ${displayName}`;
+                }
+            }
+            return { header, headerIcon, metadataLine: null, displayParams: toolCall.p };
+        }
+
         // destroy_session: 提取 header
         if (toolCall.n === 'destroy_session') {
             let header = toolCall.n;
@@ -349,6 +381,7 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
     };
 
     const { header, headerIcon, metadataLine, displayParams } = getDisplayInfo();
+    const isDeliverFile = toolCall.n === 'deliver_file';
 
     const toggleOpen = () => {
         if (autoCloseTimerRef.current !== null) {
@@ -411,7 +444,7 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
         <div className="codeblock relative font-sans text-base">
             {/* Tool header - 统一的标题栏 */}
             <div
-                className="flex items-center gap-2 px-2 h-8 bg-muted cursor-pointer transition-all duration-200 ease-in-out"
+                className={`flex items-center gap-2 px-2 h-8 cursor-pointer transition-all duration-200 ease-in-out ${isDeliverFile ? 'bg-primary/10 dark:bg-primary/15' : 'bg-muted'}`}
                 style={{
                     width: isOpen ? '100%' : 'fit-content',
                     maxWidth: '100%',
@@ -427,11 +460,25 @@ export const ToolCallBlock: FC<ToolCallBlockProps> = memo(({ toolCall, toolRespo
                     <span>{headerIcon}</span>
                     <span className="text-sm truncate">{header}</span>
                 </div>
-                <div
-                    className="flex items-center transition-transform duration-300 ease-in-out"
-                    style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
-                >
-                    <IconChevronRight size={18} className="stroke-muted-foreground" />
+                <div className="flex shrink-0 items-center gap-1.5">
+                    {toolResponse?.isSuccess === false && (
+                        <IconCircleX
+                            size={15}
+                            stroke="currentColor"
+                            className="text-destructive"
+                        />
+                    )}
+                    {toolResponse?.durationMs != null && toolResponse.durationMs > 0 && (
+                        <span className="text-xs text-muted-foreground">
+                            {formatToolDuration(toolResponse.durationMs)}
+                        </span>
+                    )}
+                    <div
+                        className="flex items-center transition-transform duration-300 ease-in-out"
+                        style={{ transform: isOpen ? 'rotate(90deg)' : 'rotate(0deg)' }}
+                    >
+                        <IconChevronRight size={18} className="stroke-muted-foreground" />
+                    </div>
                 </div>
             </div>
 

@@ -611,6 +611,7 @@ public class ChatController(
             systemMessage,
             enabledMcpServers);
 
+        await using ResponseWebSocketSession responseWebSocketSession = new();
         ChatRequest csr = new()
         {
             EndUserId = $"{chat.Id}-{chatSpan.SpanId}",
@@ -619,6 +620,7 @@ public class ChatController(
             System = systemMessage,
             Tools = [],
             Source = UsageSource.WebChat,
+            ResponseWebSocketSession = responseWebSocketSession,
         };
 
         // Build a stable name mapping for tools to avoid collisions while keeping names clean.

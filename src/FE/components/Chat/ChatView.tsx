@@ -824,6 +824,7 @@ const ChatView = memo(() => {
     messageId: string,
     toolCallId: string,
     result: string,
+    isSuccess?: boolean,
   ): IChatMessage[][] => {
     const lastMessageGroupIndex = selectedMsgs.length - 1;
     const messageList = selectedMsgs[lastMessageGroupIndex];
@@ -846,6 +847,7 @@ const ChatView = memo(() => {
           newContent[respIndex] = {
             ...existingToolResponse,
             r: result,
+            isSuccess,
             progress: undefined,
           };
         } else {
@@ -855,6 +857,7 @@ const ChatView = memo(() => {
             $type: MessageContentType.toolResponse,
             u: toolCallId,
             r: result,
+            isSuccess,
             progress: undefined,
           };
           if (callIndex >= 0) {
@@ -1171,6 +1174,9 @@ const ChatView = memo(() => {
         } else if (value.k === SseResponseKind.ResponseMessage) {
           const { r: msg, i: spanId } = value;
           const msgId = `${ResponseMessageTempId}-${spanId}`;
+          const tempMessage = selectedMessageList[selectedMessageList.length - 1]
+            ?.find((x) => x.id === msgId);
+          const stableId = tempMessage?.stableId ?? tempMessage?.id;
           selectedMessageList = changeSelectedResponseMessage(
             selectedMessageList,
             msgId,
@@ -1178,7 +1184,7 @@ const ChatView = memo(() => {
             ChatSpanStatus.None,
           );
           selectedMessageList = changeSelectedResponseMessageInfo(selectedMessageList, spanId, msg);
-          messageList.push(msg);
+          messageList.push(stableId ? { ...msg, stableId } : msg);
         } else if (value.k === SseResponseKind.StartResponse) {
           // StartResponse only carries response timing metadata.
         } else if (value.k === SseResponseKind.FileGenerating) {
@@ -1211,13 +1217,14 @@ const ChatView = memo(() => {
             completed,
           );
         } else if (value.k === SseResponseKind.ToolCompleted) {
-          const { u: toolCallId, r: result, i: spanId } = value as any;
+          const { u: toolCallId, r: result, i: spanId, s: isSuccess } = value as any;
           const msgId = `${ResponseMessageTempId}-${spanId}`;
           selectedMessageList = changeSelectedResponseToolResult(
             selectedMessageList,
             msgId,
             toolCallId,
             result,
+            isSuccess,
           );
           // 若该 span 的活动调用已完成，清除追踪
           if (currentToolCallIdBySpan.get(spanId) === toolCallId) {

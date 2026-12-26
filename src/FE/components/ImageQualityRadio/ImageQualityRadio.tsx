@@ -19,13 +19,14 @@ const ImageQualityRadio: FC<Props> = ({
   availableOptions,
 }) => {
   const { t } = useTranslation();
-  const allOptions = [
-    { value: 'low', id: 'low', label: t('low') },
-    { value: 'medium', id: 'medium', label: t('medium') },
-    { value: 'high', id: 'high', label: t('high') },
-  ];
-
-  const filteredOptions = allOptions.filter(option => availableOptions.includes(option.value));
+  const filteredOptions = availableOptions
+    .map(option => option.trim())
+    .filter((option, index, items) => option !== '' && items.indexOf(option) === index)
+    .map(option => ({
+      value: option,
+      id: `image-quality-${option}`,
+      label: t(option),
+    }));
 
   return (
     <div className="flex flex-col gap-2">

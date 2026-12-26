@@ -36,7 +36,7 @@ Chats reads configuration based on the .NET configuration system, with priority 
 | [`CodeInterpreter:MaxAllowedNetworkMode`](#66-codeinterpretermaxallowednetworkmode)                                              | `bridge`                                | Limits maximum network permissions            |
 | [`CodeInterpreter:DefaultResourceLimits`](#67-codeinterpreterdefaultresourcelimits)                                              | See details                             | Memory 2GB/CPU 2 cores/Processes 200          |
 | [`CodeInterpreter:MaxResourceLimits`](#68-codeinterpretermaxresourcelimits)                                                      | All `null`                              | null means no limit                           |
-| [`CodeInterpreter:MaxArtifactsFilesToUpload`](#69-codeinterpretermaxartifactsfilestoupload)                                      | `50`                                    | Max files to upload per turn                  |
+| [`CodeInterpreter:MaxArtifactsFilesToUpload`](#69-codeinterpretermaxartifactsfilestoupload)                                      | `50`                                    | Max files delivered/attached per turn         |
 | [`CodeInterpreter:MaxSingleUploadBytes`](#610-codeinterpretermaxsingleuploadbytes)                                               | `157286400`                             | 150MB, single file limit                      |
 | [`CodeInterpreter:MaxTotalUploadBytesPerTurn`](#611-codeinterpretermaxtotaluploadbytesperturn)                                   | `314572800`                             | 300MB, total limit per turn                   |
 | [`RequestTraceQueue:Capacity`](#91-requesttracequeuecapacity)                                                                    | `1000`                                  | Request trace in-memory queue capacity        |
@@ -180,7 +180,7 @@ This section introduces some common configuration items that apply to most appli
 
 The `CodePod` configuration group manages Docker container creation, working directories, output truncation, and other behaviors that the code interpreter sandbox depends on.
 
-> Important: The current version of the code interpreter toolchain **defaults to assuming the working directory is `/app` and the Artifacts directory is `/app/artifacts`** in multiple places. Unless you know what you're doing, it's recommended to keep `WorkDir=/app` and `ArtifactsDir=artifacts`.
+> Important: The current code interpreter toolchain **assumes the working directory is `/app`**. The `ArtifactsDir` setting is kept for compatibility with existing configuration, but the code interpreter no longer scans `/app/artifacts` automatically; files are delivered to the user explicitly via the `deliver_file` tool.
 
 ### 5.1 `CodePod:IsWindowsContainer`
 
@@ -214,7 +214,7 @@ The `CodePod` configuration group manages Docker container creation, working dir
 
 - **Type**: String (subdirectory name relative to `WorkDir`)
 - **Default**: `artifacts`
-- **Purpose**: Directory for storing exported files (for download/upload return).
+- **Purpose**: Legacy artifacts directory setting kept for compatibility; the code interpreter no longer scans it automatically and uses `deliver_file` for final delivery instead.
 
 ### 5.5 `CodePod:LabelPrefix`
 
@@ -236,7 +236,7 @@ The `CodePod` configuration group manages Docker container creation, working dir
 
 ## 6. CodeInterpreter (Code Interpreter / Sandbox Policy)
 
-The `CodeInterpreter` configuration group controls: the default sandbox image to use, execution timeout per command, session idle reclamation, network isolation, resource limits, and the artifacts upload quota that can be returned per round.
+The `CodeInterpreter` configuration group controls: the default sandbox image to use, execution timeout per command, session idle reclamation, network isolation, resource limits, and the quota for files delivered or attached per turn.
 
 ### 6.1 `CodeInterpreter:DefaultImage`
 
@@ -306,20 +306,20 @@ The `CodeInterpreter` configuration group controls: the default sandbox image to
 
 - **Type**: Integer
 - **Default**: `50`
-- **Purpose**: Maximum number of files allowed to be uploaded/returned from `/app/artifacts` per round.
+- **Purpose**: Maximum number of files that can be delivered via `deliver_file` or attached via `view_image` per turn.
 
 ### 6.10 `CodeInterpreter:MaxSingleUploadBytes`
 
 - **Type**: Integer (bytes) or `null`
 - **Default**: `157286400` (150MB)
-- **Purpose**: Limit the maximum return size of a single artifacts file.
+- **Purpose**: Limit the maximum size of a single file delivered via `deliver_file` or attached via `view_image`.
 - **Behavior**: `null` means no limit.
 
 ### 6.11 `CodeInterpreter:MaxTotalUploadBytesPerTurn`
 
 - **Type**: Integer (bytes) or `null`
 - **Default**: `314572800` (300MB)
-- **Purpose**: Limit the total size of all artifacts returned in a "single conversation turn".
+- **Purpose**: Limit the total size of all files delivered via `deliver_file` or attached via `view_image` in a "single conversation turn".
 - **Behavior**: `null` means no limit.
 
 ---

@@ -179,9 +179,11 @@ export function generateResponseMessage(
   modelName?: string,
   status = ChatSpanStatus.Pending,
 ) {
+  const tempId = `${ResponseMessageTempId}-${spanId}`;
   return {
     spanId: spanId,
-    id: `${ResponseMessageTempId}-${spanId}`,
+    id: tempId,
+    stableId: tempId,
     role: ChatRole.Assistant,
     parentId: parentId,
     status,

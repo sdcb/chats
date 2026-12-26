@@ -24,4 +24,7 @@ public partial class ModelKey
     [ForeignKey("CurrentSnapshotId")]
     [InverseProperty("ModelKey")]
     public virtual ModelKeySnapshot CurrentSnapshot { get; set; } = null!;
+
+    [InverseProperty("ModelKey")]
+    public virtual ICollection<ProviderFileMapping> ProviderFileMappings { get; set; } = new List<ProviderFileMapping>();
 }

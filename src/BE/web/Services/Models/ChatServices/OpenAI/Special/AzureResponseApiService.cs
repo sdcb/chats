@@ -1,10 +1,11 @@
 using Chats.DB;
 using Chats.DB.Enums;
 using Chats.BE.DB;
+using Chats.BE.Services.RequestTracing;
 
 namespace Chats.BE.Services.Models.ChatServices.OpenAI.Special;
 
-public class AzureResponseApiService(IHttpClientFactory httpClientFactory, ILogger<AzureResponseApiService> logger) : ResponseApiService(httpClientFactory, logger)
+public class AzureResponseApiService(IHttpClientFactory httpClientFactory, ILogger<AzureResponseApiService> logger, ResponseWebSocketTraceRecorder? traceRecorder = null) : ResponseApiService(httpClientFactory, logger, traceRecorder)
 {
     protected override string GetEndpoint(ModelKeySnapshot modelKey)
     {

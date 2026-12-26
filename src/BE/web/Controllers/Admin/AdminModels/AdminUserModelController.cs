@@ -1,4 +1,4 @@
-using Chats.DB;
+﻿using Chats.DB;
 using Chats.DB.Enums;
 using Chats.BE.Controllers.Admin.AdminModels.Dtos;
 using Chats.BE.Controllers.Admin.Common;
@@ -311,6 +311,7 @@ public class AdminUserModelController(ChatsDB db) : ControllerBase
                 SupportedImageSizes = Model.GetSupportedImageSizesAsArray(m.CurrentSnapshot.SupportedImageSizes),
                 ApiType = (DBApiType)m.CurrentSnapshot.ApiTypeId,
                 UseAsyncApi = m.CurrentSnapshot.UseAsyncApi,
+                SupportsWebSockets = m.CurrentSnapshot.SupportsWebSockets,
                 UseMaxCompletionTokens = m.CurrentSnapshot.UseMaxCompletionTokens,
                 IsLegacy = m.CurrentSnapshot.IsLegacy,
                 ThinkTagParserEnabled = m.CurrentSnapshot.ThinkTagParserEnabled,

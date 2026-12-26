@@ -142,6 +142,7 @@ const ModelModal = (props: IProps) => {
     // === API 配置 ===
     apiType: z.coerce.number(),
     useAsyncApi: z.boolean(),
+    supportsWebSockets: z.boolean(),
     useMaxCompletionTokens: z.boolean(),
     isLegacy: z.boolean(),
   } satisfies Record<keyof ModelFormValues, z.ZodTypeAny>)
@@ -260,6 +261,7 @@ const ModelModal = (props: IProps) => {
       customHeaders: '',
       customBody: '',
       useAsyncApi: false,
+      supportsWebSockets: false,
       useMaxCompletionTokens: false,
       isLegacy: false,
     },
@@ -301,6 +303,7 @@ const ModelModal = (props: IProps) => {
       
       apiType: values.apiType,
       useAsyncApi: values.useAsyncApi,
+      supportsWebSockets: values.supportsWebSockets,
       useMaxCompletionTokens: values.useMaxCompletionTokens,
       isLegacy: values.isLegacy,
     };
@@ -369,6 +372,7 @@ const ModelModal = (props: IProps) => {
         
         apiType: values.apiType,
         useAsyncApi: values.useAsyncApi,
+        supportsWebSockets: values.supportsWebSockets,
         useMaxCompletionTokens: values.useMaxCompletionTokens,
         isLegacy: values.isLegacy,
       };
@@ -429,6 +433,7 @@ const ModelModal = (props: IProps) => {
           customBody,
           apiType,
           useAsyncApi,
+          supportsWebSockets,
           useMaxCompletionTokens,
           isLegacy,
         } = selected;
@@ -475,6 +480,7 @@ const ModelModal = (props: IProps) => {
         
         form.setValue('apiType', apiType);
         form.setValue('useAsyncApi', useAsyncApi);
+        form.setValue('supportsWebSockets', supportsWebSockets);
         form.setValue('useMaxCompletionTokens', useMaxCompletionTokens);
         form.setValue('isLegacy', isLegacy);
       } else {

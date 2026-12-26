@@ -6,8 +6,10 @@ public static class HttpClientNames
     public const string ChatServiceAnthropic = "ChatService.Anthropic";
     public const string ChatServiceGemini = "ChatService.Gemini";
     public const string ChatServiceResponseApi = "ChatService.ResponseApi";
+    public const string ChatServiceResponseApiWebSocket = "ChatService.ResponseApi.WebSocket";
     public const string ChatServiceImageGeneration = "ChatService.ImageGeneration";
     public const string ChatServiceImageDownload = "ChatService.ImageDownload";
+    public const string ChatServiceProviderFiles = "ChatService.ProviderFiles";
     public const string SecurityKeycloakOAuth = "Security.KeycloakOAuth";
     public const string FileServiceUrlProvider = "FileService.UrlProvider";
     public const string AdminGitHubReleaseChecker = "Admin.GitHubReleaseChecker";
@@ -23,6 +25,7 @@ public static class HttpClientNames
         ChatServiceResponseApi,
         ChatServiceImageGeneration,
         ChatServiceImageDownload,
+        ChatServiceProviderFiles,
         SecurityKeycloakOAuth,
         FileServiceUrlProvider,
         AdminGitHubReleaseChecker,
