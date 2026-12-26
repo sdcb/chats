@@ -236,9 +236,9 @@ Invoke-WebRequest -Uri "https://chats.io.sdcb.ai/release/latest/chats-fe.zip" -O
 
 > **📌 注意事项**：
 > 
-> 1. `chats-fe.zip` 由 GitHub Actions 在代码合入 `main` 分支时自动生成
-> 2. 合入 `dev` 分支时不会触发更新
-> 3. 如需最新的开发版本，请使用前端开发模式
+> 1. 正式版 `chats-fe.zip` 由 GitHub Actions 的 Release workflow 从 `v*` tag 自动生成
+> 2. 仅合入 `main` 而未打 release tag 时不会更新正式发布文件
+> 3. 最新开发快照位于 `latest` 镜像前缀下；如需最新的开发版本，请使用前端开发模式
 
 #### 3. 运行后端
 

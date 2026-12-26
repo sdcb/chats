@@ -1,0 +1,442 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      version: ${{ steps.version.outputs.version }}
+      core_version: ${{ steps.version.outputs.core_version }}
+      major: ${{ steps.version.outputs.major }}
+      minor: ${{ steps.version.outputs.minor }}
+      is_prerelease: ${{ steps.version.outputs.is_prerelease }}
+      r2_dest: ${{ steps.version.outputs.r2_dest }}
+      msbuild_args: ${{ steps.version.outputs.msbuild_args }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Validate tag and compute version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG="${GITHUB_REF_NAME}"
+          if [[ ! "$TAG" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Invalid release tag '$TAG'. Expected format: vMAJOR.MINOR.PATCH[-PRERELEASE]" >&2
+            exit 1
+          fi
+
+          MAJOR="${BASH_REMATCH[1]}"
+          MINOR="${BASH_REMATCH[2]}"
+          PATCH="${BASH_REMATCH[3]}"
+          PRERELEASE="${BASH_REMATCH[4]}"
+          VERSION="${TAG#v}"
+          CORE_VERSION="${MAJOR}.${MINOR}.${PATCH}"
+
+          if [[ -n "$PRERELEASE" && ( "$PRERELEASE" == *"." || "$PRERELEASE" == *"-" || "$PRERELEASE" == *".-" || "$PRERELEASE" == *"-." ) ]]; then
+            echo "Invalid prerelease identifier in tag '$TAG'." >&2
+            exit 1
+          fi
+
+          IS_PRERELEASE="false"
+          if [[ -n "$PRERELEASE" ]]; then
+            IS_PRERELEASE="true"
+          fi
+
+          git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "Release tag '$TAG' must point to a commit reachable from main." >&2
+            exit 1
+          fi
+
+          if [[ "$IS_PRERELEASE" == "true" ]]; then
+            R2_DEST="release/${VERSION}"
+          else
+            R2_DEST="release/latest"
+          fi
+
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "core_version=${CORE_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "major=${MAJOR}" >> "$GITHUB_OUTPUT"
+          echo "minor=${MINOR}" >> "$GITHUB_OUTPUT"
+          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          echo "r2_dest=${R2_DEST}" >> "$GITHUB_OUTPUT"
+          echo "msbuild_args=/p:Version=${VERSION} /p:AssemblyVersion=${CORE_VERSION}.0 /p:FileVersion=${CORE_VERSION}.0 /p:InformationalVersion=${VERSION} /p:IncludeSourceRevisionInInformationalVersion=false" >> "$GITHUB_OUTPUT"
+
+  build-fe:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+
+      - name: Cache FE build output
+        id: fe_build_cache
+        uses: actions/cache@v5
+        with:
+          path: ./src/FE/out
+          key: fe-build-${{ needs.prepare.outputs.version }}-${{ hashFiles('src/FE/**') }}
+
+      - name: Cache node_modules
+        id: node_modules_cache
+        uses: actions/cache@v5
+        with:
+          path: ./src/FE/node_modules
+          key: fe-node_modules-${{ hashFiles('src/FE/package-lock.json') }}
+
+      - name: Install npm dependencies
+        if: steps.fe_build_cache.outputs.cache-hit != 'true' && steps.node_modules_cache.outputs.cache-hit != 'true'
+        working-directory: ./src/FE
+        run: npm i
+
+      - name: Build frontend
+        if: steps.fe_build_cache.outputs.cache-hit != 'true'
+        working-directory: ./src/FE
+        env:
+          FE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: npm run build
+
+      - name: Copy FE build artifacts
+        run: |
+          mkdir -p ./src/BE/web/wwwroot
+          cp -r ./src/FE/out/* ./src/BE/web/wwwroot
+
+      - name: Upload FE build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: chats-fe
+          path: ./src/FE/out
+
+      - name: Upload BE src folder
+        uses: actions/upload-artifact@v7
+        with:
+          name: be-src
+          path: |
+            ./src/BE
+
+  upload-fe-to-r2:
+    needs: [prepare, build-fe]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download all artifacts as zip
+        run: |
+          API_URL="https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts"
+          echo "Fetching artifacts from: ${API_URL}"
+          curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "${API_URL}" | \
+            jq -c '.artifacts[]' | while read artifact; do
+              ID=$(echo "$artifact" | jq -r '.id')
+              NAME=$(echo "$artifact" | jq -r '.name')
+              echo "Downloading artifact '${NAME}' (ID: ${ID})"
+              curl -L -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+                -o "${NAME}.zip" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/${ID}/zip?archive_format=zip"
+            done
+          ls -lh *.zip
+
+      - name: Upload release artifacts to Cloudflare R2
+        run: |
+          aws s3 cp chats-fe.zip s3://chats/${{ needs.prepare.outputs.r2_dest }}/chats-fe.zip --endpoint-url ${{ secrets.R2_HOST }}
+          aws s3 cp be-src.zip s3://chats/${{ needs.prepare.outputs.r2_dest }}/be-src.zip --endpoint-url ${{ secrets.R2_HOST }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          AWS_DEFAULT_REGION: "auto"
+
+  build-primary-container:
+    needs: [prepare, build-fe]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Login container
+        run: echo ${{ secrets.DOCKER_PASSWORD }} | docker login -u ${{ vars.DOCKER_USERNAME }} ${{ vars.DOCKER_REGISTRY }} --password-stdin
+
+      - name: Download BE src folder
+        uses: actions/download-artifact@v8
+        with:
+          name: be-src
+          path: ./be-src
+
+      - name: Build container
+        run: |
+          dotnet publish ./be-src/web/Chats.BE.csproj -c Release --os linux --arch x64 /t:PublishContainer /p:ContainerRepository=chats ${{ needs.prepare.outputs.msbuild_args }}
+
+      - name: Tag container with release version
+        run: |
+          docker tag chats ${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats:${{ needs.prepare.outputs.version }}-linux-x64
+
+      - name: Push container
+        run: |
+          docker push ${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats:${{ needs.prepare.outputs.version }}-linux-x64
+
+  build-containers:
+    needs: [prepare, build-fe]
+    strategy:
+      matrix:
+        include:
+          - tag: nanoserver-ltsc2022
+            runs-on: windows-latest
+            os: win
+            arch: x64
+            args: /p:ContainerBaseImage=mcr.microsoft.com/dotnet/aspnet:10.0-nanoserver-ltsc2022
+          - tag: nanoserver-ltsc2025
+            runs-on: windows-latest
+            os: win
+            arch: x64
+            args: /p:ContainerBaseImage=mcr.microsoft.com/dotnet/aspnet:10.0-nanoserver-ltsc2025
+          - tag: linux-arm64
+            runs-on: ubuntu-24.04
+            os: linux
+            arch: arm64
+    runs-on: ${{ matrix.runs-on }}
+    steps:
+      - name: Start Docker engine (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Get-Service docker
+          Start-Service docker
+          docker version
+
+      - name: Login container
+        run: echo ${{ secrets.DOCKER_PASSWORD }} | docker login -u ${{ vars.DOCKER_USERNAME }} ${{ vars.DOCKER_REGISTRY }} --password-stdin
+
+      - name: Download BE src folder
+        uses: actions/download-artifact@v8
+        with:
+          name: be-src
+          path: ./be-src
+
+      - name: Ensure .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            10.0.x
+
+      - name: Build container
+        run: |
+          dotnet publish ./be-src/web/Chats.BE.csproj -c Release --os ${{ matrix.os }} --arch ${{ matrix.arch }} /t:PublishContainer /p:ContainerRepository=chats /p:LocalRegistry=Docker ${{ needs.prepare.outputs.msbuild_args }} ${{ matrix.args }}
+
+      - name: Tag container with release version
+        run: |
+          docker tag chats ${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats:${{ needs.prepare.outputs.version }}-${{ matrix.tag }}
+
+      - name: Push container
+        run: |
+          docker push ${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats:${{ needs.prepare.outputs.version }}-${{ matrix.tag }}
+
+  docker-manifest:
+    needs: [prepare, build-primary-container, build-containers]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Login container
+        run: echo ${{ secrets.DOCKER_PASSWORD }} | docker login -u ${{ vars.DOCKER_USERNAME }} ${{ vars.DOCKER_REGISTRY }} --password-stdin
+
+      - name: Create and push manifests
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.prepare.outputs.version }}"
+          MAJOR="${{ needs.prepare.outputs.major }}"
+          MINOR="${{ needs.prepare.outputs.minor }}"
+          IMAGE="${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats"
+
+          TAGS=("${VERSION}")
+          if [[ "${{ needs.prepare.outputs.is_prerelease }}" != "true" ]]; then
+            TAGS+=("${MAJOR}.${MINOR}" "${MAJOR}" "latest")
+          fi
+
+          for TAG in "${TAGS[@]}"; do
+            echo "::group::Creating manifest for tag: $TAG"
+            docker manifest create --amend "${IMAGE}:${TAG}" \
+              "${IMAGE}:${VERSION}-linux-x64" \
+              "${IMAGE}:${VERSION}-linux-arm64" \
+              "${IMAGE}:${VERSION}-nanoserver-ltsc2022" \
+              "${IMAGE}:${VERSION}-nanoserver-ltsc2025"
+
+            docker manifest annotate "${IMAGE}:${TAG}" \
+              "${IMAGE}:${VERSION}-nanoserver-ltsc2022" \
+              --os-version 10.0.20348.2849
+
+            docker manifest annotate "${IMAGE}:${TAG}" \
+              "${IMAGE}:${VERSION}-nanoserver-ltsc2025" \
+              --os-version 10.0.26100.3194
+
+            docker manifest inspect "${IMAGE}:${TAG}"
+            docker manifest push "${IMAGE}:${TAG}"
+            echo "::endgroup::"
+          done
+
+  build-binaries:
+    needs: [prepare, build-fe]
+    strategy:
+      matrix:
+        include:
+          - id: chats
+          - id: chats-win-x64
+            args: -r win-x64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-linux-x64
+            args: -r linux-x64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-linux-arm64
+            args: -r linux-arm64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-linux-musl-x64
+            args: -r linux-musl-x64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-linux-musl-arm64
+            args: -r linux-musl-arm64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-osx-arm64
+            args: -r osx-arm64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+          - id: chats-osx-x64
+            args: -r osx-x64 --self-contained true /p:PublishReadyToRun=false /p:PublishSingleFile=false
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download BE src folder
+        uses: actions/download-artifact@v8
+        with:
+          name: be-src
+          path: ./be-src
+
+      - name: Build binary
+        run: |
+          dotnet publish ./be-src/web/Chats.BE.csproj -c Release -o ./Publish ${{ matrix.args }} ${{ needs.prepare.outputs.msbuild_args }}
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.id }}
+          path: ./Publish
+
+      - name: Upload to R2
+        run: |
+          zip -r ${{ matrix.id }}.zip ./Publish
+          aws s3 cp ${{ matrix.id }}.zip s3://chats/${{ needs.prepare.outputs.r2_dest }}/${{ matrix.id }}.zip --endpoint-url ${{ secrets.R2_HOST }}
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_KEY }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET }}
+          AWS_DEFAULT_REGION: "auto"
+
+  create-release:
+    needs: [prepare, build-binaries, build-primary-container, build-fe, upload-fe-to-r2]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Download all artifacts as zip
+        run: |
+          API_URL="https://api.github.com/repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/artifacts"
+          echo "Fetching artifacts from: ${API_URL}"
+          curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" "${API_URL}" | \
+            jq -c '.artifacts[]' | while read artifact; do
+              ID=$(echo "$artifact" | jq -r '.id')
+              NAME=$(echo "$artifact" | jq -r '.name')
+              echo "Downloading artifact '${NAME}' (ID: ${ID})"
+              curl -L -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
+                -o "${NAME}.zip" "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/${ID}/zip?archive_format=zip"
+            done
+          ls -lh *.zip
+
+      - name: sha256sum
+        run: sha256sum *.zip > sha256sum.txt
+
+      - name: Get changes and write release notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          CURRENT_REV=$(git rev-parse HEAD)
+          PREVIOUS_TAG=$(gh api repos/${{ github.repository }}/releases/latest --jq .tag_name 2>/dev/null || true)
+          R2_BASE="${{ vars.R2_URL }}/${{ needs.prepare.outputs.r2_dest }}"
+          IMAGE="${{ vars.DOCKER_REGISTRY }}/${{ vars.DOCKER_NAMESPACE }}/chats"
+          VERSION="${{ needs.prepare.outputs.version }}"
+          MAJOR="${{ needs.prepare.outputs.major }}"
+          MINOR="${{ needs.prepare.outputs.minor }}"
+
+          cat <<END >> RELEASE.md
+          <details>
+
+          ### Docker
+          | Description | Docker Image |
+          | --- | --- |
+          | Linux x64 | ${IMAGE}:${VERSION}-linux-x64 |
+          | Linux ARM64 | ${IMAGE}:${VERSION}-linux-arm64 |
+          | Windows Nano Server LTSC 2022 | ${IMAGE}:${VERSION}-nanoserver-ltsc2022 |
+          | Windows Nano Server LTSC 2025 | ${IMAGE}:${VERSION}-nanoserver-ltsc2025 |
+          | Multi-arch manifest | ${IMAGE}:${VERSION} |
+          END
+
+          if [[ "${{ needs.prepare.outputs.is_prerelease }}" == "true" ]]; then
+            echo "" >> RELEASE.md
+            echo "Pre-release: \`latest\`, \`${MAJOR}\`, and \`${MAJOR}.${MINOR}\` manifests are not updated." >> RELEASE.md
+          else
+            echo "| Latest / major / minor | ${IMAGE}:latest, ${IMAGE}:${MAJOR}, ${IMAGE}:${MAJOR}.${MINOR} |" >> RELEASE.md
+          fi
+
+          cat <<END >> RELEASE.md
+
+          ### Alternative binaries download links that may faster than GitHub(for China users)
+          | Artifact | Download Link |
+          | --- | --- |
+          | chats-win-x64.zip | ${R2_BASE}/chats-win-x64.zip |
+          | chats-linux-x64.zip | ${R2_BASE}/chats-linux-x64.zip |
+          | chats-linux-arm64.zip | ${R2_BASE}/chats-linux-arm64.zip |
+          | chats-linux-musl-x64.zip | ${R2_BASE}/chats-linux-musl-x64.zip |
+          | chats-linux-musl-arm64.zip | ${R2_BASE}/chats-linux-musl-arm64.zip |
+          | chats-osx-arm64.zip | ${R2_BASE}/chats-osx-arm64.zip |
+          | chats-osx-x64.zip | ${R2_BASE}/chats-osx-x64.zip |
+          | chats-fe.zip | ${R2_BASE}/chats-fe.zip |
+          | chats.zip | ${R2_BASE}/chats.zip |
+          | be-src.zip | ${R2_BASE}/be-src.zip |
+
+          **NOTE**:
+          This release was built from tag \`${{ github.ref_name }}\`.
+          END
+
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            cat <<END >> RELEASE.md
+
+          ### Full Changelogs
+          https://github.com/${{ github.repository }}/compare/${PREVIOUS_TAG}...${{ github.ref_name }}
+
+          Commits between \`${PREVIOUS_TAG}\` and \`${{ github.ref_name }}\`:
+          END
+            git log "${PREVIOUS_TAG}..${CURRENT_REV}" --pretty=format:'* [%s](https://github.com/${{ github.repository }}/commit/%H)' >> RELEASE.md
+            echo "" >> RELEASE.md
+          else
+            cat <<END >> RELEASE.md
+
+          ### Commits
+          END
+            git log "${CURRENT_REV}" --pretty=format:'* [%s](https://github.com/${{ github.repository }}/commit/%H)' -n 50 >> RELEASE.md
+            echo "" >> RELEASE.md
+          fi
+
+          echo "</details>" >> RELEASE.md
+          cat RELEASE.md
+
+      - name: Publish Release
+        uses: ncipollo/release-action@v1
+        with:
+          bodyFile: RELEASE.md
+          token: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ needs.prepare.outputs.tag }}
+          tag: ${{ github.ref_name }}
+          prerelease: ${{ needs.prepare.outputs.is_prerelease == 'true' }}
+          allowUpdates: true
+          artifacts: "*.zip, sha256sum.txt"
