@@ -9,7 +9,7 @@ import {
   putTitleSummarySettings,
 } from '@/apis/clientApis';
 import useTranslation from '@/hooks/useTranslation';
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import {
   TitleSummaryConfig,
   TitleSummaryModelMode,
@@ -35,7 +35,7 @@ export default function TitleSummaryTab() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [removing, setRemoving] = useState(false);
-  const [models, setModels] = useState<AdminModelDto[]>([]);
+  const [models, setModels] = useState<ModelDto[]>([]);
   const [settings, setSettings] = useState<TitleSummarySettingsDto | null>(null);
   const [enabled, setEnabled] = useState(false);
   const [modelMode, setModelMode] = useState<TitleSummaryModelMode>(defaultMode);

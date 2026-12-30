@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { DEFAULT_TEMPERATURE } from '@/types/chat';
 import { ChatSpanDto, ChatSpanMcp } from '@/types/clientApis';
 import { Prompt } from '@/types/prompt';
@@ -42,7 +42,7 @@ const ChatModelSettingModal = (props: Props) => {
     chatDispatch,
   } = useContext(HomeContext);
   const [span, setSpan] = useState<ChatSpanDto>();
-  const [model, setModel] = useState<AdminModelDto>();
+  const [model, setModel] = useState<ModelDto>();
   const [isLoading, setIsLoading] = useState(false);
   const [mcpServersLoaded, setMcpServersLoaded] = useState(false);
   const [mcpLoadingTriggered, setMcpLoadingTriggered] = useState(false);
@@ -106,7 +106,7 @@ const ChatModelSettingModal = (props: Props) => {
 
   const { t } = useTranslation();
 
-  const onChangeModel = (model: AdminModelDto) => {
+  const onChangeModel = (model: ModelDto) => {
     setModel(modelMap[model?.modelId]);
     const nextThinkingBudget = (() => {
       if (!span) return null;

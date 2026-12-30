@@ -2,7 +2,7 @@ import { createFetchClient } from '@/hooks/createFetchClient';
 
 import { getTz } from '@/utils/date';
 
-import { AdminModelDto, PostPromptParams } from '@/types/adminApis';
+import { ModelDto, PostPromptParams } from '@/types/adminApis';
 import {
   FileDef,
   MessageContentType,
@@ -180,7 +180,7 @@ export const singIn = (params: SingInParams): Promise<SingInResult> => {
 
 export const getUserModels = () => {
   const fetchServer = createFetchClient();
-  return fetchServer.get<AdminModelDto[]>(`/api/models`);
+  return fetchServer.get<ModelDto[]>(`/api/models`);
 };
 
 export const getTitleSummarySettings = () => {

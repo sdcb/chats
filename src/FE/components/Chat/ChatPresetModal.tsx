@@ -3,7 +3,7 @@ import toast from 'react-hot-toast';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { UserRole } from '@/types/adminApis';
 import { DEFAULT_TEMPERATURE, MAX_SELECT_MODEL_COUNT } from '@/types/chat';
 import {
@@ -114,7 +114,7 @@ const ChatPresetModal = (props: Props) => {
     }
   }, [chatPreset, isOpen, loadMcpServers, newPresetGroupLabel]);
 
-  const onChangeModel = (model: AdminModelDto) => {
+  const onChangeModel = (model: ModelDto) => {
     setSpans((prev) => {
       return prev.map((span) => {
         if (selectedSpan?.spanId === span.spanId) {

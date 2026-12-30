@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { ChatSpanDto } from '@/types/clientApis';
 import { ChatStatus, IChat, MessageContentType } from '@/types/chat';
 import { IChatMessage, ReactionMessageType, getMessageContents, isAllStepsEdited } from '@/types/chatMessage';
@@ -34,7 +34,7 @@ const getCopyableMessageText = (message: IChatMessage): string => {
 };
 
 interface Props {
-  models: AdminModelDto[];
+  models: ModelDto[];
   message: IChatMessage;
   chatStatus: ChatStatus;
   selectedChat: IChat;

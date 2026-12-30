@@ -1,5 +1,5 @@
 import React from 'react';
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { Prompt, PromptSlim } from '@/types/prompt';
 import { ChatSpanMcp } from '@/types/clientApis';
 import { DEFAULT_TEMPERATURE } from '@/types/chat';
@@ -21,7 +21,7 @@ import ReasoningEffortRadio from '@/components/ReasoningEffortRadio/ReasoningEff
 import McpSelector from '@/components/McpSelector/McpSelector';
 
 interface ChatResponsePresetConfigProps {
-  model: AdminModelDto;
+  model: ModelDto;
   systemPrompt: string | null;
   prompts: PromptSlim[];
   webSearchEnabled: boolean;

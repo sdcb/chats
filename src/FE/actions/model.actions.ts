@@ -1,17 +1,17 @@
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 
 import {
   ModelAction,
   ModelActionTypes,
 } from '@/reducers/model.reducer';
 
-export const setModels = (models: AdminModelDto[]): ModelAction => ({
+export const setModels = (models: ModelDto[]): ModelAction => ({
   type: ModelActionTypes.SET_MODELS,
   payload: models,
 });
 
-export const setModelMap = (models: AdminModelDto[]): ModelAction => {
-  const modelMap: Record<string, AdminModelDto> = {};
+export const setModelMap = (models: ModelDto[]): ModelAction => {
+  const modelMap: Record<string, ModelDto> = {};
   models.forEach((x) => {
     modelMap[x.modelId] = x;
   });

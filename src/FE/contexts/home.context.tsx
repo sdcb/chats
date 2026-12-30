@@ -20,7 +20,7 @@ import {
   PromptAction,
 } from '@/reducers/prompt.reducer';
 import { SettingsAction } from '@/reducers/setting.reducer';
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { IChatMessage } from '@/types/chatMessage';
 import { Prompt, PromptSlim } from '@/types/prompt';
 
@@ -42,8 +42,8 @@ export interface HomeInitialState {
   isMessagesLoading: boolean;
   chatsSelectType: CHATS_SELECT_TYPE;
 
-  models: AdminModelDto[];
-  modelMap: Record<string, AdminModelDto>;
+  models: ModelDto[];
+  modelMap: Record<string, ModelDto>;
 
   defaultPrompt: Prompt | null;
   prompts: PromptSlim[];

@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { ChatSpanDto } from '@/types/clientApis';
 
 import { IconDocker } from '@/components/Icons';
@@ -27,7 +27,7 @@ const ChatSessionManagerWindow = dynamic(
 interface CodeExecutionControlProps {
   chatId: string;
   spans: ChatSpanDto[];
-  modelMap: Record<string, AdminModelDto>;
+  modelMap: Record<string, ModelDto>;
   disabled?: boolean;
 }
 

@@ -1,6 +1,5 @@
-﻿using Chats.DB;
+using Chats.DB;
 using Chats.DB.Enums;
-using Chats.BE.Controllers.Admin.AdminModels.Dtos;
 using Chats.BE.Controllers.Chats.Models.Dtos;
 using Chats.BE.Infrastructure;
 using Chats.BE.Services;
@@ -14,9 +13,9 @@ namespace Chats.BE.Controllers.Chats.Models;
 public class ModelsController : ControllerBase
 {
     [HttpGet]
-    public async Task<ActionResult<AdminModelDto[]>> Get([FromServices] ChatsDB db, [FromServices] CurrentUser currentUser, CancellationToken cancellationToken)
+    public async Task<ActionResult<ModelDto[]>> Get([FromServices] ChatsDB db, [FromServices] CurrentUser currentUser, CancellationToken cancellationToken)
     {
-        AdminModelDto[] data = await (
+        ModelDto[] data = await (
             from um in db.UserModels
             where um.UserId == currentUser.Id && um.Model.Enabled
             join mpo in db.ModelProviderOrders on um.Model.CurrentSnapshot.ModelKeySnapshot.ModelProviderId equals mpo.ModelProviderId into mpoGroup
@@ -24,7 +23,7 @@ public class ModelsController : ControllerBase
             orderby mpo != null ? mpo.Order : int.MaxValue, um.Model.CurrentSnapshot.ModelKeySnapshot.ModelKey!.Order, um.Model.Order, um.Model.Id descending
             select um.Model
         )
-        .Select(x => new AdminModelDto
+        .Select(x => new ModelDto
         {
             ModelId = x.Id,
             Name = x.CurrentSnapshot.Name,
@@ -41,9 +40,6 @@ public class ModelsController : ControllerBase
             AllowCodeExecution = x.CurrentSnapshot.AllowCodeExecution,
             SupportedEfforts = Model.GetSupportedEffortsAsArray(x.CurrentSnapshot.SupportedEfforts),
             SupportedFormats = Model.GetSupportedFormatsAsArray(x.CurrentSnapshot.SupportedFormats),
-            OverrideUrl = x.CurrentSnapshot.OverrideUrl,
-            CustomHeaders = x.CurrentSnapshot.CustomHeaders,
-            CustomBody = x.CurrentSnapshot.CustomBody,
             MinTemperature = x.CurrentSnapshot.MinTemperature,
             MaxTemperature = x.CurrentSnapshot.MaxTemperature,
             ContextWindow = x.CurrentSnapshot.ContextWindow,
@@ -61,7 +57,7 @@ public class ModelsController : ControllerBase
         })
             .ToArrayAsync(cancellationToken);
 
-        if (EtagCacheHelper.TryHandleNotModified(this, "models-list", data))
+        if (EtagCacheHelper.TryHandleNotModified(this, "models-list-v2", data))
         {
             return StatusCode(StatusCodes.Status304NotModified);
         }

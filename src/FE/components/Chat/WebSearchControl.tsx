@@ -2,7 +2,7 @@ import { useContext, useMemo, useState } from 'react';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { ChatSpanDto } from '@/types/clientApis';
 
 import Tips from '@/components/Tips/Tips';
@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils';
 interface WebSearchControlProps {
   chatId: string;
   spans: ChatSpanDto[];
-  modelMap: Record<string, AdminModelDto>;
+  modelMap: Record<string, ModelDto>;
   disabled?: boolean;
 }
 
