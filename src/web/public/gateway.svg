@@ -1,0 +1,20 @@
+<svg viewBox="0 0 660 380" xmlns="http://www.w3.org/2000/svg" fill="none">
+<defs>
+ <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="10" cy="10" r="1.2" fill="#72cbb0" opacity=".35"/></pattern>
+ <linearGradient id="side"><stop stop-color="#12604f"/><stop offset=".5" stop-color="#1a7a63"/><stop offset=".51" stop-color="#074337"/><stop offset="1" stop-color="#0d594b"/></linearGradient>
+ <linearGradient id="top" x2="1" y2="1"><stop stop-color="#d6ffe8"/><stop offset="1" stop-color="#55d6a4"/></linearGradient>
+ <g id="block" stroke="#6fcfac" stroke-width="1.5" stroke-linejoin="round">
+ <path d="M216 160v27q0 5 9 10l96 50q9 5 18 0l96-50q9-5 9-10v-27" fill="url(#side)"/>
+ <path d="M225 152l96-50q9-5 18 0l96 50q18 9 0 18l-96 50q-9 5-18 0l-96-50q-18-9 0-18Z" fill="#168168"/>
+ <path d="M234 186l26 14" stroke="#a2fbd3" stroke-width="4" stroke-linecap="round"/>
+ <path d="M414 193l12-6" stroke="#ffcf8a" stroke-width="4" stroke-linecap="round"/></g>
+ <g id="port"><ellipse ry="11" rx="20" stroke="#75cfb1" fill="#155746"/><ellipse ry="5" rx="9" fill="#91efc1"/></g>
+</defs>
+<rect width="660" height="380" fill="url(#dots)"/>
+<g stroke="#59ae92" stroke-width="1.6"><path d="M0 286l156-86 172 93 218-117 114 63M34 89l137 75-102 56M610 73L438 168M83 336l129-72 175 94M451 243l147 82M287 115L149 36M660 287l-101-55-155 83"/><path d="M27 147l73 40M415 94l103-57M27 347l77-42M588 156l72-41" stroke-dasharray="5 6"/></g>
+<use href="#block" y="78"/><use href="#block" y="33"/><use href="#block" y="-12"/>
+<path d="M225 140l96-50q9-5 18 0l96 50q18 9 0 18l-96 50q-9 5-18 0l-96-50q-18-9 0-18Z" fill="url(#top)" stroke="#dffff1" stroke-width="2"/>
+<g transform="matrix(.85 .45 -.85 .45 330 101)"><path d="M23 17h58q12 0 12 12v35q0 12-12 12H53L32 93V76h-9q-12 0-12-12V29q0-12 12-12" fill="#075541"/><path d="M32 37h40M32 53h24" stroke="#acf4c9" stroke-linecap="round" stroke-width="7"/></g>
+<use href="#port" x="155" y="200"/><use href="#port" x="547" y="176"/><use href="#port" x="496" y="267"/><use href="#port" x="175" y="64"/>
+<g fill="#ffce8c"><circle cx="99" cy="187" r="4"/><circle cx="505" cy="130" r="4"/><circle cx="219" cy="268" r="4"/><circle cx="601" cy="255" r="4"/></g>
+</svg>

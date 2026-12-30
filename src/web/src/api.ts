@@ -1,0 +1,96 @@
+export type Channel = { id: number; name: string; baseUrl: string; enabled: boolean; hasSecret: boolean }
+export type Model = { id: number; name: string; inputPrice: number; outputPrice: number; enabled: boolean }
+export type Binding = { modelId: number; channelId: number; upstream: string; priority: number }
+export type Account = { id: number; name: string; enabled: boolean; unlimited: boolean; balance: number }
+export type Key = { id: number; name: string; userId: number; prefix: string; enabled: boolean }
+export type Hour = {
+  hourStart: number
+  requests: number
+  errors: number
+  input: number
+  output: number
+  cost: number
+  durationMs: number
+}
+export type Entry = {
+  id: number
+  created: number
+  user: string
+  model: string
+  channel: string
+  status: number
+  durationMs: number
+  ttftMs: number | null
+  input: number | null
+  output: number | null
+  cost: number
+  stream: boolean
+}
+export type Movement = {
+  created: number
+  user: string
+  delta: number
+  balance: number
+  reason: string
+  usageId: number | null
+}
+export type State = {
+  channels: Channel[]
+  models: Model[]
+  bindings: Binding[]
+  users: Account[]
+  keys: Key[]
+  hours: Hour[]
+  logs: Entry[]
+  ledger: Movement[]
+}
+export type Translate = (zh: string, en: string) => string
+export const money = (n: number) =>
+  '$' + (n / 1e6).toLocaleString('en', { maximumFractionDigits: 6, minimumFractionDigits: 2 })
+export const time = (n: number) =>
+  new Date(n * 1000).toLocaleString(undefined, {
+    hour12: false,
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  })
+export const elapsed = (n: number | null) =>
+  n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
+export const num = (n: number | null) => (n == null ? '—' : n.toLocaleString('en'))
+export async function request(
+  path: string,
+  body?: unknown,
+  signal?: AbortSignal,
+  key = sessionStorage.getItem('admin'),
+) {
+  const response = await fetch('/api/' + path, {
+    method: body ? 'POST' : 'GET',
+    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+    signal,
+  })
+  if (!response.ok) {
+    if (response.status === 401 && path !== 'play') window.dispatchEvent(new Event('expired'))
+    let text = await response.text()
+    try {
+      text = JSON.parse(text).error.message || text
+    } catch {}
+    throw new Error(text.slice(0, 300) || 'HTTP ' + response.status)
+  }
+  return response
+}
+export async function overview(before = 0, key?: string): Promise<State> {
+  return (await request('overview?before=' + before, undefined, undefined, key)).json()
+}
+export async function manage(resource: string, body: unknown): Promise<{ id: number; key?: string }> {
+  return (await request('manage/' + resource, body)).json()
+}
+export function available(s: State) {
+  return s.models.filter(
+    (m) =>
+      m.enabled &&
+      s.bindings.some((b) => b.modelId === m.id && s.channels.some((c) => c.id === b.channelId && c.enabled)),
+  )
+}

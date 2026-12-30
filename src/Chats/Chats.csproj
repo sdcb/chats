@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AssemblyName>chats</AssemblyName>
+    <RootNamespace>Chats</RootNamespace>
+    <Version>2.0.0-alpha.1</Version>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+    <BuildFrontend Condition="'$(BuildFrontend)'=='' and '$(_IsPublishing)'=='true'">true</BuildFrontend>
+    <FrontendDir>../web/dist</FrontendDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="3.0.5" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="3.0.5" />
+    <EmbeddedResource Include="Migrations/*.sql" />
+  </ItemGroup>
+  <Target Name="PrepareFrontend" BeforeTargets="PrepareForBuild">
+    <Exec Condition="'$(BuildFrontend)'=='true'" WorkingDirectory="../web" Command="npm ci --no-audit --no-fund &amp;&amp; npm run build" />
+    <ItemGroup>
+      <FrontendAsset Include="$(FrontendDir)/**/*" />
+      <EmbeddedResource Include="@(FrontendAsset)" Condition="'$(EmbedFrontend)'=='true'"
+                        LogicalName="wwwroot/%(FrontendAsset.RecursiveDir)%(FrontendAsset.Filename)%(FrontendAsset.Extension)" />
+      <Content Include="@(FrontendAsset)" Condition="'$(EmbedFrontend)'!='true'"
+               Link="wwwroot/%(FrontendAsset.RecursiveDir)%(FrontendAsset.Filename)%(FrontendAsset.Extension)"
+               CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+  <Target Name="RequireFrontend" BeforeTargets="PrepareForPublish" Condition="!Exists('$(FrontendDir)/index.html')">
+    <Error Text="Build the frontend first with npm --prefix src/web run build." />
+  </Target>
+</Project>

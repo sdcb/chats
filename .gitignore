@@ -1,0 +1,14 @@
+**/bin/
+**/obj/
+**/dist/
+**/node_modules/
+.vs/
+.idea/
+artifacts/
+data/
+*.db*
+.env*
+*.user
+__pycache__/
+*.log
+.DS_Store

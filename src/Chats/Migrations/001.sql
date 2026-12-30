@@ -1,0 +1,38 @@
+CREATE TABLE users(
+ id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ balance INTEGER NOT NULL DEFAULT 0, unlimited INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE api_keys(
+ id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users,
+ name TEXT NOT NULL, prefix TEXT NOT NULL, digest TEXT UNIQUE NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE channels(
+ id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, base_url TEXT NOT NULL, secret TEXT NOT NULL,
+ protocol TEXT NOT NULL DEFAULT 'openai', enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE models(
+ id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, input_price INTEGER NOT NULL DEFAULT 0,
+ output_price INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE channel_models(
+ model_id INTEGER NOT NULL REFERENCES models, channel_id INTEGER NOT NULL REFERENCES channels,
+ upstream TEXT NOT NULL, priority INTEGER NOT NULL, PRIMARY KEY(model_id,channel_id)
+);
+CREATE TABLE usage_logs(
+ id INTEGER PRIMARY KEY, created INTEGER NOT NULL, user_id INTEGER NOT NULL REFERENCES users,
+ key_id INTEGER REFERENCES api_keys, model TEXT NOT NULL, channel TEXT NOT NULL, status INTEGER NOT NULL,
+ duration_ms INTEGER NOT NULL, ttft_ms INTEGER, input INTEGER, output INTEGER, cost INTEGER NOT NULL,
+ stream INTEGER NOT NULL
+);
+CREATE INDEX usage_by_time ON usage_logs(created DESC,id DESC);
+CREATE INDEX usage_by_user ON usage_logs(user_id,created DESC);
+CREATE TABLE ledger(
+ id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users, created INTEGER NOT NULL,
+ delta INTEGER NOT NULL, balance INTEGER NOT NULL, usage_id INTEGER UNIQUE REFERENCES usage_logs, reason TEXT NOT NULL
+);
+CREATE INDEX ledger_by_user ON ledger(user_id,id DESC);
+CREATE TABLE hourly(
+ hour INTEGER PRIMARY KEY, requests INTEGER NOT NULL, errors INTEGER NOT NULL,
+ input INTEGER NOT NULL, output INTEGER NOT NULL, cost INTEGER NOT NULL, duration_ms INTEGER NOT NULL
+);
+INSERT INTO users(name,unlimited) VALUES('Admin',1);

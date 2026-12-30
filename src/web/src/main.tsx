@@ -1,0 +1,675 @@
+import { useEffect, useState, useRef, type FormEvent, type ReactNode } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  Boxes,
+  ChartNoAxesCombined,
+  Check,
+  ChevronRight,
+  CircleHelp,
+  Coins,
+  Copy,
+  Eye,
+  EyeOff,
+  Globe2,
+  KeyRound,
+  Layers3,
+  LogOut,
+  Menu,
+  MessageSquareText,
+  Moon,
+  Network,
+  PanelLeftClose,
+  Plus,
+  RefreshCw,
+  ScrollText,
+  Sun,
+  UsersRound,
+  Wallet,
+  X,
+  Zap,
+} from 'lucide-react'
+import { available, elapsed, manage, money, num, overview, time, type State, type Translate } from './api'
+import { Resources, Editor, type Edit } from './resources'
+import { Playground } from './play'
+import './style.css'
+
+const icons = {
+  overview: ChartNoAxesCombined,
+  playground: MessageSquareText,
+  channels: Network,
+  models: Boxes,
+  keys: KeyRound,
+  users: UsersRound,
+  logs: ScrollText,
+  ledger: Wallet,
+}
+type Page = keyof typeof icons
+const pages = Object.keys(icons) as Page[]
+function current(): Page {
+  const p = location.pathname.slice(1) as Page
+  return pages.includes(p) ? p : 'overview'
+}
+function Brand() {
+  return (
+    <div className="brand">
+      <img src="/mark.svg" alt="" />
+      Chats <small>v2</small>
+    </div>
+  )
+}
+function Login({
+  t,
+  login,
+  tools,
+  error,
+  busy,
+}: {
+  t: Translate
+  login: (key: string) => void
+  tools: ReactNode
+  error: string
+  busy: boolean
+}) {
+  const [show, setShow] = useState(false)
+  return (
+    <div className="login">
+      <section>
+        <Brand />
+        <div className="intro">
+          <span className="overline">AI GATEWAY &nbsp; / &nbsp; 02</span>
+          <h1>
+            {t('一个入口，', 'One gateway,')}
+            <br />
+            {t('连接你的模型。', 'all your models.')}
+          </h1>
+          <p>
+            {t(
+              '管理模型和渠道，在 Playground 里试用，随时查看用量与费用。',
+              'Manage routes, try models in the Playground and track usage in one place.',
+            )}
+          </p>
+        </div>
+        <img className="art" src="/gateway.svg" alt="" />
+        <footer>Chats &nbsp; / &nbsp; Open source AI gateway</footer>
+      </section>
+      <main>
+        <div className="tools">{tools}</div>
+        <form
+          onSubmit={(e: FormEvent<HTMLFormElement>) => {
+            e.preventDefault()
+            login(String(new FormData(e.currentTarget).get('key')).trim())
+          }}
+        >
+          <div className="icon big">
+            <KeyRound size={26} />
+          </div>
+          <h2>{t('登录控制台', 'Sign in to Chats')}</h2>
+          <p>{t('使用管理员密钥访问当前实例。', 'Enter the administrator key for this instance.')}</p>
+          <label>
+            {t('管理员密钥', 'Administrator key')}
+            <span className="field">
+              <input
+                autoFocus
+                name="key"
+                type={show ? 'text' : 'password'}
+                required
+                placeholder="sk-chats-…"
+                autoComplete="current-password"
+              />
+              <button
+                type="button"
+                className="bare"
+                aria-label={t('显示或隐藏', 'Show or hide')}
+                onClick={() => setShow(!show)}
+              >
+                {show ? <EyeOff /> : <Eye />}
+              </button>
+            </span>
+          </label>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="primary wide" disabled={busy}>
+            {busy ? t('连接中…', 'Connecting…') : t('进入控制台', 'Sign in')}
+            <ArrowRight />
+          </button>
+          <div className="tip">
+            <CircleHelp />
+            <div>
+              {t(
+                '首次运行？密钥保存在服务端数据目录的',
+                'First launch? Find the key in the server data directory at',
+              )}{' '}
+              <code>admin.key</code>
+              {t('，或使用你配置的', ' or use your configured')} <code>CHATS_ADMIN_KEY</code>。
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+  )
+}
+
+function Traffic({ s, t }: { s: State; t: Translate }) {
+  const end = Math.floor(Date.now() / 3600000) * 3600
+  const rows = Array.from({ length: 24 }, (_, i) => {
+    const n = end - (23 - i) * 3600
+    return {
+      label: new Date(n * 1000).getHours().toString().padStart(2, '0') + ':00',
+      ...s.hours.find((h) => h.hourStart === n),
+    }
+  })
+  const max = Math.max(4, ...rows.map((h) => h.requests || 0))
+  const ceiling = Math.ceil(max / 4) * 4
+  return (
+    <section className="panel chart">
+      <div className="row between">
+        <h3>{t('请求趋势', 'Request volume')}</h3>
+        <span className="legend">
+          <i />
+          {t('成功', 'Success')}
+          <i />
+          {t('错误', 'Error')}
+        </span>
+      </div>
+      <div className="plot">
+        {[4, 3, 2, 1, 0].map((n) => (
+          <div className="gridline" key={n} style={{ bottom: n * 25 + '%' }}>
+            <span>{num((n * ceiling) / 4)}</span>
+          </div>
+        ))}
+        {rows.map((h, i) => (
+          <div key={i} className="bar" tabIndex={0} aria-label={h.label + ' ' + (h.requests || 0)}>
+            <div className="hover">
+              {h.label} · {h.requests || 0} {t('次请求', 'requests')} / {h.errors || 0} {t('错误', 'errors')}
+            </div>
+            <b style={{ height: (100 * (h.errors || 0)) / ceiling + '%' }} />
+            <em style={{ height: (100 * ((h.requests || 0) - (h.errors || 0))) / ceiling + '%' }} />
+            {(i % 4 === 0 || i === 23) && <small>{h.label}</small>}
+          </div>
+        ))}
+        {max === 4 && !rows.some((h) => h.requests) && (
+          <span className="nodat">{t('过去 24 小时暂无请求', 'No requests in the past 24 hours')}</span>
+        )}
+      </div>
+    </section>
+  )
+}
+
+function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean }) {
+  return (
+    <>
+      <div className="mobileLogs">
+        {s.logs.slice(0, short ? 5 : 50).map((l) => (
+          <article key={l.id}>
+            <div className="row between">
+              <strong>{l.model}</strong>
+              <span className={l.status >= 400 ? 'badge red' : 'badge'}>{l.status}</span>
+            </div>
+            <p>
+              {l.channel} · {l.user} · {time(l.created)}
+            </p>
+            <div className="row between">
+              <span>
+                TTFT {elapsed(l.ttftMs)} · {elapsed(l.durationMs)}
+              </span>
+              <span>{money(l.cost)}</span>
+            </div>
+            <small>
+              {t('输入 / 输出', 'In / out')} {num(l.input)} / {num(l.output)}
+            </small>
+          </article>
+        ))}
+      </div>
+      <div className="tablewrap logtable">
+        <table>
+          <thead>
+            <tr>
+              {[
+                t('时间', 'Time'),
+                t('模型', 'Model'),
+                t('渠道', 'Channel'),
+                t('用户', 'User'),
+                t('状态', 'Status'),
+                'TTFT',
+                t('耗时', 'Duration'),
+                t('输入 / 输出', 'In / Out'),
+                t('费用', 'Cost'),
+              ].map((c) => (
+                <th key={c}>{c}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {s.logs.slice(0, short ? 5 : 50).map((l) => (
+              <tr key={l.id}>
+                <td>{time(l.created)}</td>
+                <td>
+                  <strong>{l.model}</strong>
+                  {l.stream && <Zap className="tiny" />}
+                </td>
+                <td>{l.channel}</td>
+                <td>{l.user}</td>
+                <td>
+                  <span className={l.status >= 400 ? 'badge red' : 'badge'}>{l.status}</span>
+                </td>
+                <td>{elapsed(l.ttftMs)}</td>
+                <td>{elapsed(l.durationMs)}</td>
+                <td>
+                  {num(l.input)} / {num(l.output)}
+                </td>
+                <td>{money(l.cost)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!s.logs.length && (
+          <div className="empty">
+            <ScrollText />
+            {t(
+              '发起一次模型请求后，用量会显示在这里。',
+              'Usage appears here after your first model request.',
+            )}
+          </div>
+        )}
+      </div>
+    </>
+  )
+}
+function App() {
+  const [lang, language] = useState(localStorage.lang || (navigator.language.startsWith('zh') ? 'zh' : 'en'))
+  const [dark, theme] = useState(localStorage.theme === 'dark')
+  const t: Translate = (a, b) => (lang === 'zh' ? a : b)
+  const [s, set] = useState<State | null>(null),
+    [page, setPage] = useState(current)
+  const [busy, setBusy] = useState(false),
+    [error, fail] = useState(''),
+    [opened, open] = useState(false),
+    [compact, collapse] = useState(false)
+  const [edit, editor] = useState<Edit | null>(null),
+    [token, setToken] = useState(''),
+    [copied, copy] = useState(false)
+  const [cursors, historyStack] = useState<number[]>([0])
+  const serial = useRef(0)
+  const labels = {
+    overview: t('概览', 'Overview'),
+    playground: 'Playground',
+    channels: t('渠道', 'Channels'),
+    models: t('模型', 'Models'),
+    keys: t('API 密钥', 'API keys'),
+    users: t('用户', 'Users'),
+    logs: t('使用日志', 'Usage logs'),
+    ledger: t('账户流水', 'Ledger'),
+  }
+  function logout() {
+    serial.current++
+    sessionStorage.removeItem('admin')
+    open(false)
+    set(null)
+    setToken('')
+    editor(null)
+    fail('')
+    setBusy(false)
+    historyStack([0])
+  }
+  async function refresh(key?: string, before = 0) {
+    const id = ++serial.current
+    setBusy(true)
+    fail('')
+    try {
+      const state = await overview(before, key)
+      if (id !== serial.current) return
+      if (key) sessionStorage.setItem('admin', key)
+      set(state)
+    } catch (e) {
+      if (id === serial.current) fail((e as Error).message)
+    } finally {
+      if (id === serial.current) setBusy(false)
+    }
+  }
+  useEffect(() => {
+    function expired() {
+      logout()
+      fail(t('无效的管理员密钥', 'Invalid administrator key'))
+    }
+    const pop = () => {
+      setPage(current())
+      historyStack([0])
+      if (sessionStorage.admin) refresh()
+    }
+    window.addEventListener('expired', expired)
+    window.addEventListener('popstate', pop)
+    if (sessionStorage.admin) refresh()
+    return () => {
+      window.removeEventListener('expired', expired)
+      window.removeEventListener('popstate', pop)
+    }
+  }, [])
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+    localStorage.theme = dark ? 'dark' : 'light'
+    localStorage.lang = lang
+    document.documentElement.lang = lang
+    document.title = labels[page] + ' · Chats'
+  }, [lang, dark, page])
+  function go(p: Page) {
+    history.pushState({}, '', '/' + p)
+    setPage(p)
+    open(false)
+    fail('')
+    historyStack([0])
+    refresh()
+    window.scrollTo(0, 0)
+  }
+  const tools = (
+    <>
+      <button className="bare" title={t('切换语言', 'Language')} onClick={() => language(t('en', 'zh'))}>
+        <Globe2 />
+        {t('EN', '中文')}
+      </button>
+      <button className="bare" title={t('切换主题', 'Theme')} onClick={() => theme(!dark)}>
+        {dark ? <Sun /> : <Moon />}
+      </button>
+    </>
+  )
+  if (!s) return <Login t={t} login={refresh} tools={tools} error={error} busy={busy} />
+  const sum = (f: 'requests' | 'input' | 'output' | 'errors' | 'cost' | 'durationMs') =>
+    s.hours.reduce((a, h) => a + h[f], 0)
+  const count = sum('requests'),
+    ready = available(s)
+  const stats = [
+    [t('总请求数', 'Requests'), num(count), Activity],
+    [t('消耗 Token', 'Tokens'), num(sum('input') + sum('output')), Layers3],
+    [t('成功率', 'Success rate'), count ? ((1 - sum('errors') / count) * 100).toFixed(1) + '%' : '—', Check],
+    [t('总费用', 'Total cost'), money(sum('cost')), Coins],
+  ] as const
+  async function save(resource: string, body: unknown) {
+    const result = await manage(resource, body)
+    editor(null)
+    if (result.key) {
+      setToken(result.key)
+      copy(false)
+    }
+    await refresh()
+  }
+  const missing = s.logs.filter(
+    (l) => l.status >= 200 && l.status < 300 && (l.input === null || l.output === null),
+  ).length
+  const next = !s.channels.some((c) => c.enabled)
+    ? 'channels'
+    : !s.models.some((m) => m.enabled)
+      ? 'models'
+      : !ready.length
+        ? 'bindings'
+        : !s.keys.some((k) => k.enabled)
+          ? 'keys'
+          : null
+  const action = (p: typeof next) =>
+    p === 'channels'
+      ? t('添加渠道', 'Add channel')
+      : p === 'models'
+        ? t('创建模型', 'Create model')
+        : p === 'bindings'
+          ? t('绑定渠道', 'Bind channel')
+          : t('创建密钥', 'Create key')
+  return (
+    <div className={'shell ' + (opened ? 'opened ' : '') + (compact ? 'compact' : '')}>
+      {opened && <div className="shade" onClick={() => open(false)} />}
+      <aside>
+        <div className="row between">
+          <Brand />
+          <button className="bare desktop" title={t('收起', 'Collapse')} onClick={() => collapse(!compact)}>
+            <PanelLeftClose />
+          </button>
+          <button className="bare mobile" onClick={() => open(false)}>
+            <X />
+          </button>
+        </div>
+        <nav>
+          {pages.map((p, i) => {
+            const Icon = icons[p]
+            return (
+              <div key={p}>
+                {[0, 2, 6].includes(i) && (
+                  <small>
+                    {i === 0
+                      ? t('工作区', 'Workspace')
+                      : i === 2
+                        ? t('网关管理', 'Gateway')
+                        : t('用量与计费', 'Usage & billing')}
+                  </small>
+                )}
+                <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
+                  <Icon />
+                  <span>{labels[p]}</span>
+                </button>
+              </div>
+            )
+          })}
+        </nav>
+        <div className="account">
+          <b>A</b>
+          <div>
+            Admin<small>{t('管理员', 'Administrator')}</small>
+          </div>
+          <button title={t('退出', 'Sign out')} className="bare" onClick={logout}>
+            <LogOut />
+          </button>
+        </div>
+      </aside>
+      <div className="workspace">
+        <header>
+          <button
+            className="bare mobile"
+            aria-label={t('展开导航', 'Open navigation')}
+            onClick={() => open(true)}
+          >
+            <Menu />
+          </button>
+          <span className="crumb">
+            Chats <ChevronRight />
+          </span>
+          <strong>{labels[page]}</strong>
+          <div className="tools">{tools}</div>
+        </header>
+        <main>
+          <div className="row between heading">
+            <h1>{labels[page]}</h1>
+            <div className="row">
+              {page === 'overview' && <span className="muted">{t('近 24 小时', 'Last 24 hours')}</span>}
+              <button
+                className="square"
+                title={t('刷新', 'Refresh')}
+                disabled={busy}
+                onClick={() => refresh(undefined, cursors.at(-1))}
+              >
+                <RefreshCw className={busy ? 'spin' : ''} />
+              </button>
+              {['users', 'channels', 'models', 'keys'].includes(page) && (
+                <button className="primary" onClick={() => editor({ resource: page })}>
+                  <Plus />
+                  {t('新建', 'New')}
+                </button>
+              )}
+            </div>
+          </div>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {page === 'overview' && (
+            <>
+              {next && (
+                <section className="start">
+                  <div>
+                    <h3>{t('接入第一个模型', 'Connect your first model')}</h3>
+                    <p>
+                      {t(
+                        '配置上游地址，给模型绑定渠道，再为客户端签发密钥。',
+                        'Configure an upstream, bind a model and issue a client key.',
+                      )}
+                    </p>
+                    <div className="steps">
+                      {(['channels', 'models', 'bindings', 'keys'] as const).map((p, i) => (
+                        <span key={p} className={next === p ? 'now' : ''}>
+                          {i + 1}. {action(p)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <button className="primary" onClick={() => editor({ resource: next })}>
+                    {action(next)}
+                    <ArrowRight />
+                  </button>
+                </section>
+              )}
+              <div className="stats">
+                {stats.map(([label, n, Icon]) => (
+                  <div className="panel" key={label}>
+                    <div className="row between">
+                      <span>{label}</span>
+                      <Icon />
+                    </div>
+                    <b>{n}</b>
+                  </div>
+                ))}
+              </div>
+              <div className="middle">
+                <Traffic s={s} t={t} />
+                <section className="panel routes">
+                  <div className="row between">
+                    <h3>{t('可用模型', 'Routable models')}</h3>
+                    <button className="bare" title={labels.models} onClick={() => go('models')}>
+                      <ArrowUpRight />
+                    </button>
+                  </div>
+                  {ready.slice(0, 4).map((m) => (
+                    <div className="route" key={m.id}>
+                      <span className="icon">
+                        <Boxes />
+                      </span>
+                      <div>
+                        <strong>{m.name}</strong>
+                        <small>
+                          {
+                            s.channels.find(
+                              (c) =>
+                                c.id ===
+                                s.bindings.find(
+                                  (b) =>
+                                    b.modelId === m.id &&
+                                    s.channels.some((a) => a.enabled && a.id === b.channelId),
+                                )?.channelId,
+                            )?.name
+                          }
+                        </small>
+                      </div>
+                      <i />
+                    </div>
+                  ))}
+                  {!ready.length && (
+                    <div className="empty">
+                      <Boxes />
+                      {t('还没有绑定可用渠道的模型', 'No active routes yet')}
+                    </div>
+                  )}
+                  <button className="wide" onClick={() => go('playground')}>
+                    <MessageSquareText />
+                    {t('打开 Playground', 'Open Playground')}
+                  </button>
+                </section>
+              </div>
+              <section className="panel">
+                <div className="row between padded">
+                  <h3>{t('最近请求', 'Recent requests')}</h3>
+                  <button className="bare" onClick={() => go('logs')}>
+                    {t('查看全部', 'View all')}
+                    <ChevronRight />
+                  </button>
+                </div>
+                <Logs s={s} t={t} short />
+              </section>
+            </>
+          )}
+          {page === 'logs' && missing > 0 && (
+            <div className="notice">
+              <CircleHelp />
+              {t(
+                '本页有 ' +
+                  missing +
+                  ' 个成功请求未取得完整用量，未扣费。流式请求可尝试设置 stream_options.include_usage。',
+                missing +
+                  ' successful requests on this page lack complete usage and were not charged. Try stream_options.include_usage for streaming.',
+              )}
+            </div>
+          )}
+          {page === 'logs' && (
+            <section className="panel">
+              <Logs s={s} t={t} />
+              <div className="row padded">
+                <button
+                  disabled={cursors.length === 1}
+                  onClick={() => {
+                    historyStack(cursors.slice(0, -1))
+                    refresh(undefined, cursors.at(-2))
+                  }}
+                >
+                  {t('上一页', 'Previous')}
+                </button>
+                <button
+                  disabled={s.logs.length < 50}
+                  onClick={() => {
+                    const id = s.logs.at(-1)!.id
+                    historyStack([...cursors, id])
+                    refresh(undefined, id)
+                  }}
+                >
+                  {t('下一页', 'Next')}
+                </button>
+              </div>
+            </section>
+          )}
+          {page === 'playground' && <Playground state={s} t={t} setup={() => go('models')} />}
+          {!['logs', 'overview', 'playground'].includes(page) && (
+            <Resources page={page} s={s} t={t} edit={editor} save={save} />
+          )}
+        </main>
+      </div>
+      {edit && <Editor edit={edit} s={s} t={t} close={() => editor(null)} save={save} />}
+      {token && (
+        <div className="shade">
+          <div className="dialog" role="dialog">
+            <h2>{t('保存 API 密钥', 'Save your API key')}</h2>
+            <p>{t('此密钥只显示一次。', 'This key will only be shown once.')}</p>
+            <code className="secret">{token}</code>
+            <div className="row between">
+              <button
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(token)
+                    copy(true)
+                  } catch {
+                    window.getSelection()?.selectAllChildren(document.querySelector('.secret')!)
+                  }
+                }}
+              >
+                {copied ? <Check /> : <Copy />}
+                {copied ? t('已复制', 'Copied') : t('复制', 'Copy')}
+              </button>
+              <button className="primary" onClick={() => setToken('')}>
+                {t('完成', 'Done')}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+createRoot(document.getElementById('root')!).render(<App />)
