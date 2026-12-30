@@ -18,17 +18,13 @@ Sdcb Chats is a powerful and flexible frontend for large language models, suppor
 
 <img alt="chats-en" src="https://github.com/user-attachments/assets/40d2376e-58a0-4309-a2f5-5ed8262a0c2e" />
 
-## 🆕 Latest Release (1.17.1)
+## Chats 1.18.0
 
-- 📅 Release Date: 2026-11-22
-- 🔒 Security patch release, all users are encouraged to upgrade
-- 🛡️ .NET security fix: rebuilt on .NET 10.0.15 to fix the Brotli decoder vulnerability (CVE-2026-111497)
-- 📦 Dependency security updates: upgrades EF Core and related packages to 10.0.15 and System.Security.Cryptography.Pkcs to 10.0.13, fixing CVE-2026-84008 and CVE-2026-70162
-- 🔑 MCP permission hardening: fixes assigned users being able to read other users' custom headers (#148); MCP URL and headers are hidden from non-owners
-- 🖼️ Image processing: adds WebP support and migrates image header parsing to Sdcb.SimdCodecs 2.0.0
-- ⬆️ Upgrade notes: users of the framework-dependent package (`chats.zip`) must upgrade the ASP.NET Core runtime to 10.0.14 or later; when upgrading from 1.16 or earlier, SQL Server and SQLite deployments must still run the `1.17.0` database migration
+Reuse uploaded images and Responses WebSockets. Code Interpreter can deliver downloadable attachments, and chat displays tool activity in execution order.
 
-👉 [View 1.17.2 Release Notes](./doc/en-US/release-notes/1.17.2.md) · [View All Releases](./doc/en-US/release-notes/README.md)
+**Before upgrading from 1.17.x, back up your database and run the SQLite, SQL Server or PostgreSQL migration for your installation. File reuse and WebSockets default to off.**
+
+[Release notes and upgrade steps](./doc/en-US/release-notes/1.18.0.md) · [All releases](./doc/en-US/release-notes/README.md)
 
 ## Quick Start
 
