@@ -1,3 +1,6 @@
+-- Run once on a 1.17.x database. Stop on the first error and roll back.
+BEGIN IMMEDIATE;
+
 -- Provider-side file ids (OpenAI/Azure Responses, Anthropic, DeepSeek Files APIs).
 CREATE TABLE IF NOT EXISTS "ProviderFileMapping" (
     "Id"           INTEGER NOT NULL CONSTRAINT "PK_ProviderFileMapping" PRIMARY KEY AUTOINCREMENT,
@@ -28,3 +31,5 @@ ADD COLUMN "SupportsWebSockets" INTEGER NOT NULL DEFAULT 0;
 -- Provider Files API per-model-key opt-in (default false; enable per model key in admin).
 ALTER TABLE "ModelKeySnapshot"
 ADD COLUMN "SupportsFilesApi" INTEGER NOT NULL DEFAULT 0;
+
+COMMIT;

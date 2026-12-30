@@ -365,10 +365,12 @@ public partial class ChatsDB : DbContext
         {
             entity.HasIndex(e => new { e.FileId, e.ModelKeyId, e.Protocol, e.Purpose }, "UX_ProviderFileMapping_Active")
                 .IsUnique()
-                .HasFilter("([Status]=(1))");
+                .HasFilter(Database.IsSqlServer() ? "([Status]=(1))" : "\"Status\" = 1");
 
             entity.Property(e => e.Status).HasDefaultValue((byte)1, "DF_ProviderFileMapping_Status");
-            entity.Property(e => e.UploadedAt).HasDefaultValueSql("(sysutcdatetime())", "DF_ProviderFileMapping_UploadedAt");
+            entity.Property(e => e.UploadedAt).HasDefaultValueSql(
+                Database.IsSqlServer() ? "(sysutcdatetime())" : "CURRENT_TIMESTAMP",
+                "DF_ProviderFileMapping_UploadedAt");
 
             entity.HasOne(d => d.File).WithMany(p => p.ProviderFileMappings).HasConstraintName("FK_ProviderFileMapping_File");
 
