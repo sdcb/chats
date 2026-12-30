@@ -2,7 +2,7 @@ import { FC, memo } from 'react';
 
 import { hasMultipleSpans } from '@/utils/chats';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import {
   ChatRole,
   FileDef,
@@ -24,7 +24,7 @@ import { cn } from '@/lib/utils';
 export interface Props {
   selectedMessages: IChatMessage[][];
   selectedChat: IChat;
-  models?: AdminModelDto[];
+  models?: ModelDto[];
   readonly?: boolean;
   className?: string;
   chatShareId?: string;

@@ -1,6 +1,6 @@
 import React from 'react';
 import toast from 'react-hot-toast';
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import useTranslation from '@/hooks/useTranslation';
 
 import {
@@ -13,7 +13,7 @@ import ImageSizeRadio from '@/components/ImageSizeRadio/ImageSizeRadio';
 import ImageQualityRadio from '@/components/ImageQualityRadio/ImageQualityRadio';
 
 interface ImageGenerationPresetConfigProps {
-  model: AdminModelDto;
+  model: ModelDto;
   imageSize: string | null;
   reasoningEffort: string | null;
   format: string | null;

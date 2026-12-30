@@ -2,7 +2,7 @@ import { forwardRef } from 'react';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 
 import ChatModelDropdownMenu from '@/components/ChatModelDropdownMenu/ChatModelDropdownMenu';
 import { IconChevronDown, IconRefresh } from '@/components/Icons';
@@ -12,13 +12,13 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 interface Props {
-  models: AdminModelDto[];
+  models: ModelDto[];
   readonly?: boolean;
   hidden?: boolean;
   disabled?: boolean;
   isHoverVisible?: boolean;
   onRegenerate: () => void;
-  onChangeModel: (model: AdminModelDto) => void;
+  onChangeModel: (model: ModelDto) => void;
   // 展示提示用：点击后将使用的模型名称
   regenerateModelName?: string;
 }

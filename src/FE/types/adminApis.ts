@@ -40,7 +40,13 @@ export interface EditUserModelParams {
   expires: string;
 }
 
-export interface AdminModelDto {
+export interface AdminModelDto extends ModelDto {
+  overrideUrl: string | null;
+  customHeaders: string | null;
+  customBody: string | null;
+}
+
+export interface ModelDto {
   modelId: number;
   modelProviderId: number;
   name: string;
@@ -71,9 +77,6 @@ export interface AdminModelDto {
   supportedEfforts: string[];
   supportedImageSizes: string[];
   supportedFormats: string[];
-  overrideUrl: string | null;
-  customHeaders: string | null;
-  customBody: string | null;
 
   apiType: number;
   useAsyncApi: boolean;

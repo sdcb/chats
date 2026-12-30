@@ -1,8 +1,8 @@
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 
 interface ModelInitialState {
-  models: AdminModelDto[];
-  modelMap: Record<string, AdminModelDto>;
+  models: ModelDto[];
+  modelMap: Record<string, ModelDto>;
 }
 
 export const modelInitialState: ModelInitialState = {
@@ -16,8 +16,8 @@ export enum ModelActionTypes {
 }
 
 export type ModelAction =
-  | { type: ModelActionTypes.SET_MODELS; payload: AdminModelDto[] }
-  | { type: ModelActionTypes.SET_MODEL_MAP; payload: Record<string, AdminModelDto> };
+  | { type: ModelActionTypes.SET_MODELS; payload: ModelDto[] }
+  | { type: ModelActionTypes.SET_MODEL_MAP; payload: Record<string, ModelDto> };
 
 export default function modelReducer(
   state: ModelInitialState,

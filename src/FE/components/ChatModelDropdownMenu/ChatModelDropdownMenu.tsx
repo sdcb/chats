@@ -2,7 +2,7 @@ import { Fragment, forwardRef, useState, ReactNode } from 'react';
 
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { feModelProviders } from '@/types/model';
 
 import ModelProviderIcon from '@/components/common/ModelProviderIcon';
@@ -49,7 +49,7 @@ const truncateMiddle = (text: string, maxLength = 28, prefixLength = 4, suffixLe
 };
 
 const ChatModelDropdownMenu = forwardRef<HTMLButtonElement, {
-  models: AdminModelDto[];
+  models: ModelDto[];
   modelId?: number;
   modelName?: string;
   readonly?: boolean;
@@ -59,7 +59,7 @@ const ChatModelDropdownMenu = forwardRef<HTMLButtonElement, {
   triggerClassName?: string;
   groupClassName?: string;
   hideIcon?: boolean;
-  onChangeModel: (model: AdminModelDto) => void;
+  onChangeModel: (model: ModelDto) => void;
 }>(({
   models,
   readonly,
@@ -88,7 +88,7 @@ const ChatModelDropdownMenu = forwardRef<HTMLButtonElement, {
     }
 
     return groups;
-  }, [] as { providerId: number; child: AdminModelDto[] }[])
+  }, [] as { providerId: number; child: ModelDto[] }[])
     .map((group) => {
       if (!normalizedSearchTerm) {
         return group;
@@ -122,7 +122,7 @@ const ChatModelDropdownMenu = forwardRef<HTMLButtonElement, {
     setExpandedProviderId(null);
   };
 
-  const renderModelItems = (providerId: number, items: AdminModelDto[]) => {
+  const renderModelItems = (providerId: number, items: ModelDto[]) => {
     return items.map((model) => {
       const ApiIcon = getApiTypeIcon(model.apiType);
 

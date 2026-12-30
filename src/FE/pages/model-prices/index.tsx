@@ -8,7 +8,7 @@ import { getUserModels } from '@/apis/clientApis';
 import { ApiType } from '@/constants/modelDefaults';
 import { useIsMobile } from '@/hooks/useMobile';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { feModelProviders } from '@/types/model';
 
 import ModelProviderIcon from '@/components/common/ModelProviderIcon';
@@ -33,7 +33,7 @@ import { cn } from '@/lib/utils';
 interface ProviderGroup {
   providerId: number;
   providerName: string;
-  models: AdminModelDto[];
+  models: ModelDto[];
 }
 
 const ALL_PROVIDER_ID = -1;
@@ -48,7 +48,7 @@ const API_TYPE_OPTIONS = [
 const getProviderName = (providerId: number) =>
   feModelProviders.find((provider) => provider.id === providerId)?.name ?? `Provider ${providerId}`;
 
-const isFreeModel = (model: AdminModelDto) =>
+const isFreeModel = (model: ModelDto) =>
   model.inputFreshTokenPrice1M === 0 &&
   model.inputCachedTokenPrice1M === 0 &&
   model.outputTokenPrice1M === 0;
@@ -110,7 +110,7 @@ const getEmptyText = (
 const ModelPricesPage = () => {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
-  const [models, setModels] = useState<AdminModelDto[]>([]);
+  const [models, setModels] = useState<ModelDto[]>([]);
   const [selectedProviderId, setSelectedProviderId] = useState<number>(ALL_PROVIDER_ID);
   const [selectedApiTypes, setSelectedApiTypes] = useState<number[]>([]);
   const [searchQuery, setSearchQuery] = useState('');

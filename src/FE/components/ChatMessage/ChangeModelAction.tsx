@@ -1,16 +1,16 @@
 import useTranslation from '@/hooks/useTranslation';
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 
 import ChatModelDropdownMenu from '@/components/ChatModelDropdownMenu/ChatModelDropdownMenu';
 import Tips from '@/components/Tips/Tips';
 
 interface Props {
-  models: AdminModelDto[];
+  models: ModelDto[];
   readonly?: boolean;
   hidden?: boolean;
   showRegenerate?: boolean;
-  onChangeModel: (model: AdminModelDto) => void;
+  onChangeModel: (model: ModelDto) => void;
   modelId: number;
   modelName: string;
 }

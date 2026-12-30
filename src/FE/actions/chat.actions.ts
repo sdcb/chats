@@ -1,4 +1,4 @@
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { CHATS_SELECT_TYPE, IChat, IChatPaging } from '@/types/chat';
 import { ChatSpanDto } from '@/types/clientApis';
 import { IChatGroup } from '@/types/group';
@@ -24,7 +24,7 @@ export const setChangeSelectedChatSpan = (
   chats: IChat[],
   chatId: string,
   span: ChatSpanDto,
-  model: AdminModelDto,
+  model: ModelDto,
 ): ChatAction => {
   const updatedChats = chats.map((chat) => {
     if (chat.id === chatId) {

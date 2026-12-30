@@ -3,7 +3,7 @@ import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import useTranslation from '@/hooks/useTranslation';
 
 
-import { AdminModelDto } from '@/types/adminApis';
+import { ModelDto } from '@/types/adminApis';
 import { ChatSpanDto, McpServerListItemDto } from '@/types/clientApis';
 
 import Tips from '@/components/Tips/Tips';
@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils';
 interface McpShortcutControlProps {
   chatId: string;
   spans: ChatSpanDto[];
-  modelMap: Record<string, AdminModelDto>;
+  modelMap: Record<string, ModelDto>;
   disabled?: boolean;
 }
 
