@@ -18,17 +18,13 @@ Sdcb Chats 是一个强大且灵活的大语言模型前端，支持 22+ 主流 
 
 <img alt="chats" src="https://github.com/user-attachments/assets/106ece3f-d94d-460e-9313-4a01f624a647" />
 
-## 🆕 最新版本（1.17.1）
+## Chats 1.18.0
 
-- 📅 发布日期：2026-11-22
-- 🔒 安全补丁版本，建议所有用户升级
-- 🛡️ .NET 安全修复：基于 .NET 10.0.15 重新构建，修复 Brotli 解码器漏洞（CVE-2026-111497）
-- 📦 依赖安全更新：EF Core 等依赖升级到 10.0.15，System.Security.Cryptography.Pkcs 升级到 10.0.13，修复 CVE-2026-84008 和 CVE-2026-70162
-- 🔑 MCP 权限加固：修复被分配用户可读取其他用户自定义 Headers 的问题（#148），非所有者不再可见 MCP URL 和 Headers
-- 🖼️ 图像处理：新增 WebP 支持，图像头解析迁移到 Sdcb.SimdCodecs 2.0.0
-- ⬆️ 升级提示：使用框架依赖版（`chats.zip`）需将 ASP.NET Core 运行时升级到 10.0.14 或更高；从 1.16 及更早版本升级时，SQL Server 和 SQLite 部署仍需运行 `1.17.0` 数据库迁移脚本
+支持复用上游图片文件 ID 和 Responses WebSocket 连接。代码解释器可直接交付下载附件，聊天界面按执行顺序显示工具活动。
 
-👉 [查看 1.17.2 发布说明](./doc/zh-CN/release-notes/1.17.2.md) · [查看全部版本](./doc/zh-CN/release-notes/README.md)
+**从 1.17.x 升级前，请先备份并执行对应的 SQLite、SQL Server 或 PostgreSQL 迁移脚本。文件复用和 WebSocket 默认关闭。**
+
+[发布说明与升级步骤](./doc/zh-CN/release-notes/1.18.0.md) · [全部版本](./doc/zh-CN/release-notes/README.md)
 
 ## 快速开始
 

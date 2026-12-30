@@ -7,7 +7,17 @@ This page indexes all major version release notes for the Chats project, from th
 
 ---
 
-## [1.17.2](1.17.2.md) - 2026-12-25 ⭐ Latest Release
+## [1.18.0](1.18.0.md)
+
+Reuse uploaded images and Responses WebSockets. Code Interpreter can deliver downloadable attachments, and chat displays tool activity in execution order.
+
+Before upgrading from 1.17.x, back up your database and run the SQLite, SQL Server or PostgreSQL migration for your installation. File reuse and WebSockets default to off.
+
+[Release notes and upgrade steps →](1.18.0.md)
+
+---
+
+## [1.17.2](1.17.2.md) - 2026-12-25
 
 **Release status**: 1.17.2 is released. This is a security patch release; all users are encouraged to upgrade. No data migration is required.
 
