@@ -2,22 +2,22 @@ using System.Text.Json.Serialization;
 
 namespace Chats;
 
-record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry);
+record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry, bool Maintenance, string? HealthPath);
 record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled, Rates? Rates = null, int Context = 0, string? Display = null, long[]? Grants = null);
 record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates);
 record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, bool Admin = false, string? Email = null);
-record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires,long? Budget,string? Models);
+record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires, long? Budget, string? Models);
 record Hour(long HourStart, long Requests, long Errors, long Input, long Output, long Cost, long DurationMs);
 record Entry(long Id, long Created, string User, string Model, string Channel, int Status, long DurationMs,
-    long? TtftMs, long? Input, long? Output, long Cost, bool Stream, string? Request, string? Protocol, long Cached, long Expense, long Retries, long QueueMs, string? State);
+    long? TtftMs, long? Input, long? Output, long Cost, bool Stream, string? Request, string? Protocol, long Cached, long Expense, long Retries, long QueueMs, string? State, string? Evidence);
 record Movement(long Created, string User, long Delta, long Balance, string Reason, long? UsageId);
 record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[] Users, KeyInfo[] Keys,
     Hour[] Hours, Entry[] Logs, Movement[] Ledger)
-{ public string Currency=>RuntimeOptions.Currency;public int Decimals=>RuntimeOptions.Decimals;public ModelItem[] Available { get; init; } = []; public Profile? Me { get; init; } }
+{ public string Currency => RuntimeOptions.Currency; public int Decimals => RuntimeOptions.Decimals; public ModelItem[] Available { get; init; } = []; public Profile? Me { get; init; } }
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
     long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
-    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode,long? Budget,string[]? AllowedModels);
+    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record AnthropicFailure(string Type, Problem Error);
@@ -31,13 +31,19 @@ sealed class Meter
 {
     public long? Input, Output, Ttft;
     public bool Stream;
-    public readonly HashSet<string> Counted=[];
+    public readonly HashSet<string> Counted = [];
     public required string Request, Protocol;
     public long Cached, Written, Retries, QueueMs = 0;
     public bool Uncertain, Incomplete, FinalUsage;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]
+[JsonSerializable(typeof(Probe[]))]
+[JsonSerializable(typeof(ProbeInput))]
+[JsonSerializable(typeof(Entry[]))]
+[JsonSerializable(typeof(Metrics))]
+[JsonSerializable(typeof(AttemptInfo[]))]
 [JsonSerializable(typeof(Pool))]
 [JsonSerializable(typeof(SocketError))]
 [JsonSerializable(typeof(string[]))]

@@ -95,6 +95,13 @@ def verify(page, gateway, mock, screenshots):
         expect(page.locator('h1')).to_have_text(name)
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), name
     gateway.change('users',name='BrowserUser',password='example-password',unlimited=True)
+    page.goto(gateway.url+'/monitor')
+    page.locator('[name=pool-name]').fill('BrowserPool')
+    page.locator('#save-pool').click()
+    expect(page.get_by_role('cell',name='BrowserPool')).to_be_visible()
+    page.reload()
+    expect(page.get_by_role('cell',name='BrowserPool')).to_be_visible()
+    page.screenshot(path=str(screenshots/'monitor.png'))
     page.context.clear_cookies()
     page.goto(gateway.url+'/monitor')
     page.locator('input[name=name]').fill('BrowserUser')

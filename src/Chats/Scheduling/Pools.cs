@@ -3,123 +3,123 @@ using System.Diagnostics;
 
 namespace Chats;
 
-record Pool(string Name,long[] Models,long[] Channels,string Mode,int Target,int Limit,int Reserve,int PerUser,int MaxQueue,int WaitSeconds,int Rpm)
+record Pool(string Name, long[] Models, long[] Channels, string Mode, int Target, int Limit, int Reserve, int PerUser, int MaxQueue, int WaitSeconds, int Rpm)
 {
-    public bool Matches(Running r)=>(Models.Length==0||Models.Contains(r.Model)) && (Channels.Length==0||Channels.Contains(r.Channel));
+    public bool Matches(Running r) => (Models.Length == 0 || Models.Contains(r.Model)) && (Channels.Length == 0 || Channels.Contains(r.Channel));
 }
-record Waiting(Running Request,string[] Pools,long Since);
+record Waiting(Running Request, string[] Pools, long Since);
 sealed partial class Store
 {
-    public Pool[] Pools()=>Read("SELECT config FROM pools ORDER BY name",r=>JsonSerializer.Deserialize(r.GetString(0),Wire.Default.Pool)!);
-    public void ConfigurePool(Pool p,long actor)=>Atomic(()=>
+    public Pool[] Pools() => Read("SELECT config FROM pools ORDER BY name", r => JsonSerializer.Deserialize(r.GetString(0), Wire.Default.Pool)!);
+    public void ConfigurePool(Pool p, long actor) => Atomic(() =>
     {
-        if(p.Name!=Text(p.Name)||p.Mode is not ("off" or "shadow" or "enforce")||p.Target<1||p.Limit<p.Target||
-           p.Limit>100000||p.Reserve<0||p.Reserve>=p.Limit||p.PerUser<0||p.PerUser>p.Limit||
-           p.MaxQueue is <0 or >4096||p.WaitSeconds is <0 or >300||p.Rpm is <0 or >100000||
-           p.Models==null||p.Channels==null||p.Models.Any(x=>Number("SELECT count(*) FROM models WHERE id=$p0",x)==0)||
-           p.Channels.Any(x=>Number("SELECT count(*) FROM channels WHERE id=$p0",x)==0))throw new ArgumentException("Invalid pool.");
-        Run("INSERT INTO pools VALUES($p0,$p1) ON CONFLICT(name) DO UPDATE SET config=excluded.config",p.Name,JsonSerializer.Serialize(p,Wire.Default.Pool));
-        Audit(actor,"pool:"+p.Name,0);
+        if (p.Name != Text(p.Name) || p.Mode is not ("off" or "shadow" or "enforce") || p.Target < 1 || p.Limit < p.Target ||
+           p.Limit > 100000 || p.Reserve < 0 || p.Reserve >= p.Limit || p.PerUser < 0 || p.PerUser > p.Limit ||
+           p.MaxQueue is < 0 or > 4096 || p.WaitSeconds is < 0 or > 300 || p.Rpm is < 0 or > 100000 ||
+           p.Models == null || p.Channels == null || p.Models.Any(x => Number("SELECT count(*) FROM models WHERE id=$p0", x) == 0) ||
+           p.Channels.Any(x => Number("SELECT count(*) FROM channels WHERE id=$p0", x) == 0)) throw new ArgumentException("Invalid pool.");
+        Run("INSERT INTO pools VALUES($p0,$p1) ON CONFLICT(name) DO UPDATE SET config=excluded.config", p.Name, JsonSerializer.Serialize(p, Wire.Default.Pool));
+        Audit(actor, "pool:" + p.Name, 0);
         return true;
     });
 }
 
 static partial class Admission
 {
-    static readonly List<Waiting> Queue=[];
-    static readonly Dictionary<(string,long),Queue<long>> Rates=[];
-    static TaskCompletionSource pulse=NewSignal();
-    static TaskCompletionSource NewSignal()=>new(TaskCreationOptions.RunContinuationsAsynchronously);
-    static void Wake(){pulse.TrySetResult();pulse=NewSignal();}
-    public static Waiting[] Pending(){lock(Gate)return Queue.ToArray();}
+    static readonly List<Waiting> Queue = [];
+    static readonly Dictionary<(string, long), Queue<long>> Rates = [];
+    static TaskCompletionSource pulse = NewSignal();
+    static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+    static void Wake() { pulse.TrySetResult(); pulse = NewSignal(); }
+    public static Waiting[] Pending() { lock (Gate) return Queue.ToArray(); }
 
     // All matching pools share the same admission decision. No partial acquisition while waiting.
-    public static async Task<bool> EnterAsync(string path,Identity owner,Destination route,Meter meter,CancellationToken ct)
+    public static async Task<bool> EnterAsync(string path, Identity owner, Destination route, Meter meter, CancellationToken ct)
     {
-        var r=new Running(meter.Request,owner.UserId,owner.KeyId,route.ModelId,route.ChannelId,Store.Now,meter.Protocol);
+        var r = new Running(meter.Request, owner.UserId, owner.KeyId, route.ModelId, route.ChannelId, Store.Now, meter.Protocol);
         Policy[] policies;
         Pool[] pools;
-        using(var db=new Store(path))
+        using (var db = new Store(path))
         {
-            policies=db.Policies();
-            pools=db.Pools().Where(p=>p.Mode!="off" && p.Matches(r)).ToArray();
+            policies = db.Policies();
+            pools = db.Pools().Where(p => p.Mode != "off" && p.Matches(r)).ToArray();
         }
-        List<Decision> events=[];
-        var timer=Stopwatch.StartNew();
-        Waiting? ticket=null;
-        bool admitted=false;
-        long timeout=long.MaxValue;
+        List<Decision> events = [];
+        var timer = Stopwatch.StartNew();
+        Waiting? ticket = null;
+        bool admitted = false;
+        long timeout = long.MaxValue;
         try
         {
-            while(true)
+            while (true)
             {
                 ct.ThrowIfCancellationRequested();
                 Task changed;
-                lock(Gate)
+                lock (Gate)
                 {
-                    long now=Store.Now;
-                    if(ticket==null && !CheckPolicies(policies,r,events))break;
-                    if(ticket!=null && (timer.ElapsedMilliseconds>=timeout||!CheckPolicies(policies,r,[])))break;
-                    bool reject=false,wait=false;
-                    foreach(var pool in pools)
+                    long now = Store.Now;
+                    if (ticket == null && !CheckPolicies(policies, r, events)) break;
+                    if (ticket != null && (timer.ElapsedMilliseconds >= timeout || !CheckPolicies(policies, r, []))) break;
+                    bool reject = false, wait = false;
+                    foreach (var pool in pools)
                     {
-                        var active=Active.Values.Where(pool.Matches).ToArray();
-                        var others=Queue.Where(t=>t.Pools.Contains(pool.Name)).ToArray();
-                        int count=active.Length,mine=active.Count(a=>a.User==r.User);
-                        int users=active.Select(x=>x.User).Concat(others.Select(x=>x.Request.User)).Append(r.User).Distinct().Count();
-                        int share=(pool.Target+users-1)/users;
-                        int max=pool.PerUser==0?pool.Limit:pool.PerUser;
-                        bool full=count>=pool.Limit || mine>=max || (mine>0&&count>=pool.Limit-pool.Reserve) ||
-                            (count>=pool.Target&&mine>=share);
+                        var active = Active.Values.Where(pool.Matches).ToArray();
+                        var others = Queue.Where(t => t.Pools.Contains(pool.Name)).ToArray();
+                        int count = active.Length, mine = active.Count(a => a.User == r.User);
+                        int users = active.Select(x => x.User).Concat(others.Select(x => x.Request.User)).Append(r.User).Distinct().Count();
+                        int share = (pool.Target + users - 1) / users;
+                        int max = pool.PerUser == 0 ? pool.Limit : pool.PerUser;
+                        bool full = count >= pool.Limit || mine >= max || (mine > 0 && count >= pool.Limit - pool.Reserve) ||
+                            (count >= pool.Target && mine >= share);
                         // Prefer the least represented contender. Preserve FIFO among ties.
-                        bool ahead=others.TakeWhile(t=>t!=ticket).Any(t=>active.Count(a=>a.User==t.Request.User)<=mine)
-                            || others.Any(t=>active.Count(a=>a.User==t.Request.User)<mine);
-                        bool rpm=false;
-                        if(pool.Rpm>0&&!meter.Counted.Contains(pool.Name))
+                        bool ahead = others.TakeWhile(t => t != ticket).Any(t => active.Count(a => a.User == t.Request.User) <= mine)
+                            || others.Any(t => active.Count(a => a.User == t.Request.User) < mine);
+                        bool rpm = false;
+                        if (pool.Rpm > 0 && !meter.Counted.Contains(pool.Name))
                         {
-                            if(!Rates.TryGetValue((pool.Name,r.User),out var hits)) Rates[(pool.Name,r.User)]=hits=new();
-                            while(hits.TryPeek(out long at)&&at<=now-60)hits.Dequeue();
-                            rpm=hits.Count>=pool.Rpm;
+                            if (!Rates.TryGetValue((pool.Name, r.User), out var hits)) Rates[(pool.Name, r.User)] = hits = new();
+                            while (hits.TryPeek(out long at) && at <= now - 60) hits.Dequeue();
+                            rpm = hits.Count >= pool.Rpm;
                         }
-                        if(!full&&!ahead&&!rpm)continue;
-                        if(ticket==null)events.Add(new(now,r.Request,r.User,(rpm?"rpm:":"pool:")+pool.Name,0,pool.Mode,count,pool.Limit));
-                        if(pool.Mode=="shadow")continue;
-                        if(rpm||pool.WaitSeconds==0||(ticket==null&&others.Length>=pool.MaxQueue)){reject=true;break;}
-                        timeout=Math.Min(timeout,1000L*pool.WaitSeconds);
-                        wait=true;
+                        if (!full && !ahead && !rpm) continue;
+                        if (ticket == null) events.Add(new(now, r.Request, r.User, (rpm ? "rpm:" : "pool:") + pool.Name, 0, pool.Mode, count, pool.Limit));
+                        if (pool.Mode == "shadow") continue;
+                        if (rpm || pool.WaitSeconds == 0 || (ticket == null && others.Length >= pool.MaxQueue)) { reject = true; break; }
+                        timeout = Math.Min(timeout, 1000L * pool.WaitSeconds);
+                        wait = true;
                     }
-                    if(reject)break;
-                    if(!wait)
+                    if (reject) break;
+                    if (!wait)
                     {
-                        foreach(var p in pools)
-                            if(p.Rpm>0&&meter.Counted.Add(p.Name)) Rates[(p.Name,r.User)].Enqueue(now);
-                        Active.Add(r.Request,r);
-                        admitted=true;
+                        foreach (var p in pools)
+                            if (p.Rpm > 0 && meter.Counted.Add(p.Name)) Rates[(p.Name, r.User)].Enqueue(now);
+                        Active.Add(r.Request, r);
+                        admitted = true;
                         break;
                     }
-                    if(ticket==null)
+                    if (ticket == null)
                     {
-                        ticket=new(r,pools.Where(p=>p.Mode=="enforce").Select(p=>p.Name).ToArray(),now);
+                        ticket = new(r, pools.Where(p => p.Mode == "enforce").Select(p => p.Name).ToArray(), now);
                         Queue.Add(ticket);
                     }
-                    changed=pulse.Task;
+                    changed = pulse.Task;
                 }
-                try{await changed.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(1,timeout-timer.ElapsedMilliseconds)),ct);}
-                catch(TimeoutException){break;}
+                try { await changed.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(1, timeout - timer.ElapsedMilliseconds)), ct); }
+                catch (TimeoutException) { break; }
             }
             return admitted;
         }
         finally
         {
-            if(ticket!=null)
+            if (ticket != null)
             {
-                meter.QueueMs+=timer.ElapsedMilliseconds;
-                lock(Gate){Queue.Remove(ticket);Wake();}
+                meter.QueueMs += timer.ElapsedMilliseconds;
+                lock (Gate) { Queue.Remove(ticket); Wake(); }
             }
-            if(events.Count>0)
+            if (events.Count > 0)
             {
-                using var db=new Store(path);
-                foreach(var e in events) db.Decision(ticket!=null&&e.Mode=="enforce"?e with{Mode=admitted?"queued":"rejected"}:e);
+                using var db = new Store(path);
+                foreach (var e in events) db.Decision(ticket != null && e.Mode == "enforce" ? e with { Mode = admitted ? "queued" : "rejected" } : e);
             }
         }
     }

@@ -8,39 +8,44 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
 {
     public readonly Stopwatch Watch = Stopwatch.StartNew();
     public readonly Meter Usage = meter;
-    public Destination? Route {get;private set;}
+    public Destination? Route { get; private set; }
     public int Status = 502;
     bool attempted, finished;
 
     public Destination[] Routes(string protocol)
     {
         using var db = new Store(path);
-        if(!db.KeyAllows(caller,name)) return [];
-        return Admission.PreferHealthy(db.Resolve(name, caller.UserId, protocol));
+        if (!db.KeyAllows(caller, name)) return [];
+        var candidates = db.Resolve(name, caller.UserId, protocol).ToArray();
+        var ready = candidates.Where(r => Circuits.CanTry(r.ChannelId, Usage.Protocol)).ToArray();
+        if (candidates.Length > 0 && ready.Length == 0) Status = 503;
+        return ready;
     }
 
-    public async Task<bool> Begin(Destination route,CancellationToken ct)
+    public async Task<bool> Begin(Destination route, CancellationToken ct)
     {
-        attempted=false;
-        if(!await Admission.EnterAsync(path,caller,route,Usage,ct)) {Status=429;return false;}
-        using var db=new Store(path);
-        if(!db.KeyAllows(caller,name) || !db.Ready(route.ChannelId)) {Status=403;return false;}
-        if(!db.Reserve(caller,name,route,Usage)) {Status=402;return false;}
-        Route=route;
-        Status=502;
-        attempted=true;
+        attempted = false;
+        if (!await Admission.EnterAsync(path, caller, route, Usage, ct)) { Status = 429; return false; }
+        using var db = new Store(path);
+        if (!db.KeyAllows(caller, name) || !db.Ready(route.ChannelId)) { Status = 403; return false; }
+        if (!Circuits.CanTry(route.ChannelId, Usage.Protocol, true)) { Status = 503; return false; }
+        if (!db.Reserve(caller, name, route, Usage)) { Circuits.Result(route.ChannelId, Usage.Protocol, 499); Status = 402; return false; }
+        Route = route;
+        Status = 502;
+        attempted = true;
         return true;
     }
 
-    public void Attempt(int status,bool retry=false)
+    public void Attempt(int status, bool retry = false)
     {
-        Status=status;
-        using var db=new Store(path);
-        db.Attempt(Usage,Route!,status,Watch.ElapsedMilliseconds);
-        if(retry)
+        Status = status;
+        using var db = new Store(path);
+        db.Attempt(Usage, Route!, status, Watch.ElapsedMilliseconds);
+        if (retry)
         {
-            Admission.Observe(Route!.ChannelId,status);
-            attempted=false;
+            Circuits.Result(Route!.ChannelId, Usage.Protocol, status);
+            Admission.Observe(Route.ChannelId, status);
+            attempted = false;
             Usage.Retries++;
             Admission.Exit(Usage.Request);
         }
@@ -48,44 +53,44 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
 
     public void Dispose()
     {
-        if(finished)return;
-        finished=true;
+        if (finished) return;
+        finished = true;
         try
         {
-            if(Route==null)return;
-            if(attempted) Admission.Observe(Route.ChannelId, Status);
-            using var db=new Store(path);
-            db.Record(caller,name,Route,Status,Watch.ElapsedMilliseconds,Usage);
+            if (Route == null) return;
+            if (attempted) { Circuits.Result(Route.ChannelId, Usage.Protocol, Status); Admission.Observe(Route.ChannelId, Status); }
+            using var db = new Store(path);
+            db.Record(caller, name, Route, Status, Watch.ElapsedMilliseconds, Usage);
         }
-        finally {Admission.Exit(Usage.Request);}
+        finally { Admission.Exit(Usage.Request); }
     }
 
     public static string Model(JsonElement obj)
     {
-        if(obj.ValueKind!=JsonValueKind.Object || !obj.TryGetProperty("model",out var m) ||
-            m.ValueKind!=JsonValueKind.String || string.IsNullOrWhiteSpace(m.GetString()) ||
-            obj.EnumerateObject().Count(p=>p.NameEquals("model"))!=1)
+        if (obj.ValueKind != JsonValueKind.Object || !obj.TryGetProperty("model", out var m) ||
+            m.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(m.GetString()) ||
+            obj.EnumerateObject().Count(p => p.NameEquals("model")) != 1)
             throw new ArgumentException("Expected one model name.");
         return m.GetString()!;
     }
 
-    public static byte[] Rewrite(JsonElement root,string upstream,bool nested=false)
+    public static byte[] Rewrite(JsonElement root, string upstream, bool nested = false)
     {
-        using var data=new MemoryStream();
-        using(var json=new Utf8JsonWriter(data))
+        using var data = new MemoryStream();
+        using (var json = new Utf8JsonWriter(data))
         {
-            void Write(JsonElement obj,bool wrapper)
+            void Write(JsonElement obj, bool wrapper)
             {
                 json.WriteStartObject();
-                foreach(var prop in obj.EnumerateObject())
+                foreach (var prop in obj.EnumerateObject())
                 {
-                    if(wrapper && prop.NameEquals("response")) {json.WritePropertyName("response");Write(prop.Value,false);}
-                    else if(!wrapper && prop.NameEquals("model")) json.WriteString("model",upstream);
+                    if (wrapper && prop.NameEquals("response")) { json.WritePropertyName("response"); Write(prop.Value, false); }
+                    else if (!wrapper && prop.NameEquals("model")) json.WriteString("model", upstream);
                     else prop.WriteTo(json);
                 }
                 json.WriteEndObject();
             }
-            Write(root,nested);
+            Write(root, nested);
         }
         return data.ToArray();
     }
@@ -93,9 +98,9 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
 
 sealed partial class Store
 {
-    public bool Ready(long id)=>Number("SELECT count(*) FROM channels WHERE id=$p0 AND enabled AND NOT maintenance",id)==1;
-    public bool KeyAllows(Identity caller,string model)=>caller.KeyId==null || Number("""
+    public bool Ready(long id) => Number("SELECT count(*) FROM channels WHERE id=$p0 AND enabled AND NOT maintenance", id) == 1;
+    public bool KeyAllows(Identity caller, string model) => caller.KeyId == null || Number("""
         SELECT count(*) FROM api_keys WHERE id=$p0 AND user_id=$p1 AND enabled AND (expires IS NULL OR expires>unixepoch())
         AND (models IS NULL OR EXISTS (SELECT 1 FROM json_each(models) WHERE value=$p2))
-        """,caller.KeyId,caller.UserId,model)==1;
+        """, caller.KeyId, caller.UserId, model) == 1;
 }

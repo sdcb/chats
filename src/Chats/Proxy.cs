@@ -10,32 +10,32 @@ static class Proxy
     public static async Task Forward(HttpContext ctx, Identity caller, string path, HttpClient client)
     {
         string endpoint = ctx.Request.Path.Value![3..].TrimEnd('/').ToLowerInvariant();
-        string protocol = endpoint switch { "/chat/completions"=>"chat", "/responses"=>"responses", "/responses/compact"=>"compact", _=>"messages" };
-        var meter=new Meter { Request=Guid.NewGuid().ToString("N"), Protocol=endpoint=="/messages/count_tokens"?"count":protocol };
-        ctx.Response.Headers["X-Request-Id"]=meter.Request;
-        using var buffer=await ReadBody(ctx);
-        using var doc=JsonDocument.Parse(buffer.GetBuffer().AsMemory(0,(int)buffer.Length));
-        var root=doc.RootElement;
-        string name=Turn.Model(root);
-        meter.Stream=root.TryGetProperty("stream",out var flag)&&flag.ValueKind==JsonValueKind.True;
-        using var turn=new Turn(path,caller,name,meter);
-        var routes=turn.Routes(protocol);
-        if(routes.Length==0) {await WebError.Send(ctx,404,"No enabled route for this model and protocol.");return;}
-        var watch=turn.Watch;
+        string protocol = endpoint switch { "/chat/completions" => "chat", "/responses" => "responses", "/responses/compact" => "compact", _ => "messages" };
+        var meter = new Meter { Request = Guid.NewGuid().ToString("N"), Protocol = endpoint == "/messages/count_tokens" ? "count" : protocol };
+        ctx.Response.Headers["X-Request-Id"] = meter.Request;
+        using var buffer = await ReadBody(ctx);
+        using var doc = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+        var root = doc.RootElement;
+        string name = Turn.Model(root);
+        meter.Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True;
+        using var turn = new Turn(path, caller, name, meter);
+        var routes = turn.Routes(protocol);
+        if (routes.Length == 0) { await WebError.Send(ctx, turn.Status == 503 ? 503 : 404, "No enabled route for this model and protocol."); return; }
+        var watch = turn.Watch;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
         try
         {
-            for(int i=0;i<Math.Min(4,routes.Length);i++)
+            for (int i = 0; i < Math.Min(4, routes.Length); i++)
             {
-                var route=routes[i];
-                if(!await turn.Begin(route,timeout.Token))
+                var route = routes[i];
+                if (!await turn.Begin(route, timeout.Token))
                 {
-                    if(turn.Status==429)ctx.Response.Headers.RetryAfter="1";
-                    await WebError.Send(ctx,turn.Status,turn.Status switch {429=>"Rate or concurrency limit reached.",402=>"Insufficient available balance.",_=>"Route unavailable."});
+                    if (turn.Status == 429) ctx.Response.Headers.RetryAfter = "1";
+                    await WebError.Send(ctx, turn.Status, turn.Status switch { 429 => "Rate or concurrency limit reached.", 402 => "Insufficient available balance.", _ => "Route unavailable." });
                     return;
                 }
-                bool retry=route.Retry && i+1<Math.Min(4,routes.Length) && !root.TryGetProperty("previous_response_id",out _);
+                bool retry = route.Retry && i + 1 < Math.Min(4, routes.Length) && !root.TryGetProperty("previous_response_id", out _);
                 using var request = Prepare(ctx, route, protocol, endpoint, buffer, root);
                 using var idle = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                 var ct = idle.Token;
@@ -48,15 +48,15 @@ static class Proxy
                 catch (HttpRequestException ex) when (retry && ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
                     && ex.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused or System.Net.Sockets.SocketError.HostNotFound })
                 {
-                    turn.Attempt(502,true);
+                    turn.Attempt(502, true);
                     continue;
                 }
-                using(response)
+                using (response)
                 {
-                    int status=(int)response.StatusCode;
-                    bool again=retry && status is 429 or 503;
-                    turn.Attempt(status,again);
-                    if(again)continue;
+                    int status = (int)response.StatusCode;
+                    bool again = retry && status is 429 or 503;
+                    turn.Attempt(status, again);
+                    if (again) continue;
                     await Relay(ctx, response, route, watch, meter, idle);
                     return;
                 }
@@ -77,26 +77,26 @@ static class Proxy
     {
         await using Stream? decoder = ctx.Request.Headers.ContentEncoding.ToString().Trim().ToLowerInvariant() switch
         {
-            "" or "identity"=>null,
-            "gzip"=>new System.IO.Compression.GZipStream(ctx.Request.Body,System.IO.Compression.CompressionMode.Decompress,true),
-            "zstd"=>new ZstdSharp.DecompressionStream(ctx.Request.Body,leaveOpen:true),
-            _=>throw new BadHttpRequestException("Unsupported encoding.",415)
+            "" or "identity" => null,
+            "gzip" => new System.IO.Compression.GZipStream(ctx.Request.Body, System.IO.Compression.CompressionMode.Decompress, true),
+            "zstd" => new ZstdSharp.DecompressionStream(ctx.Request.Body, leaveOpen: true),
+            _ => throw new BadHttpRequestException("Unsupported encoding.", 415)
         };
-        var result=new MemoryStream();
-        byte[] block=ArrayPool<byte>.Shared.Rent(65536);
+        var result = new MemoryStream();
+        byte[] block = ArrayPool<byte>.Shared.Rent(65536);
         try
         {
             int n;
-            while((n=await (decoder??ctx.Request.Body).ReadAsync(block,ctx.RequestAborted))>0)
+            while ((n = await (decoder ?? ctx.Request.Body).ReadAsync(block, ctx.RequestAborted)) > 0)
             {
-                if(result.Length+n>BodyLimit)throw new BadHttpRequestException("Payload exceeds limit.",413);
-                result.Write(block,0,n);
+                if (result.Length + n > BodyLimit) throw new BadHttpRequestException("Payload exceeds limit.", 413);
+                result.Write(block, 0, n);
             }
             return result;
         }
-        catch(Exception ex) when(ex is InvalidDataException or ZstdSharp.ZstdException)
-        {throw new BadHttpRequestException("Malformed compressed body.",400);}
-        finally {ArrayPool<byte>.Shared.Return(block,true);}
+        catch (Exception ex) when (ex is InvalidDataException or ZstdSharp.ZstdException)
+        { throw new BadHttpRequestException("Malformed compressed body.", 400); }
+        finally { ArrayPool<byte>.Shared.Return(block, true); }
     }
 
     static HttpRequestMessage Prepare(HttpContext ctx, Destination route, string protocol, string endpoint, MemoryStream original, JsonElement root)
@@ -116,7 +116,7 @@ static class Proxy
             request.Content = new ByteArrayContent(original.GetBuffer(), 0, (int)original.Length);
         else
         {
-            request.Content=new ByteArrayContent(Turn.Rewrite(root,route.Upstream));
+            request.Content = new ByteArrayContent(Turn.Rewrite(root, route.Upstream));
         }
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
         return request;
@@ -130,9 +130,9 @@ static class Proxy
         ctx.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
         if (response.Headers.RetryAfter != null) ctx.Response.Headers.RetryAfter = response.Headers.RetryAfter.ToString();
         if (response.Content.Headers.ContentEncoding.Count > 0) ctx.Response.Headers.ContentEncoding = string.Join(", ", response.Content.Headers.ContentEncoding);
-        foreach(string header in new[]{"openai-processing-ms","openai-version","x-ratelimit-remaining-requests","x-ratelimit-remaining-tokens","x-codex-turn-state"})
-            if(response.Headers.TryGetValues(header,out var values)) ctx.Response.Headers[header]=values.ToArray();
-        if(response.Headers.TryGetValues("x-request-id",out var ids))ctx.Response.Headers["x-upstream-request-id"]=ids.First();
+        foreach (string header in new[] { "openai-processing-ms", "openai-version", "x-ratelimit-remaining-requests", "x-ratelimit-remaining-tokens", "x-codex-turn-state" })
+            if (response.Headers.TryGetValues(header, out var values)) ctx.Response.Headers[header] = values.ToArray();
+        if (response.Headers.TryGetValues("x-request-id", out var ids)) ctx.Response.Headers["x-upstream-request-id"] = ids.First();
         meter.Stream = response.Content.Headers.ContentType?.MediaType == "text/event-stream";
         if (meter.Stream) ctx.Response.Headers["X-Accel-Buffering"] = "no";
         using var source = await response.Content.ReadAsStreamAsync(ct);
@@ -231,8 +231,8 @@ sealed class UsageObserver(bool streaming, Stopwatch clock, Meter meter) : IDisp
             if (meter.Protocol == "count") { meter.Input = Tokens(body, "input_tokens"); meter.Output = 0; }
             if (body.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
             {
-                if(!streaming||type is "response.completed" or "response.done" or "response.failed" or "response.incomplete" or "response.cancelled" or "message_delta" || meter.Protocol=="chat")
-                    meter.FinalUsage=true;
+                if (!streaming || type is "response.completed" or "response.done" or "response.failed" or "response.incomplete" or "response.cancelled" or "message_delta" || meter.Protocol == "chat")
+                    meter.FinalUsage = true;
                 meter.Input = Tokens(usage, "prompt_tokens") ?? Tokens(usage, "input_tokens") ?? meter.Input;
                 meter.Output = Tokens(usage, "completion_tokens") ?? Tokens(usage, "output_tokens") ?? meter.Output;
                 meter.Cached = Tokens(usage, "cache_read_input_tokens") ?? Tokens(usage, "prompt_cache_hit_tokens") ?? meter.Cached;

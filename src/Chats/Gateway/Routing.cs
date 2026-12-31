@@ -64,6 +64,8 @@ sealed partial class Store
         switch (resource)
         {
             case "channels":
+                if (!string.IsNullOrEmpty(x.HealthPath) && (!x.HealthPath.StartsWith('/') || x.HealthPath.StartsWith("//") || x.HealthPath.Any(c => !(char.IsAsciiLetterOrDigit(c) || "/_-.".Contains(c))))) throw new ArgumentException("Use a local health path.");
+                Run("UPDATE channels SET maintenance=$p0,health_url=nullif($p1,'') WHERE id=$p2", x.Maintenance, x.HealthPath, result.Id);
                 int timeout = x.Timeout ?? 120;
                 if (timeout is < 1 or > 1800) throw new ArgumentException("Timeout out of range.");
                 Run("UPDATE channels SET protocols=$p0,timeout=$p1,retry=$p2 WHERE id=$p3", Protocols(x.Protocols), timeout, x.Retry, result.Id);

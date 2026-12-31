@@ -68,7 +68,9 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               </td>
               <td>
                 {c.baseUrl}
-                <p>{c.protocols}</p>
+                <p>
+                  {c.protocols} {c.maintenance && <span className="badge">{t('维护', 'Maintenance')}</span>}
+                </p>
               </td>
               <td>{c.hasSecret ? '••••••••' : '—'}</td>
               <td>{badge(c.enabled)}</td>
@@ -170,6 +172,12 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               <td>{s.users.find((u) => u.id === k.userId)?.name}</td>
               <td>
                 <code>{k.prefix}…</code>
+                {k.budget != null && (
+                  <small>
+                    {t('剩余额度', 'Remaining')} {money(k.budget)}
+                  </small>
+                )}
+                {k.models && <small>{k.models}</small>}
                 {k.expires && <small>{time(k.expires)}</small>}
               </td>
               <td>{badge(k.enabled)}</td>
@@ -278,6 +286,10 @@ export function Editor({
         protocols: data.getAll('protocol').join(','),
         timeout: n('timeout') || 120,
         retry: data.has('retry'),
+        maintenance: data.has('maintenance'),
+        healthPath: data.get('healthPath'),
+        budget: data.get('budget') ? amount('budget') : null,
+        allowedModels: data.has('allow') ? data.getAll('allow') : null,
         grants: data.getAll('grant').map(Number),
         display: data.get('display'),
         context: n('context'),
@@ -400,8 +412,8 @@ export function Editor({
             </div>
             <p>
               {t(
-                '美元 / 百万 Token。上游未返回 usage 时不扣款。',
-                'USD per million tokens. Unreported usage is not billed.',
+                '每百万 Token 的价格，单位为 ' + s.currency + '。',
+                '' + s.currency + ' per million tokens.',
               )}
             </p>
           </>
@@ -440,10 +452,27 @@ export function Editor({
           </>
         )}
         {r === 'keys' && (
-          <label>
-            {t('有效期至（可选）', 'Expires (optional)')}
-            <input type="datetime-local" name="expires" />
-          </label>
+          <>
+            <label>
+              {t('有效期至（可选）', 'Expires (optional)')}
+              <input type="datetime-local" name="expires" />
+            </label>
+            <label>
+              {t('密钥额度（留空不限）', 'Key budget (blank for unlimited)')}
+              <input name="budget" type="number" min="0" step="0.000001" />
+            </label>
+            <fieldset>
+              <legend>
+                {t('允许的模型（不选则继承用户权限）', 'Allowed models (none selected inherits user access)')}
+              </legend>
+              {s.models.map((m) => (
+                <label className="check" key={m.id}>
+                  <input type="checkbox" name="allow" value={m.name} />
+                  {m.name}
+                </label>
+              ))}
+            </fieldset>
+          </>
         )}
         {r === 'keys' &&
           selector(
@@ -454,7 +483,7 @@ export function Editor({
         {['channels', 'bindings'].includes(r) && (
           <fieldset>
             <legend>{t('原生协议', 'Native protocols')}</legend>
-            {['chat', 'responses', 'messages'].map((proto) => (
+            {['chat', 'responses', 'messages', 'ws', 'compact'].map((proto) => (
               <label className="check" key={proto}>
                 <input
                   type="checkbox"
@@ -477,8 +506,16 @@ export function Editor({
               <input type="number" min={1} max={1800} name="timeout" defaultValue={x.timeout ?? 120} />
             </label>
             <label className="check">
+              <input type="checkbox" name="maintenance" defaultChecked={x.maintenance} />
+              {t('维护模式（暂停路由）', 'Maintenance (pause routing)')}
+            </label>
+            <label>
+              {t('定时健康检查路径（留空关闭）', 'Periodic health path (blank to disable)')}
+              <input name="healthPath" placeholder="/health" defaultValue={x.healthPath ?? ''} />
+            </label>
+            <label className="check">
               <input type="checkbox" name="retry" defaultChecked={x.retry} />
-              {t('允许对 429 / 503 或连接失败切换一次', 'Allow one failover on 429, 503 or connect failure')}
+              {t('允许对 429 / 503 或连接失败切换渠道', 'Allow failover on 429, 503 or connect failure')}
             </label>
           </>
         )}
@@ -519,8 +556,8 @@ export function Editor({
             <summary>{t('定价、成本与预扣', 'Pricing, expenses and holds')}</summary>
             <p>
               {t(
-                '美元 / 百万 Token。绑定填写任意价格后替换模型扩展价格。',
-                'USD per million tokens. Setting any binding rate replaces extended model rates.',
+                '每百万 Token 的价格。绑定填写任意价格后替换模型扩展价格。',
+                'Price per million tokens. Setting any binding rate replaces extended model rates.',
               )}
             </p>
             <div className="pair">
@@ -529,13 +566,13 @@ export function Editor({
                   ...(r === 'bindings' ? { input: t('输入', 'Input'), output: t('输出', 'Output') } : {}),
                   read: t('缓存读', 'Cache read'),
                   write: t('缓存写', 'Cache write'),
-                  fee: t('每次费用 USD', 'USD per call'),
-                  hold: t('预扣 USD', 'Hold USD'),
+                  fee: t('每次费用', 'USD per call'),
+                  hold: t('预扣', 'Hold'),
                   expenseInput: t('输入成本', 'Input cost'),
                   expenseOutput: t('输出成本', 'Output cost'),
                   expenseRead: t('缓存读成本', 'Read cost'),
                   expenseWrite: t('缓存写成本', 'Write cost'),
-                  expenseFee: t('单次成本 USD', 'Cost per call USD'),
+                  expenseFee: t('单次成本', 'Cost per call'),
                 }) as [keyof Rates, string][]
               ).map(([field, label]) => {
                 const value = x.rates?.[field]
@@ -558,7 +595,7 @@ export function Editor({
         )}
         {r === 'credit' && (
           <label>
-            {x.name} · {t('调账金额（美元，负数为扣款）', 'Amount in USD, negative to deduct')}
+            {x.name} · {t('调账金额（负数为扣款）', 'Amount, negative to deduct')}
             <input type="number" step="0.000001" required name="amount" />
           </label>
         )}

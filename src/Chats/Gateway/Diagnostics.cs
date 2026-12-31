@@ -1,0 +1,205 @@
+using System.Diagnostics;
+using System.Net.WebSockets;
+using System.Net.Http.Headers;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Chats;
+
+record Probe(long Channel, string Protocol, long Created, int Status, long Latency, string Detail);
+record ProbeInput(long Channel, string? Protocol, string? Suite);
+record Target(long Id, string Name, string BaseUrl, string Secret, string Model, string Protocols, string? Health);
+record Circuit(long Channel, string Protocol, long RetryAt, bool Testing);
+
+static class Circuits
+{
+    static readonly Lock Gate = new();
+    static readonly Dictionary<(long, string), Circuit> Open = [];
+    static readonly Dictionary<(long, string), int> Failures = [];
+    public static Circuit[] Snapshot() { lock (Gate) return Open.Values.ToArray(); }
+    public static bool CanTry(long channel, string protocol, bool acquire = false)
+    {
+        lock (Gate)
+        {
+            foreach (var p in new[] { "health", protocol })
+                if (Open.TryGetValue((channel, p), out var item) && item.RetryAt > Store.Now) return false;
+            if (acquire)
+                foreach (var p in new[] { protocol })
+                    if (Open.ContainsKey((channel, p))) Open[(channel, p)] = new(channel, p, Store.Now + 1801, true);
+            return true;
+        }
+    }
+    public static void Result(long channel, string protocol, int status)
+    {
+        lock (Gate)
+        {
+            var k = (channel, protocol);
+            if (status == 499)
+            {
+                if (Open.TryGetValue(k, out var trial) && trial.Testing) Open[k] = trial with { RetryAt = Store.Now, Testing = false };
+                return;
+            }
+            if (status >= 500 || status == 429)
+            {
+                if ((Failures[k] = Failures.GetValueOrDefault(k) + 1) >= 3) Open[k] = new(channel, protocol, Store.Now + 15, false);
+            }
+            else { Failures.Remove(k); Open.Remove(k); }
+        }
+    }
+}
+
+sealed partial class Store
+{
+    public Target[] Targets(long id = 0) => Read("""
+        SELECT c.id,c.name,c.base_url,c.secret,coalesce((SELECT b.upstream FROM channel_models b
+          WHERE b.channel_id=c.id ORDER BY priority DESC,model_id LIMIT 1),''),c.protocols,c.health_url
+        FROM channels c WHERE ($p0=0 AND enabled AND NOT maintenance AND health_url IS NOT NULL) OR c.id=$p0
+        """, r => new Target(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Str(r, 6)), id);
+    public void ProbeResult(Probe p) => Run("INSERT OR REPLACE INTO probes VALUES($p0,$p1,$p2,$p3,$p4,$p5)", p.Channel, p.Protocol, p.Created, p.Status, p.Latency, p.Detail);
+    public Probe[] Probes() => Read("SELECT channel,protocol,created,status,latency,detail FROM probes ORDER BY created DESC",
+        r => new Probe(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt32(3), r.GetInt64(4), r.GetString(5)));
+}
+
+static class Diagnostics
+{
+    public static async Task<Probe[]> Run(string path, ProbeInput input, HttpClient client, long actor, CancellationToken ct)
+    {
+        Target target;
+        using (var db = new Store(path))
+        {
+            target = db.Targets(input.Channel).SingleOrDefault() ?? throw new KeyNotFoundException();
+            db.Audit(actor, "probe", target.Id);
+        }
+        string[] checks = input.Suite switch
+        {
+            "full" => target.Protocols.Split(',').SelectMany(p => p switch
+            {
+                "chat" => new[] { "chat", "chat-stream", "chat-tools" },
+                "messages" => new[] { "messages", "messages-stream", "messages-tools", "count" },
+                "responses" => new[] { "responses", "responses-stream" },
+                _ => new[] { p }
+            }).ToArray(),
+            null or "light" => [input.Protocol ?? "health"],
+            _ => throw new ArgumentException("Unknown suite.")
+        };
+        List<Probe> results = [];
+        foreach (string check in checks)
+        {
+            if (check is not ("health" or "models" or "chat" or "responses" or "messages" or "compact" or "ws" or "count" or "chat-stream" or "responses-stream" or "messages-stream" or "chat-tools" or "messages-tools"))
+                throw new ArgumentException("Unsupported probe.");
+            ct.ThrowIfCancellationRequested();
+            var row = await Check(target, check, client, ct);
+            using var store = new Store(path);
+            store.ProbeResult(row);
+            results.Add(row);
+        }
+        return results.ToArray();
+    }
+
+    internal static async Task<Probe> Check(Target t, string check, HttpClient client, CancellationToken stop)
+    {
+        var clock = Stopwatch.StartNew();
+        using var timer = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timer.CancelAfter(TimeSpan.FromSeconds(check == "health" ? 5 : 35));
+        var ct = timer.Token;
+        Probe Record(int status, string detail) => new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, detail);
+        try
+        {
+            string protocol = check.Split('-')[0];
+            bool stream = check.EndsWith("-stream", StringComparison.Ordinal);
+            bool tools = check.EndsWith("-tools", StringComparison.Ordinal);
+            using var req = new HttpRequestMessage();
+            if (protocol == "health") req.RequestUri = new Uri(new Uri(t.BaseUrl), t.Health ?? "/health");
+            else
+            {
+                if (protocol is "messages" or "count")
+                {
+                    if (t.Secret != "") req.Headers.Add("x-api-key", t.Secret);
+                    req.Headers.Add("anthropic-version", "2023-06-01");
+                }
+                else if (t.Secret != "") req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", t.Secret);
+                if (protocol == "models") req.RequestUri = new Uri(t.BaseUrl + "/models");
+                else
+                {
+                    if (t.Model == "") return Record(400, "no binding");
+                    var body = new JsonObject { ["model"] = t.Model };
+                    var prompt = tools ? "Call ping twice, once for each of A and B." : "Reply OK";
+                    var input = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
+                    if (protocol is "responses" or "compact" or "ws") body["input"] = input;
+                    else body["messages"] = input;
+                    if (protocol is not ("count" or "compact"))
+                    {
+                        body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = 128;
+                        body["stream"] = stream || protocol == "ws";
+                    }
+                    if (stream && protocol == "chat") body["stream_options"] = new JsonObject { ["include_usage"] = true };
+                    if (tools)
+                    {
+                        var tool = new JsonObject
+                        {
+                            ["name"] = "ping",
+                            ["description"] = "Return the provided label",
+                            [protocol == "chat" ? "parameters" : "input_schema"] = JsonNode.Parse("""{"type":"object","properties":{"label":{"type":"string"}},"required":["label"]}""")
+                        };
+                        body["tools"] = new JsonArray(protocol == "chat" ? new JsonObject { ["type"] = "function", ["function"] = tool } : tool);
+                    }
+                    if (protocol == "ws")
+                    {
+                        var dest = new Destination(t.Name, t.BaseUrl, t.Secret, t.Model, 0, 0, 0, t.Id, 0, 1, 30, false, new());
+                        using var socket = ResponsesSocket.Client(dest, null);
+                        await socket.ConnectAsync(ResponsesSocket.Endpoint(dest), ct);
+                        body["type"] = "response.create";
+                        for (int i = 0; i < 2; i++)
+                        {
+                            await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(body, Wire.Default.JsonObject), WebSocketMessageType.Text, true, ct);
+                            while (true)
+                            {
+                                using var doc = JsonDocument.Parse(await ResponsesSocket.Receive(socket, ct));
+                                var frame = doc.RootElement;
+                                var type = frame.GetProperty("type").GetString();
+                                if (type is "response.failed" or "error" or "response.incomplete") return Record(502, "incomplete");
+                                if (type != "response.completed") continue;
+                                if (!frame.GetProperty("response").TryGetProperty("usage", out _)) return Record(422, "missing usage");
+                                if (frame.GetProperty("response").TryGetProperty("id", out var id)) body["previous_response_id"] = id.GetString();
+                                break;
+                            }
+                        }
+                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", ct);
+                        return Record(200, "two turns + usage");
+                    }
+                    req.Method = HttpMethod.Post;
+                    req.RequestUri = new Uri(t.BaseUrl + (protocol switch { "chat" => "/chat/completions", "count" => "/messages/count_tokens", "compact" => "/responses/compact", _ => "/" + protocol }));
+                    req.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, Wire.Default.JsonObject));
+                    req.Content.Headers.ContentType = new("application/json");
+                }
+            }
+            using var response = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+            int status = (int)response.StatusCode;
+            if (!response.IsSuccessStatusCode || check == "health") return Record(status, "HTTP");
+            using var buffer = new MemoryStream();
+            using var source = await response.Content.ReadAsStreamAsync(ct);
+            var bytes = new byte[16384];
+            int n;
+            while ((n = await source.ReadAsync(bytes, ct)) > 0)
+            {
+                if (buffer.Length + n > 4194304) return Record(413, "probe response too large");
+                buffer.Write(bytes, 0, n);
+            }
+            if (stream && response.Content.Headers.ContentType?.MediaType != "text/event-stream") return Record(422, "expected SSE");
+            if (protocol == "models" || tools)
+            {
+                using var doc = JsonDocument.Parse(buffer.ToArray());
+                if (!tools) return doc.RootElement.TryGetProperty("data", out var d) && d.ValueKind == JsonValueKind.Array ? Record(status, "models") : Record(422, "invalid list");
+                var calls = protocol == "chat" ? doc.RootElement.GetProperty("choices")[0].GetProperty("message").GetProperty("tool_calls").GetArrayLength() :
+                    doc.RootElement.GetProperty("content").EnumerateArray().Count(c => c.GetProperty("type").GetString() == "tool_use");
+                return Record(calls >= 2 ? status : 422, "calls: " + calls);
+            }
+            var meter = new Meter { Request = "", Protocol = protocol };
+            using var observer = new UsageObserver(stream, clock, meter);
+            observer.Append(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)); observer.Finish();
+            return meter.Input != null && meter.Output != null && !meter.Incomplete && !meter.Uncertain ? Record(status, "usage") : Record(422, "usage missing or incomplete");
+        }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return Record(504, "timeout"); }
+        catch (Exception e) when (e is not OperationCanceledException) { return Record(502, "protocol or connection error"); }
+    }
+}

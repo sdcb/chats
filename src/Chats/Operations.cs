@@ -28,9 +28,40 @@ static class Operations
                         chats db migrate
                         chats db backup <new-file.db> [--chats]
                         chats db status | schema | integrity-check
+                        chats probe channel <id> [--protocol <name>|--suite full]
+                        chats stats | logs [request-id]
+                        chats db snapshot <backup-root>
                         chats billing reconcile | pending | settle <request> <microUSD>
                         Use CHATS_DATA to choose the data directory (default ./data).
                         """);
+                    break;
+                case ["probe", "channel", var id, ..] when long.TryParse(id, out long channel) && channel > 0:
+                    if (!File.Exists(path)) throw new InvalidDataException("Missing database.");
+                    var probe = args switch
+                    {
+                        [_, _, _] => new ProbeInput(channel, null, null),
+                        [_, _, _, "--protocol", var protocol] => new ProbeInput(channel, protocol, null),
+                        [_, _, _, "--suite", "full"] => new ProbeInput(channel, null, "full"),
+                        _ => throw new ArgumentException("Invalid probe options.")
+                    };
+                    using (var http = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false, UseProxy = false }))
+                    {
+                        var results = Diagnostics.Run(path, probe, http, 0, CancellationToken.None).GetAwaiter().GetResult();
+                        Console.WriteLine(JsonSerializer.Serialize(results, Wire.Default.ProbeArray));
+                        if (results.Any(p => p.Status is < 200 or >= 300)) Environment.ExitCode = 1;
+                    }
+                    break;
+                case ["stats"] or ["logs"] or ["logs", _]:
+                    using (var db = new Store(path, readOnly: true))
+                    {
+                        Console.WriteLine(args[0] == "stats" ? JsonSerializer.Serialize(db.Statistics(), Wire.Default.Metrics) :
+                            args.Length == 1 ? JsonSerializer.Serialize(db.Snapshot().Logs, Wire.Default.EntryArray) :
+                            JsonSerializer.Serialize(db.Attempts(args[1]), Wire.Default.AttemptInfoArray));
+                    }
+                    break;
+                case ["db", "snapshot", var root]:
+                    if (files.History != Store.Playground(path) || files.History == path) throw new InvalidDataException("Migrate file names first.");
+                    CreatePair(path, Path.GetFullPath(root), 0);
                     break;
                 case ["db", "migrate"]:
                     EnsureFolder(Path.GetDirectoryName(path)!);
@@ -78,7 +109,7 @@ static class Operations
                     break;
             }
         }
-        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException or ArgumentException or KeyNotFoundException)
         {
             Console.Error.WriteLine($"Operation failed: {ex.Message}");
             Environment.ExitCode = 1;
@@ -96,6 +127,26 @@ static class Operations
         var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, Mode = mode }.ToString());
         db.Open();
         return db;
+    }
+
+    public static void CreatePair(string path, string root, int keep)
+    {
+        EnsureFolder(root);
+        string name = "chats-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
+        var stage = Path.Combine(root, name + ".tmp");
+        EnsureFolder(stage);
+        Backup(path, Path.Combine(stage, "gateway.db"));
+        Backup(Store.Playground(path), Path.Combine(stage, "chats.db"), true);
+        Directory.Move(stage, Path.Combine(root, name));
+        if (keep == 0) return;
+        foreach (var dir in new DirectoryInfo(root).EnumerateDirectories("chats-*").Where(x => x.Name.Length == 54 &&
+            !x.Attributes.HasFlag(FileAttributes.ReparsePoint) && Guid.TryParseExact(x.Name[^32..], "N", out _)).OrderByDescending(x => x.Name).Skip(keep))
+        {
+            var files = dir.GetFiles();
+            if (files.Length != 2 || files.Any(f => f.Name is not ("gateway.db" or "chats.db")) || dir.GetDirectories().Length != 0) continue;
+            foreach (var file in files) file.Delete();
+            dir.Delete();
+        }
     }
 
     static void Backup(string path, string destination, bool play = false)

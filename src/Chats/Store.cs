@@ -16,10 +16,10 @@ sealed partial class Store : IDisposable
     public static string Hash(string key) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)));
     public static string NewKey() => "sk-chats-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(24));
 
-    public Store(string path)
+    public Store(string path, bool readOnly = false)
     {
         writer = Path.GetFileName(path) == "chats.db" ? HistoryWriter : GatewayWriter;
-        db = new(new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, DefaultTimeout = 5 }.ToString());
+        db = new(new SqliteConnectionStringBuilder { DataSource = path, Mode = readOnly ? SqliteOpenMode.ReadOnly : SqliteOpenMode.ReadWriteCreate, ForeignKeys = true, DefaultTimeout = 5 }.ToString());
         db.Open();
         using var timeout = Command("PRAGMA busy_timeout=5000;");
         timeout.ExecuteNonQuery();
@@ -83,12 +83,13 @@ sealed partial class Store : IDisposable
 
     public Identity? Authenticate(string key) =>
         Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
-            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key),Hash("sk-"+key)).FirstOrDefault();
+            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key), Hash("sk-" + key)).FirstOrDefault();
 
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
-    public Overview Snapshot(long before = 0) => new(
-        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry FROM channels ORDER BY id",
-            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7))),
+    public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
+    public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "") => new(
+        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url FROM channels ORDER BY id",
+            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9))),
         Read("SELECT id,name,input_price,output_price,enabled,rates,context,display FROM models ORDER BY id",
             r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4), Rates.Parse(Str(r, 5)), r.GetInt32(6), Str(r, 7),
                 Read("SELECT user_id FROM grants WHERE model_id=$p0", g => g.GetInt64(0), r.GetInt64(0)))),
@@ -99,10 +100,10 @@ sealed partial class Store : IDisposable
         Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
             r => new Hour(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)), Now / 3600 * 3600 - 23 * 3600),
         Read("""
-            SELECT l.id,l.created,u.name,l.model,l.channel,l.status,l.duration_ms,l.ttft_ms,l.input,l.output,l.cost,l.stream,r.request,r.protocol,r.cached,r.expense,r.retries,r.queue_ms,r.state
-            FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id WHERE l.id<$p0 ORDER BY l.id DESC LIMIT 50
+            SELECT l.id,l.created,u.name,l.model,l.channel,l.status,l.duration_ms,l.ttft_ms,l.input,l.output,l.cost,l.stream,r.request,r.protocol,r.cached,r.expense,r.retries,r.queue_ms,r.state,r.evidence
+            FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id WHERE l.id<$p0 AND ($p1='' OR u.name=$p1) AND ($p2='' OR l.model=$p2) AND ($p3='' OR l.channel=$p3) ORDER BY l.id DESC LIMIT 50
             """, r => new Entry(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt32(5),
-                r.GetInt64(6), Optional(r, 7), Optional(r, 8), Optional(r, 9), r.GetInt64(10), r.GetBoolean(11), Str(r, 12), Str(r, 13), Optional(r, 14) ?? 0, Optional(r, 15) ?? 0, Optional(r, 16) ?? 0, Optional(r, 17) ?? 0, Str(r, 18)), before > 0 ? before : long.MaxValue),
+                r.GetInt64(6), Optional(r, 7), Optional(r, 8), Optional(r, 9), r.GetInt64(10), r.GetBoolean(11), Str(r, 12), Str(r, 13), Optional(r, 14) ?? 0, Optional(r, 15) ?? 0, Optional(r, 16) ?? 0, Optional(r, 17) ?? 0, Str(r, 18), Str(r, 19)), before > 0 ? before : long.MaxValue, user, model, channel),
         Read("SELECT l.created,u.name,l.delta,l.balance,l.reason,l.usage_id FROM ledger l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 50",
             r => new Movement(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), Optional(r, 5))));
 
@@ -179,9 +180,9 @@ sealed partial class Store : IDisposable
             case "keys":
                 string key = NewKey();
                 if (x.Expires <= Now) throw new ArgumentException("Expiry must be in the future.");
-                if(x.Budget<0 || x.AllowedModels?.Any(m=>string.IsNullOrWhiteSpace(m))==true)throw new ArgumentException("Invalid key restrictions.");
-                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires,budget,models) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires,x.Budget,
-                    x.AllowedModels==null?null:System.Text.Json.JsonSerializer.Serialize(x.AllowedModels,Wire.Default.StringArray));
+                if (x.Budget < 0 || x.AllowedModels?.Any(m => string.IsNullOrWhiteSpace(m)) == true) throw new ArgumentException("Invalid key restrictions.");
+                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires,budget,models) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires, x.Budget,
+                    x.AllowedModels == null ? null : System.Text.Json.JsonSerializer.Serialize(x.AllowedModels, Wire.Default.StringArray));
                 return new Result(Number("SELECT last_insert_rowid()"), key);
             case "revoke":
                 Run("UPDATE api_keys SET enabled=0 WHERE id=$p0", x.Id);

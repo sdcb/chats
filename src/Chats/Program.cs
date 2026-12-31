@@ -51,10 +51,10 @@ else builder.Logging.AddSimpleConsole(options =>
 });
 builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning);
 if (config["urls"] is string urls) builder.WebHost.UseUrls(urls);
-if(config["maxBodyMiB"] is string limit)
+if (config["maxBodyMiB"] is string limit)
 {
-    if(!int.TryParse(limit,out var mb)||mb is <1 or >256)throw new ArgumentException("maxBodyMiB must be 1–256.");
-    Proxy.BodyLimit=mb*1024*1024;
+    if (!int.TryParse(limit, out var mb) || mb is < 1 or > 256) throw new ArgumentException("maxBodyMiB must be 1–256.");
+    Proxy.BodyLimit = mb * 1024 * 1024;
 }
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -67,6 +67,11 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 var app = builder.Build();
 
 Store.Initialize(path);
+if (config["currency:symbol"] == null)
+{
+    using var settingsStore = new Store(path);
+    RuntimeOptions.Currency = settingsStore.CurrencySymbol() ?? RuntimeOptions.Currency;
+}
 
 string? setupFile = null;
 var admin = Environment.GetEnvironmentVariable("CHATS_ADMIN_KEY");
@@ -123,7 +128,7 @@ app.Use(async (ctx, next) =>
 
 app.UseWebSockets();
 app.UseRouting();
-app.MapGet("/v1/responses",new RequestDelegate(ctx=>ResponsesSocket.Run(ctx,path)));
+app.MapGet("/v1/responses", new RequestDelegate(ctx => ResponsesSocket.Run(ctx, path)));
 Access.Map(app, path, adminDigest);
 HistoryApi.Map(app, path);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
@@ -138,7 +143,7 @@ app.MapGet("/api/overview", new RequestDelegate(async (HttpContext ctx) =>
 {
     long.TryParse(ctx.Request.Query["before"], out var before);
     using var db = new Store(path);
-    var snapshot = db.Dashboard(Access.Current(ctx)!, before);
+    var snapshot = db.Dashboard(Access.Current(ctx)!, before, ctx.Request.Query);
     await ctx.Response.WriteAsJsonAsync(snapshot, Wire.Default.Overview);
 }));
 app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx) =>
@@ -157,17 +162,33 @@ app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx
 app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
 {
     using var db = new Store(path);
-    var who=Access.Current(ctx)!;
-    var list=db.Models(who.UserId);
-    await ctx.Response.WriteAsJsonAsync(new ModelList(list.Data.Where(m=>db.KeyAllows(who,m.Id)).ToArray()),Wire.Default.ModelList);
+    var who = Access.Current(ctx)!;
+    var list = db.Models(who.UserId);
+    await ctx.Response.WriteAsJsonAsync(new ModelList(list.Data.Where(m => db.KeyAllows(who, m.Id)).ToArray()), Wire.Default.ModelList);
 }));
-app.MapPost("/api/pools",new RequestDelegate(async ctx=>{
-    var actor=Access.Current(ctx)!;
-    if(!actor.Admin)throw new UnauthorizedAccessException();
-    var input=await ctx.Request.ReadFromJsonAsync(Wire.Default.Pool,ctx.RequestAborted)??throw new ArgumentException("Missing pool.");
-    using var db=new Store(path);
-    db.ConfigurePool(input,actor.UserId);
-    ctx.Response.StatusCode=204;
+app.MapGet("/api/attempts/{id}", new RequestDelegate(async ctx =>
+{
+    if (!Access.Current(ctx)!.Admin) throw new UnauthorizedAccessException();
+    using var db = new Store(path);
+    await ctx.Response.WriteAsJsonAsync(db.Attempts(ctx.Request.RouteValues["id"]!.ToString()!), Wire.Default.AttemptInfoArray);
+}));
+app.MapPost("/api/probe", new RequestDelegate(async ctx =>
+{
+    var actor = Access.Current(ctx)!;
+    if (!actor.Admin) throw new UnauthorizedAccessException();
+    var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.ProbeInput, ctx.RequestAborted);
+    if (input == null || input.Channel <= 0) throw new ArgumentException("Specify channel.");
+    var result = await Diagnostics.Run(path, input, client, actor.UserId, ctx.RequestAborted);
+    await ctx.Response.WriteAsJsonAsync(result, Wire.Default.ProbeArray);
+}));
+app.MapPost("/api/pools", new RequestDelegate(async ctx =>
+{
+    var actor = Access.Current(ctx)!;
+    if (!actor.Admin) throw new UnauthorizedAccessException();
+    var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.Pool, ctx.RequestAborted) ?? throw new ArgumentException("Missing pool.");
+    using var db = new Store(path);
+    db.ConfigurePool(input, actor.UserId);
+    ctx.Response.StatusCode = 204;
 }));
 app.MapGet("/api/monitor", new RequestDelegate(async ctx =>
 {
@@ -228,7 +249,10 @@ app.Lifetime.ApplicationStarted.Register(() =>
     app.Logger.LogInformation("Gateway: {Gateway} | Chats: {Chats}", path, Store.Playground(path));
     app.Logger.LogInformation("Now listening on {Addresses} | Ready in {ElapsedMs} ms", addresses, startup.ElapsedMilliseconds);
 });
-await app.RunAsync();
+using var service = new OperationsService(path, config, client, app.Logger);
+await service.StartAsync(app.Lifetime.ApplicationStopping);
+try { await app.RunAsync(); }
+finally { await service.StopAsync(CancellationToken.None); }
 
 static class WebError
 {

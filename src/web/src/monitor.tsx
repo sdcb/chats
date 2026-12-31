@@ -13,7 +13,8 @@ type Rank = {
   expense: number
   latency: number
 }
-type Report = {
+import { Operations, type Live } from './operations'
+type Report = Live & {
   active: {
     request: string
     protocol: string
@@ -59,6 +60,8 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
     channel: t('渠道', 'Channel'),
   }
   const modes: Record<string, string> = {
+    queued: t('已排队', 'Queued'),
+    rejected: t('拒绝', 'Rejected'),
     off: t('停用', 'Off'),
     shadow: t('影子', 'Shadow'),
     enforce: t('执行', 'Enforce'),
@@ -74,7 +77,7 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
     options[key]?.find((x) => x.id === id)?.name ?? (id ? '#' + id : '—')
   async function settle(id: string, userId: number) {
     const value = prompt(
-      t('实际扣费金额（微美元），输入 0 解除冻结', 'Charge in micro-USD, enter 0 to release hold'),
+      t('实际扣费金额（百万分之一单位），输入 0 解除冻结', 'Charge in millionths, enter 0 to release hold'),
     )
     if (value === null) return
     if (!/^\d{1,13}$/.test(value) || Number(value) > 1e12) {
@@ -152,6 +155,18 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
   return (
     <div className="monitor">
       {error && <p className="error">{error}</p>}
+      {report && (
+        <Operations
+          report={report}
+          s={s}
+          t={t}
+          name={name}
+          modes={modes}
+          table={table}
+          load={load}
+          fail={fail}
+        />
+      )}
       <section className="panel padded">
         <h3>{t('并发策略', 'Concurrency policy')}</h3>
         <form
@@ -212,11 +227,13 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
           <label>
             {mode}
             <select value={policy.mode} onChange={(e) => edit({ ...policy, mode: e.target.value })}>
-              {Object.entries(modes).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
+              {Object.entries(modes)
+                .slice(2)
+                .map(([k, v]) => (
+                  <option key={k} value={k}>
+                    {v}
+                  </option>
+                ))}
             </select>
           </label>
           <label className="check">
@@ -268,7 +285,7 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
             report.decisions.map((d) => [
               time(d.created),
               name('user', d.user),
-              scopes[d.scope] + ' ' + name(d.scope, d.target),
+              scopes[d.scope] ? scopes[d.scope] + ' ' + name(d.scope, d.target) : d.scope,
               modes[d.mode],
               d.active + ' / ' + d.capacity,
               d.request,

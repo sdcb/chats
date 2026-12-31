@@ -50,6 +50,12 @@ jobs:
       - run: python -m pip install websockets==15.0.1 zstandard==0.24.0
       - name: Run isolated gateway and accounting tests
         run: dotnet eng/Build.cs test ${{ matrix.rid }}
+      - name: Rehearse New API import in a temporary PostgreSQL container
+        if: matrix.rid == 'linux-x64'
+        run: |
+          python -m pip install bcrypt argon2-cffi
+          dotnet build src/Chats.Migration -c Release
+          python eng/test-migration.py artifacts/linux-x64/chats
       - name: Browser workflow
         if: matrix.rid == 'linux-x64'
         run: |

@@ -30,8 +30,12 @@ internal sealed record DatabaseFiles(string Gateway, string History)
 
     static SqliteConnection Open(string path, SqliteOpenMode mode)
     {
-        var db = new SqliteConnection(new SqliteConnectionStringBuilder {
-            DataSource = path, Mode = mode, Pooling = false, DefaultTimeout = 3
+        var db = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = path,
+            Mode = mode,
+            Pooling = false,
+            DefaultTimeout = 3
         }.ToString());
         db.Open();
         return db;
@@ -48,8 +52,8 @@ internal sealed record DatabaseFiles(string Gateway, string History)
         using var rows = cmd.ExecuteReader();
         var tables = new HashSet<string>();
         while (rows.Read()) tables.Add(rows.GetString(0));
-        if (tables.SetEquals(["schema_migrations","users","ledger","usage_logs"])) return true;
-        if (tables.SetEquals(["schema_migrations","conversations","messages"])) return false;
+        if (tables.SetEquals(["schema_migrations", "users", "ledger", "usage_logs"])) return true;
+        if (tables.SetEquals(["schema_migrations", "conversations", "messages"])) return false;
         throw new InvalidDataException($"Cannot identify {Path.GetFileName(file)}. No database renamed.");
     }
 

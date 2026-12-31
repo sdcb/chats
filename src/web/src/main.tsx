@@ -265,6 +265,7 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                       t('缓存', 'Cached'),
                       'tok/s',
                       t('成本', 'Expense'),
+                      t('排队', 'Queued'),
                       t('重试', 'Retries'),
                       t('结算', 'Settlement'),
                     ]
@@ -306,8 +307,37 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                         : '—'}
                     </td>
                     <td>{money(l.expense)}</td>
-                    <td>{l.retries}</td>
-                    <td>{l.state}</td>
+                    <td>{elapsed(l.queueMs)}</td>
+                    <td>
+                      {l.request ? (
+                        <button
+                          onClick={async () => {
+                            try {
+                              const events: {
+                                number: number
+                                channel: string
+                                status: number
+                                elapsed: number
+                              }[] = await (await request('attempts/' + l.request)).json()
+                              alert(
+                                events
+                                  .map((a) => [a.number, a.channel, a.status, elapsed(a.elapsed)].join(' · '))
+                                  .join('\n') || t('无记录', 'No attempts'),
+                              )
+                            } catch (e) {
+                              alert((e as Error).message)
+                            }
+                          }}
+                        >
+                          {l.retries}
+                        </button>
+                      ) : (
+                        l.retries
+                      )}
+                    </td>
+                    <td>
+                      {l.state} <small>{l.evidence}</small>
+                    </td>
                   </>
                 )}
               </tr>
@@ -341,7 +371,8 @@ function App() {
     [token, setToken] = useState(''),
     [copied, copy] = useState(false)
   const [cursors, historyStack] = useState<number[]>([0])
-  const serial = useRef(0)
+  const serial = useRef(0),
+    filters = useRef('')
   const labels = {
     overview: t('概览', 'Overview'),
     playground: 'Playground',
@@ -378,7 +409,7 @@ function App() {
         await request('login', { name, password: key })
         sessionStorage.signed = '1'
       }
-      const state = await overview(before)
+      const state = await overview(before, current() === 'logs' ? filters.current : '')
       if (id !== serial.current) return
       if (!state.me.admin && !['playground', 'keys', 'account'].includes(current())) setPage('playground')
       set(state)
@@ -686,6 +717,30 @@ function App() {
           )}
           {page === 'logs' && (
             <section className="panel">
+              <form
+                className="row padded"
+                onSubmit={(e) => {
+                  e.preventDefault()
+                  filters.current = new URLSearchParams(
+                    new FormData(e.currentTarget) as unknown as Record<string, string>,
+                  ).toString()
+                  historyStack([0])
+                  refresh()
+                }}
+              >
+                {(['user', 'model', 'channel'] as const).map((field, i) => (
+                  <label key={field}>
+                    {[t('用户', 'User'), t('模型', 'Model'), t('渠道', 'Channel')][i]}
+                    <select name={field} defaultValue={new URLSearchParams(filters.current).get(field) ?? ''}>
+                      <option value="">{t('全部', 'All')}</option>
+                      {[s.users, s.models, s.channels][i].map((x) => (
+                        <option key={x.id}>{x.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                ))}
+                <button className="primary">{t('筛选', 'Filter')}</button>
+              </form>
               <Logs s={s} t={t} />
               <div className="row padded">
                 <button

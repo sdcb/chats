@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Chats/Chats.csproj" />
+    <Project Path="src/Chats.Migration/Chats.Migration.csproj" />
   </Folder>
 </Solution>

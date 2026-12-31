@@ -1,5 +1,5 @@
 """Isolated protocol and scheduling exercises. Requires websockets 15 and zstandard."""
-import gzip
+import gzip, os, subprocess
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -75,6 +75,26 @@ def verify(g,ws,http):
         res.read()
         conn.close()
         assert http.seen[-1][2]['vendor']=='retained'
+    def cli(*args):
+        r=subprocess.run([str(g.exe),*args],env=dict(os.environ,CHATS_DATA=str(g.root/'data')),capture_output=True,text=True,timeout=12)
+        assert SECRET not in r.stdout+r.stderr
+        assert r.returncode==0,(r.stdout,r.stderr)
+        return r.stdout
+    result=g.call('/api/probe',g.admin,dict(channel=channels[1],suite='full'))
+    assert len(result)==3 and all(a['status']==200 for a in result),result
+    assert json.loads(cli('probe','channel',str(channels[0]),'--suite','full'))[0]['status']==200
+    assert len(monitor()['probes'])==4
+    assert json.loads(cli('stats'))['samples']>=1
+    entry=json.loads(cli('logs'))[0]
+    assert json.loads(cli('logs',entry['request']))==g.call('/api/attempts/'+entry['request'],g.admin)
+    assert not g.call('/api/overview?model=Unknown',g.admin)['logs']
+    backup=g.root/'backup'
+    cli('db','snapshot',str(backup))
+    assert sorted(x.name for x in backup.glob('*/*.db'))==['chats.db','gateway.db']
+    limited=g.change('keys',userId=who,name='quota',budget=61)['key']
+    g.call('/v1/responses',limited,dict(model='Alpha'))
+    g.call('/v1/responses',limited,dict(model='Alpha'),402)
+    print('PASS native protocol probes, CLI, snapshots, filtering and key budgets')
     policy(1)
     g.call('/v1/responses',key,dict(model='Alpha'))
     g.call('/v1/responses',key,dict(model='Alpha'),429)

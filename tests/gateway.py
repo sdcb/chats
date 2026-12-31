@@ -92,7 +92,7 @@ def check(g, mock):
     assert g.overview()['users'][1]['balance']==51
     with contextlib.closing(sqlite3.connect(g.root/'data'/'gateway.db')) as db:
         assert db.execute('select sum(cost) from daily').fetchone()==(49,)
-        assert db.execute('select sum(retries) from requests').fetchone()==(3,)
+        assert db.execute('select sum(retries) from requests').fetchone()==(5,)
     g.change('credit',userId=user,amount=500)
     for mode in ('shadow','enforce'):
         g.change('policy',scope='model',target=model,capacity=1,mode=mode,fair=True)

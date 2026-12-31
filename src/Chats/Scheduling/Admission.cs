@@ -18,7 +18,7 @@ record Rank(string Label, long Requests, long Errors, long Input, long Output, l
 record AuditLine(long Created, long Actor, string Action, long Target);
 record Status(long Channel, int Failures, long? LastSuccess, long? LastFailure, int HttpStatus);
 record Dashboard(Running[] Active, Policy[] Policies, Decision[] Decisions, Rank[] Users, Rank[] Models, Rank[] Channels,
-    Status[] Health, Pending[] Pending, AuditLine[] Audit,Pool[] Pools,Waiting[] Waiting);
+    Status[] Health, Pending[] Pending, AuditLine[] Audit, Pool[] Pools, Waiting[] Waiting, Probe[] Probes, Circuit[] Circuits, Metrics Metrics);
 
 static partial class Admission
 {
@@ -28,33 +28,33 @@ static partial class Admission
     // Recent contenders retain a share briefly so a busy client cannot reclaim every free slot.
     static readonly Dictionary<(string, long, long), long> Contenders = [];
 
-    static bool CheckPolicies(Policy[] policies,Running current,List<Decision> events)
+    static bool CheckPolicies(Policy[] policies, Running current, List<Decision> events)
     {
-            long now = Store.Now;
-            foreach (var pair in Contenders.Where(x => x.Value <= now).ToArray()) Contenders.Remove(pair.Key);
-            foreach (var p in policies.Where(current.Matches))
+        long now = Store.Now;
+        foreach (var pair in Contenders.Where(x => x.Value <= now).ToArray()) Contenders.Remove(pair.Key);
+        foreach (var p in policies.Where(current.Matches))
+        {
+            if (p.Mode == "off") continue;
+            var matches = Active.Values.Where(r => r.Matches(p)).ToArray();
+            int limit = p.Capacity, count = matches.Length;
+            bool blocked = count >= limit;
+            if (p.Fair)
             {
-                if (p.Mode == "off") continue;
-                var matches = Active.Values.Where(r => r.Matches(p)).ToArray();
-                int limit = p.Capacity, count = matches.Length;
-                bool blocked = count >= limit;
-                if (p.Fair)
-                {
-                    Contenders[(p.Scope, p.Target, current.User)] = now + 5;
-                    int users = Contenders.Keys.Where(k => k.Item1 == p.Scope && k.Item2 == p.Target)
-                        .Select(k => k.Item3).Concat(matches.Select(r => r.User)).Distinct().Count();
-                    int share = (limit + users - 1) / users;
-                    int mine = matches.Count(r => r.User == current.User);
-                    if (mine >= share) { blocked = true; limit = share; count = mine; }
-                }
-                if (blocked) events.Add(new(now, current.Request, current.User, p.Scope, p.Target, p.Mode, count, limit));
+                Contenders[(p.Scope, p.Target, current.User)] = now + 5;
+                int users = Contenders.Keys.Where(k => k.Item1 == p.Scope && k.Item2 == p.Target)
+                    .Select(k => k.Item3).Concat(matches.Select(r => r.User)).Distinct().Count();
+                int share = (limit + users - 1) / users;
+                int mine = matches.Count(r => r.User == current.User);
+                if (mine >= share) { blocked = true; limit = share; count = mine; }
             }
-        return events.All(e=>e.Mode!="enforce");
+            if (blocked) events.Add(new(now, current.Request, current.User, p.Scope, p.Target, p.Mode, count, limit));
+        }
+        return events.All(e => e.Mode != "enforce");
     }
 
     public static void Exit(string id)
     {
-        lock(Gate)if(Active.Remove(id))Wake();
+        lock (Gate) if (Active.Remove(id)) Wake();
     }
     public static void Observe(long id, int status)
     {
@@ -66,11 +66,6 @@ static partial class Admission
                 ? previous with { Failures = 0, LastSuccess = Store.Now, HttpStatus = status }
                 : previous with { Failures = previous.Failures + 1, LastFailure = Store.Now, HttpStatus = status };
         }
-    }
-    public static Destination[] PreferHealthy(Destination[] routes)
-    {
-        lock (Gate) return routes.OrderBy(r => Health.TryGetValue(r.ChannelId, out var h) && h.Failures >= 3 &&
-            h.LastFailure > Store.Now - 15 && h.HttpStatus is 429 or >= 500 && r.Retry).ToArray();
     }
     public static (Running[], Status[]) Snapshot()
     {
@@ -111,6 +106,6 @@ sealed partial class Store
                 r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7))),
             Ranks("u.name"), Ranks("l.model"), Ranks("l.channel"), health, PendingRequests(),
             Read("SELECT created,actor,action,target FROM audit ORDER BY id DESC LIMIT 50",
-                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))),Pools(),Admission.Pending());
+                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))), Pools(), Admission.Pending(), Probes(), Circuits.Snapshot(), Statistics());
     }
 }

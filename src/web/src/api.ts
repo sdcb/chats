@@ -17,6 +17,8 @@ export type Rates = Partial<
 export type Channel = {
   protocols: string
   timeout: number
+  maintenance: boolean
+  healthPath?: string
   retry: boolean
   id: number
   name: string
@@ -57,6 +59,8 @@ export type Key = {
   id: number
   name: string
   userId: number
+  budget?: number
+  models?: string
   prefix: string
   expires?: number
   enabled: boolean
@@ -86,6 +90,8 @@ export type Entry = {
   protocol: string
   cached: number
   expense: number
+  queueMs: number
+  evidence?: string
   retries: number
   state: string
   stream: boolean
@@ -99,6 +105,8 @@ export type Movement = {
   usageId: number | null
 }
 export type State = {
+  currency: string
+  decimals: number
   available: { id: string; protocols: ('chat' | 'responses' | 'messages')[] }[]
   me: Account & { hasPassword: boolean }
   channels: Channel[]
@@ -111,8 +119,14 @@ export type State = {
   ledger: Movement[]
 }
 export type Translate = (zh: string, en: string) => string
+let symbol = '$',
+  precision = 6
 export const money = (n: number) =>
-  '$' + (n / 1e6).toLocaleString('en', { maximumFractionDigits: 6, minimumFractionDigits: 2 })
+  symbol +
+  (n / 1e6).toLocaleString('en', {
+    maximumFractionDigits: precision,
+    minimumFractionDigits: Math.min(2, precision),
+  })
 export const time = (n: number) =>
   new Date(n * 1000).toLocaleString(undefined, {
     hour12: false,
@@ -143,12 +157,20 @@ export async function request(path: string, body?: unknown, signal?: AbortSignal
   }
   return response
 }
-export async function overview(before = 0): Promise<State> {
-  return (await request('overview?before=' + before)).json()
+export async function overview(before = 0, filters = ''): Promise<State> {
+  const data: State = await (await request('overview?before=' + before + '&' + filters)).json()
+  symbol = data.currency
+  precision = data.decimals
+  return data
 }
 export async function manage(resource: string, body: unknown): Promise<{ id: number; key?: string }> {
   return (await request('manage/' + resource, body)).json()
 }
 export function available(s: State) {
-  return s.models.filter((m) => s.available.some((item) => item.id === m.name))
+  return s.models.filter((m) =>
+    s.available.some(
+      (item) =>
+        item.id === m.name && item.protocols.some((p) => ['chat', 'responses', 'messages'].includes(p)),
+    ),
+  )
 }

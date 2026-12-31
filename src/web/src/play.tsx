@@ -33,7 +33,10 @@ const parts = (text: string) => [{ type: 'text', text }]
 export function Playground({ state, t, setup }: { state: State; t: Translate; setup: () => void }) {
   const models = available(state)
   function compatible(model: string, protocol: Settings['protocol']) {
-    const options = state.available.find((m) => m.id === model)?.protocols ?? []
+    const options =
+      state.available
+        .find((m) => m.id === model)
+        ?.protocols.filter((p) => ['chat', 'responses', 'messages'].includes(p)) ?? []
     return options.includes(protocol) ? protocol : (options[0] ?? 'chat')
   }
   const initial: Settings = {
@@ -141,8 +144,7 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
   }
   async function send(retry?: Message) {
     if (active || !s.model || (!retry && !draft.trim())) return
-    if (!models.some((m) => m.name === s.model))
-      return fail(t('请选择可用模型', 'Select an available model'))
+    if (!models.some((m) => m.name === s.model)) return fail(t('请选择可用模型', 'Select an available model'))
     if (!Number.isInteger(s.max) || s.max < 1 || s.temperature < 0 || s.temperature > 2)
       return fail(t('请检查温度和输出上限', 'Check temperature and max tokens'))
     const ctrl = new AbortController()
