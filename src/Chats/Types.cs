@@ -17,14 +17,17 @@ record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
     long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
-    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath);
+    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath, string[]? CapabilityList);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record AnthropicFailure(string Type, Problem Error);
 record Failure(Problem Error);
 record Health(string Status, string Version, bool Embedded);
 record Settlement(long? Amount);
-record ModelItem(string Id, string[] Protocols, string Object = "model", long Created = 0, string Owned_by = "chats");
+record ModelItem(string Id, string[] Capabilities, string Object = "model", long Created = 0, string Owned_by = "chats")
+{
+    public string[] Protocols => Capabilities.Where(x => x is "chat" or "responses" or "messages").ToArray();
+}
 record ModelList(ModelItem[] Data, string Object = "list");
 record Identity(long UserId, long? KeyId, bool CanSpend, bool Admin = false);
 sealed class Meter
@@ -39,6 +42,8 @@ sealed class Meter
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]
+[JsonSerializable(typeof(CapabilityReport))]
+[JsonSerializable(typeof(CapabilityRequest))]
 [JsonSerializable(typeof(Probe[]))]
 [JsonSerializable(typeof(ProbeInput))]
 [JsonSerializable(typeof(Entry[]))]

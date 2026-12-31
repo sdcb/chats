@@ -2,7 +2,7 @@ namespace Chats;
 
 sealed partial class Store
 {
-    public const int Schema = 4;
+    public const int Schema = 1;
     public static string Playground(string path) => Path.Combine(Path.GetDirectoryName(path)!, "chats.db");
     public static void Initialize(string path)
     {
@@ -24,7 +24,7 @@ sealed partial class Store
         {
             Run("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, installed INTEGER NOT NULL, checksum TEXT)");
             if (Number("SELECT count(*) FROM pragma_table_info('schema_migrations') WHERE name='checksum'") == 0)
-                Run("ALTER TABLE schema_migrations ADD COLUMN checksum TEXT");
+                throw new InvalidDataException("Earlier development database. Use a fresh CHATS_DATA directory.");
             int latest = play ? 1 : Schema;
             var version = Number("SELECT coalesce(max(version),0) FROM schema_migrations");
             if (version > latest || version != Number("SELECT count(*) FROM schema_migrations"))
@@ -38,8 +38,6 @@ sealed partial class Store
                 string digest = Hash(sql);
                 if (i <= version)
                 {
-                    if (i == 1 && !play && version == 1 && Number("SELECT count(*) FROM sqlite_master WHERE name='ledger'") == 1)
-                        Run("UPDATE schema_migrations SET checksum=$p0 WHERE version=1 AND checksum IS NULL", digest);
                     if (Number("SELECT count(*) FROM schema_migrations WHERE version=$p0 AND checksum=$p1", i, digest) != 1)
                         throw new InvalidDataException("Migration checksum mismatch: " + resource);
                     continue;

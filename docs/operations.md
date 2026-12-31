@@ -47,7 +47,7 @@ Review pending and missingUsage separately even if healthy is true. Reconciliati
 
 ## Storage, backup and rollback
 
-`gateway.db` holds identity, routing, accounting and operations. `chats.db` holds conversations and messages. Stop the previous service and back up the matching databases before upgrading. On startup or `chats db migrate`, the schema identifies an early PoC gateway named `chats.db`. It moves to `gateway.db` first. Earlier `playground.db` files then move to `chats.db`. SQLite checkpoints WAL before moving each file. Each move refuses to overwrite another database. If both names contain candidates for the same role, check the backups and restore the intended pair to an empty directory. Do not start the older binary against the renamed files. Do not mix files from different installations. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. Never edit an applied migration.
+`gateway.db` holds identity, routing, accounting and operations. `chats.db` holds conversations and messages. The development baseline replaces earlier alpha schemas. Start with an empty directory. Keep prior files and their corresponding binary together. Legacy filename recovery only applies to a compatible schema. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. During development, edit the single baseline per database and test with fresh data. Freeze baselines and add incremental upgrades once deployed.
 
 ~~~sh
 chats db status

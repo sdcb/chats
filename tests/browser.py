@@ -24,6 +24,7 @@ def verify(page, gateway, mock, screenshots):
         if 'url' in fields:
             for protocol in ['responses','messages']:
                 page.locator(f'dialog input[value={protocol}]').check()
+                page.locator(f'dialog input[value={protocol}-stream]').check()
         page.locator('dialog .primary').click()
         expect(page.locator('dialog')).to_have_count(0)
 
@@ -84,6 +85,17 @@ def verify(page, gateway, mock, screenshots):
     page.get_by_title('Inspect').click()
     expect(page.locator('.inspect')).to_contain_text('/v1/messages')
     page.locator('nav').get_by_text('Overview').click()
+    page.get_by_title('Standard density').click()
+    expect(page.locator('html')).to_have_attribute('data-density','standard')
+    page.get_by_title('Compact density').click()
+    page.locator('nav').get_by_text('Channels',exact=True).click()
+    page.get_by_role('button',name='Capabilities').click()
+    page.locator('select[aria-label=compact]').select_option('on')
+    page.get_by_role('button',name='Apply changes').click()
+    expect(page.get_by_role('status')).to_have_text('Routing capabilities saved')
+    page.screenshot(path=str(screenshots/'capabilities.png'))
+    page.get_by_role('button',name='Close',exact=True).click()
+    page.locator('nav').get_by_text('Overview').click()
     page.locator('header button').last.click()
     page.get_by_text('中文').click()
     expect(page.locator('h1')).to_have_text('概览')
@@ -96,6 +108,7 @@ def verify(page, gateway, mock, screenshots):
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), name
     gateway.change('users',name='BrowserUser',password='example-password',unlimited=True)
     page.goto(gateway.url+'/monitor')
+    page.locator('.tabs button').nth(1).click()
     page.locator('[name=pool-name]').fill('BrowserPool')
     assert page.locator('[name=pool-name]').evaluate('e=>e.clientWidth>=150')
     assert page.locator('.pool-fields').evaluate('e=>e.scrollWidth<=e.clientWidth')

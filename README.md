@@ -8,6 +8,8 @@ This branch is independent of [Chats 1.x](https://github.com/sdcb/chats/tree/mai
 
 One channel can serve HTTP, SSE and Responses WebSockets. [Rehearse a New API import](docs/new-api.md) or start with an empty directory.
 
+**Development schema reset.** Use a fresh data directory for this build. Preserve older alpha databases with their original binary. See [capability routing](docs/architecture.md#protocols-and-capabilities).
+
 ## First run
 
 Download the matching ZIP from a successful [v2 CI run](https://github.com/sdcb/chats/actions/workflows/v2.yml?query=branch%3Av2). Extract it and run the executable (use `chmod +x chats` on Unix if necessary). No .NET, Node or separate SQLite installation is required for a published build.
@@ -16,7 +18,7 @@ Download the matching ZIP from a successful [v2 CI run](https://github.com/sdcb/
 chats serve --urls http://127.0.0.1:5000
 ~~~
 
-Server logs default to text. Use `chats serve --log-format json` for structured logs. When upgrading an earlier v2 installation, [back up both databases](docs/operations.md#storage-backup-and-rollback) before the automatic rename to `gateway.db` and `chats.db`.
+Server logs default to text. Use `chats serve --log-format json` for structured logs.
 
 1. Open http://127.0.0.1:5000 and sign in as `Admin` with the value from `./data/admin.key`. Set a password under **My account**. This retires the setup key. Sign in again.
 2. Add a trusted **channel**. Include the version prefix in its base URL, such as `https://api.openai.com/v1`. Select the native protocols the upstream supports.

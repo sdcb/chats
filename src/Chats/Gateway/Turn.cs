@@ -12,11 +12,13 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
     public int Status = 502;
     bool attempted, finished;
 
-    public Destination[] Routes(string protocol)
+    string[] requirements = [];
+    public Destination[] Routes(params string[] required)
     {
         using var db = new Store(path);
         if (!db.KeyAllows(caller, name)) return [];
-        var candidates = db.Resolve(name, caller.UserId, protocol).ToArray();
+        requirements = required;
+        var candidates = db.Resolve(name, caller.UserId, required).ToArray();
         var ready = candidates.Where(r => Circuits.CanTry(r.ChannelId, Usage.Protocol)).ToArray();
         if (candidates.Length > 0 && ready.Length == 0) Status = 503;
         return ready;
@@ -28,7 +30,7 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
         if (!await Admission.EnterAsync(path, caller, route, Usage, ct)) { Status = 429; return false; }
         using var db = new Store(path);
         if (!db.KeyAllows(caller, name) || !db.Ready(route.ChannelId) ||
-            (Usage.QueueMs > 0 && !db.Resolve(name, caller.UserId, Usage.Protocol == "count" ? "messages" : Usage.Protocol).Contains(route))) { Status = 403; return false; }
+            (Usage.QueueMs > 0 && !db.Resolve(name, caller.UserId, requirements).Contains(route))) { Status = 403; return false; }
         if (!Circuits.CanTry(route.ChannelId, Usage.Protocol, true)) { Status = 503; return false; }
         if (!db.Reserve(caller, name, route, Usage)) { Circuits.Result(route.ChannelId, Usage.Protocol, 499); Status = 402; return false; }
         Route = route;

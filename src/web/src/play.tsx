@@ -47,7 +47,11 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
     max: 4096,
     protocol: compatible(models[0]?.name, 'chat'),
   }
-  const [s, configure] = useState(initial),
+  const [requested, configure] = useState(initial),
+    canStream = state.available.some(
+      (x) => x.id === requested.model && x.capabilities.includes(requested.protocol + '-stream'),
+    ),
+    s = canStream ? requested : { ...requested, stream: false },
     [threads, list] = useState<Conversation[]>([]),
     [thread, set] = useState<Thread | null>(null)
   const [active, working] = useState(true),
@@ -372,6 +376,7 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
             <label className="check">
               <input
                 type="checkbox"
+                disabled={!canStream}
                 checked={s.stream}
                 onChange={(e) => settings({ stream: e.target.checked })}
               />

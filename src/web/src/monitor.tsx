@@ -48,6 +48,7 @@ type Report = Live & {
 }
 const fresh: Policy = { scope: 'global', target: 0, capacity: 8, fair: true, mode: 'shadow' }
 export function Monitor({ s, t }: { s: State; t: Translate }) {
+  const [view, switchView] = useState(Number(sessionStorage.monitorTab) || 0)
   const [report, set] = useState<Report>(),
     [error, fail] = useState(''),
     [policy, edit] = useState(fresh)
@@ -154,9 +155,31 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
     target = t('对象', 'Target')
   return (
     <div className="monitor">
+      <div className="tabs">
+        {[
+          t('实时监控', 'Live'),
+          t('并发策略', 'Policies'),
+          t('限流记录', 'Decisions'),
+          t('渠道健康', 'Health'),
+          t('对账', 'Settlement'),
+          t('操作审计', 'Audit'),
+        ].map((title, i) => (
+          <button
+            key={i}
+            aria-pressed={view === i}
+            onClick={() => {
+              sessionStorage.monitorTab = String(i)
+              switchView(i)
+            }}
+          >
+            {title}
+          </button>
+        ))}
+      </div>
       {error && <p className="error">{error}</p>}
       {report && (
         <Operations
+          view={view}
           report={report}
           s={s}
           t={t}
@@ -167,194 +190,205 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
           fail={fail}
         />
       )}
-      <section className="panel padded">
-        <h3>{t('并发策略', 'Concurrency policy')}</h3>
-        <form
-          className="row"
-          onSubmit={async (e) => {
-            e.preventDefault()
-            try {
-              await manage('policy', policy)
-              fail('')
-              await load()
-            } catch (ex) {
-              fail((ex as Error).message)
-            }
-          }}
-        >
-          <label>
-            {t('范围', 'Scope')}
-            <select
-              value={policy.scope}
-              onChange={(e) =>
-                edit({ ...policy, scope: e.target.value, target: options[e.target.value][0]?.id ?? 0 })
+      {view === 1 && (
+        <section className="panel padded">
+          <h3>{t('并发策略', 'Concurrency policy')}</h3>
+          <form
+            className="row"
+            onSubmit={async (e) => {
+              e.preventDefault()
+              try {
+                await manage('policy', policy)
+                fail('')
+                await load()
+              } catch (ex) {
+                fail((ex as Error).message)
               }
-            >
-              {Object.entries(scopes).map(([k, v]) => (
-                <option value={k} key={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </label>
-          {policy.scope !== 'global' && (
+            }}
+          >
             <label>
-              {target}
+              {t('范围', 'Scope')}
               <select
-                required
-                value={policy.target}
-                onChange={(e) => edit({ ...policy, target: +e.target.value })}
+                value={policy.scope}
+                onChange={(e) =>
+                  edit({ ...policy, scope: e.target.value, target: options[e.target.value][0]?.id ?? 0 })
+                }
               >
-                {options[policy.scope].map((x) => (
-                  <option value={x.id} key={x.id}>
-                    {x.name}
+                {Object.entries(scopes).map(([k, v]) => (
+                  <option value={k} key={k}>
+                    {v}
                   </option>
                 ))}
               </select>
             </label>
-          )}
-          <label>
-            {limit}
-            <input
-              type="number"
-              min={1}
-              max={100000}
-              value={policy.capacity || ''}
-              required
-              onChange={(e) => edit({ ...policy, capacity: +e.target.value })}
-            />
-          </label>
-          <label>
-            {mode}
-            <select value={policy.mode} onChange={(e) => edit({ ...policy, mode: e.target.value })}>
-              {Object.entries(modes)
-                .slice(2)
-                .map(([k, v]) => (
-                  <option key={k} value={k}>
-                    {v}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <label className="check">
-            <input
-              type="checkbox"
-              checked={policy.fair}
-              onChange={(e) => edit({ ...policy, fair: e.target.checked })}
-            />
-            {t('动态均分', 'Fair share')}
-          </label>
-          <button className="primary">{t('保存策略', 'Save policy')}</button>
-        </form>
-        <p>
-          {t(
-            '影子模式只记录。执行模式超限时返回 429，建议 1 秒后重试。每 5 秒刷新。',
-            'Shadow only records decisions. Enforce returns 429 with Retry-After 1. Refreshes every 5s.',
-          )}
-        </p>
-      </section>
+            {policy.scope !== 'global' && (
+              <label>
+                {target}
+                <select
+                  required
+                  value={policy.target}
+                  onChange={(e) => edit({ ...policy, target: +e.target.value })}
+                >
+                  {options[policy.scope].map((x) => (
+                    <option value={x.id} key={x.id}>
+                      {x.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              {limit}
+              <input
+                type="number"
+                min={1}
+                max={100000}
+                value={policy.capacity || ''}
+                required
+                onChange={(e) => edit({ ...policy, capacity: +e.target.value })}
+              />
+            </label>
+            <label>
+              {mode}
+              <select value={policy.mode} onChange={(e) => edit({ ...policy, mode: e.target.value })}>
+                {Object.entries(modes)
+                  .slice(2)
+                  .map(([k, v]) => (
+                    <option key={k} value={k}>
+                      {v}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <label className="check">
+              <input
+                type="checkbox"
+                checked={policy.fair}
+                onChange={(e) => edit({ ...policy, fair: e.target.checked })}
+              />
+              {t('动态均分', 'Fair share')}
+            </label>
+            <button className="primary">{t('保存策略', 'Save policy')}</button>
+          </form>
+          <p>
+            {t(
+              '影子模式只记录。执行模式超限时返回 429，建议 1 秒后重试。每 5 秒刷新。',
+              'Shadow only records decisions. Enforce returns 429 with Retry-After 1. Refreshes every 5s.',
+            )}
+          </p>
+        </section>
+      )}
       {report && (
         <>
-          {table(
-            t('生效配置', 'Configured policies'),
-            [t('范围', 'Scope'), target, limit, mode, t('动态', 'Fair'), ''],
-            report.policies.map((p) => [
-              scopes[p.scope],
-              name(p.scope, p.target),
-              p.capacity,
-              modes[p.mode],
-              p.fair ? '✓' : '—',
-              <button onClick={() => edit(p)}>{t('编辑', 'Edit')}</button>,
-            ]),
+          {view === 1 &&
+            table(
+              t('生效配置', 'Configured policies'),
+              [t('范围', 'Scope'), target, limit, mode, t('动态', 'Fair'), ''],
+              report.policies.map((p) => [
+                scopes[p.scope],
+                name(p.scope, p.target),
+                p.capacity,
+                modes[p.mode],
+                p.fair ? '✓' : '—',
+                <button onClick={() => edit(p)}>{t('编辑', 'Edit')}</button>,
+              ]),
+            )}
+          {view === 0 &&
+            table(
+              t('实时并发', 'Live requests') + ' · ' + report.active.length,
+              [user, model, channel, 'API', at, 'ID'],
+              report.active.map((a) => [
+                name('user', a.user),
+                name('model', a.model),
+                name('channel', a.channel),
+                a.protocol,
+                time(a.started),
+                a.request,
+              ]),
+            )}
+          {view === 2 &&
+            table(
+              t('限流记录', 'Admission decisions'),
+              [at, user, target, mode, t('占用 / 限额', 'Active / limit'), 'ID'],
+              report.decisions.map((d) => [
+                time(d.created),
+                name('user', d.user),
+                scopes[d.scope] ? scopes[d.scope] + ' ' + name(d.scope, d.target) : d.scope,
+                modes[d.mode],
+                d.active + ' / ' + d.capacity,
+                d.request,
+              ]),
+            )}
+          {view === 3 &&
+            table(
+              t('渠道健康', 'Channel health'),
+              [
+                channel,
+                'HTTP',
+                t('连续失败', 'Failures'),
+                t('上次成功', 'Last success'),
+                t('上次失败', 'Last error'),
+              ],
+              report.health.map((h) => [
+                name('channel', h.channel),
+                h.httpStatus,
+                h.failures,
+                h.lastSuccess ? time(h.lastSuccess) : '—',
+                h.lastFailure ? time(h.lastFailure) : '—',
+              ]),
+            )}
+          {view === 0 && (
+            <div className="row">
+              {(['users', 'models', 'channels'] as const).map((k, i) => (
+                <button className={tab === k ? 'primary' : ''} key={k} onClick={() => select(k)}>
+                  {[user, model, channel][i]}
+                </button>
+              ))}
+            </div>
           )}
-          {table(
-            t('实时并发', 'Live requests') + ' · ' + report.active.length,
-            [user, model, channel, 'API', at, 'ID'],
-            report.active.map((a) => [
-              name('user', a.user),
-              name('model', a.model),
-              name('channel', a.channel),
-              a.protocol,
-              time(a.started),
-              a.request,
-            ]),
-          )}
-          {table(
-            t('限流记录', 'Admission decisions'),
-            [at, user, target, mode, t('占用 / 限额', 'Active / limit'), 'ID'],
-            report.decisions.map((d) => [
-              time(d.created),
-              name('user', d.user),
-              scopes[d.scope] ? scopes[d.scope] + ' ' + name(d.scope, d.target) : d.scope,
-              modes[d.mode],
-              d.active + ' / ' + d.capacity,
-              d.request,
-            ]),
-          )}
-          {table(
-            t('渠道健康', 'Channel health'),
-            [
-              channel,
-              'HTTP',
-              t('连续失败', 'Failures'),
-              t('上次成功', 'Last success'),
-              t('上次失败', 'Last error'),
-            ],
-            report.health.map((h) => [
-              name('channel', h.channel),
-              h.httpStatus,
-              h.failures,
-              h.lastSuccess ? time(h.lastSuccess) : '—',
-              h.lastFailure ? time(h.lastFailure) : '—',
-            ]),
-          )}
-          <div className="row">
-            {(['users', 'models', 'channels'] as const).map((k, i) => (
-              <button className={tab === k ? 'primary' : ''} key={k} onClick={() => select(k)}>
-                {[user, model, channel][i]}
-              </button>
-            ))}
-          </div>
-          {table(
-            t('近 24 小时 · 前 50', 'Last 24 hours · Top 50'),
-            [
-              target,
-              t('请求', 'Requests'),
-              t('错误', 'Errors'),
-              t('输入 / 输出', 'In / Out'),
-              t('缓存命中', 'Cache hit'),
-              t('收入', 'Revenue'),
-              t('成本', 'Cost'),
-              t('平均耗时', 'Avg duration'),
-            ],
-            report[tab].map((r) => [
-              r.label,
-              r.requests,
-              r.errors,
-              r.input + ' / ' + r.output,
-              r.input ? ((100 * r.cached) / r.input).toFixed(1) + '%' : '—',
-              money(r.revenue),
-              money(r.expense),
-              elapsed(r.latency),
-            ]),
-          )}
-          {table(
-            t('待对账', 'Pending reconciliation'),
-            [at, user, model, t('冻结', 'Held'), 'ID', ''],
-            report.pending.map((p) => [
-              time(p.created),
-              name('user', p.userId),
-              p.model,
-              money(p.reserved),
-              <code title={p.pricing}>{p.request}</code>,
-              <button onClick={() => settle(p.request, p.userId)}>{t('核销', 'Settle')}</button>,
-            ]),
-          )}
-          {table(
-            t('操作审计', 'Audit log'),
-            [at, user, t('操作', 'Action'), 'ID'],
-            report.audit.map((a) => [time(a.created), name('user', a.actor), a.action, a.target]),
-          )}
+          {view === 0 &&
+            table(
+              t('近 24 小时 · 前 50', 'Last 24 hours · Top 50'),
+              [
+                target,
+                t('请求', 'Requests'),
+                t('错误', 'Errors'),
+                t('输入 / 输出', 'In / Out'),
+                t('缓存命中', 'Cache hit'),
+                t('收入', 'Revenue'),
+                t('成本', 'Cost'),
+                t('平均耗时', 'Avg duration'),
+              ],
+              report[tab].map((r) => [
+                r.label,
+                r.requests,
+                r.errors,
+                r.input + ' / ' + r.output,
+                r.input ? ((100 * r.cached) / r.input).toFixed(1) + '%' : '—',
+                money(r.revenue),
+                money(r.expense),
+                elapsed(r.latency),
+              ]),
+            )}
+          {view === 4 &&
+            table(
+              t('待对账', 'Pending reconciliation'),
+              [at, user, model, t('冻结', 'Held'), 'ID', ''],
+              report.pending.map((p) => [
+                time(p.created),
+                name('user', p.userId),
+                p.model,
+                money(p.reserved),
+                <code title={p.pricing}>{p.request}</code>,
+                <button onClick={() => settle(p.request, p.userId)}>{t('核销', 'Settle')}</button>,
+              ]),
+            )}
+          {view === 5 &&
+            table(
+              t('操作审计', 'Audit log'),
+              [at, user, t('操作', 'Action'), 'ID'],
+              report.audit.map((a) => [time(a.created), name('user', a.actor), a.action, a.target]),
+            )}
         </>
       )}
     </div>

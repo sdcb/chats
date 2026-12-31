@@ -1,4 +1,4 @@
-"""Exercise the previous v2 schema, the old file name and crash recovery offline."""
+"""Exercise the gateway baseline and crash recovery offline."""
 import contextlib
 import json
 import os
@@ -14,22 +14,10 @@ with tempfile.TemporaryDirectory() as tmp:
     app=Gateway(Path(sys.argv[1]).resolve(),root,True)
     folder=root/'data'
     folder.mkdir()
-    legacy=folder/'chats.db'
-    with contextlib.closing(sqlite3.connect(legacy)) as db:
-        db.executescript('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, installed INTEGER NOT NULL);')
-        db.executescript((Path(__file__).resolve().parents[1]/'src/Chats/Migrations/001.sql').read_text())
-        db.executescript("""
-            INSERT INTO schema_migrations VALUES(1,0);
-            INSERT INTO users(name) VALUES('Existing');
-            INSERT INTO hourly VALUES(3600,2,0,10,20,0,50);
-        """)
     with app.run() as g:
-        assert g.overview()['users'][1]['name']=='Existing'
-        assert (folder/'gateway.db').exists()
-    with contextlib.closing(sqlite3.connect(folder/'chats.db')) as db:
-        assert db.execute('select count(*) from conversations').fetchone()==(0,)
+        g.change('users',name='Existing')
     with contextlib.closing(sqlite3.connect(folder/'gateway.db')) as db:
-        assert db.execute('select requests from daily').fetchone()==(2,)
+        assert db.execute('select count(*) from schema_migrations').fetchone()==(1,)
         db.execute("""INSERT INTO requests(request,user_id,created,protocol,state,reserved,pricing,model,channel)
                       VALUES('lost',2,0,'chat','active',50,'{}','model','channel')""")
         db.commit()
@@ -44,4 +32,4 @@ with tempfile.TemporaryDirectory() as tmp:
         assert snapshot['users'][1]['balance']==-8
         assert snapshot['logs'][0]['status']==599
         assert len(snapshot['ledger'])==1
-    print('PASS legacy migration, hourly rollup, stale reservation and recovery')
+    print('PASS single baseline, stale reservation and recovery')

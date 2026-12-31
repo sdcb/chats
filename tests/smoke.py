@@ -249,7 +249,7 @@ def main():
         with g.run():
             assert admin==g.admin and len(g.overview()['logs'])==30
         with contextlib.closing(sqlite3.connect(g.root/'data'/'gateway.db')) as db:
-            assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()==(4,)
+            assert db.execute('SELECT count(*) FROM schema_migrations').fetchone()==(1,)
             assert db.execute('PRAGMA integrity_check').fetchone()==('ok',)
             assert not db.execute('PRAGMA foreign_key_check').fetchall()
         print('PASS restart, migration, SQLite integrity')

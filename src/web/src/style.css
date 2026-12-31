@@ -10,28 +10,28 @@
     'Microsoft YaHei',
     sans-serif;
   color-scheme: light;
-  --bg: #f6f8f9;
+  --bg: #f5f6fb;
   --surface: #fff;
-  --ink: #192a30;
-  --muted: #67767e;
-  --border: #e1e7ea;
-  --brand: #087657;
-  --tint: #e4f5ee;
-  --hover: #f0f4f4;
+  --ink: #202038;
+  --muted: #60627b;
+  --border: #dedfee;
+  --brand: #5142ca;
+  --tint: #eceaff;
+  --hover: #f1f0fd;
   --red: #bd403b;
   --warn: #ffebe7;
   --shadow: 0 1px 3px #122b3410;
 }
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #101618;
-  --surface: #192124;
-  --ink: #edf6f5;
-  --muted: #a0aeb3;
-  --border: #303d42;
-  --brand: #6bddb7;
-  --tint: #153c34;
-  --hover: #253136;
+  --bg: #171820;
+  --surface: #21222e;
+  --ink: #f1f1fa;
+  --muted: #b5b5cd;
+  --border: #37394b;
+  --brand: #b5afff;
+  --tint: #383463;
+  --hover: #2b2d43;
   --red: #ff9894;
   --warn: #562c29;
   --shadow: none;
@@ -114,7 +114,7 @@ button:focus-visible,
 input:focus,
 textarea:focus,
 select:focus {
-  outline: 2px solid #34ad8a;
+  outline: 2px solid #8875ff;
   outline-offset: 1px;
 }
 svg {
@@ -125,12 +125,12 @@ svg {
 }
 .primary,
 .danger {
-  background: #087957;
+  background: #5742cf;
   color: white;
   border-color: transparent;
 }
 .primary:hover:not(:disabled) {
-  background: #05674b;
+  background: #4532b4;
 }
 .danger,
 .danger:hover:not(:disabled) {
@@ -186,7 +186,7 @@ nav button {
   background: var(--surface);
 }
 .login section {
-  background: radial-gradient(ellipse at 55% 70%, #155748, transparent 59%), #082f28;
+  background: radial-gradient(ellipse at 55% 70%, #393982, transparent 59%), #141432;
   color: #fff;
   display: flex;
   flex-direction: column;
@@ -200,7 +200,7 @@ nav button {
 }
 .login .brand small {
   background: #ffffff1c;
-  color: #b2f8d3;
+  color: #d3d1ff;
 }
 .login .intro {
   margin-top: auto;
@@ -210,7 +210,7 @@ nav button {
 .login .overline {
   font: 600 12px monospace;
   letter-spacing: 2px;
-  color: #85dbb4;
+  color: #b2abff;
 }
 .login h1 {
   font-size: clamp(36px, 3.7vw, 68px);
@@ -219,7 +219,7 @@ nav button {
   margin: 22px 0;
 }
 .login section p {
-  color: #c1dad0;
+  color: #d6d7f1;
   max-width: 420px;
   font-size: 16px;
 }
@@ -232,7 +232,7 @@ nav button {
 }
 .login footer {
   font-size: 12px;
-  color: #88afa3;
+  color: #a0a0cd;
   margin-top: auto;
 }
 .login main {
@@ -500,7 +500,7 @@ i {
   display: inline-block;
   width: 8px;
   height: 8px;
-  background: #23ae83;
+  background: #7667df;
   border-radius: 50%;
 }
 .legend i + i {
@@ -543,7 +543,7 @@ i {
 }
 .bar em,
 .bar b {
-  background: #23ae83;
+  background: #7667df;
   border-radius: 3px 3px 0 0;
 }
 .bar b {
@@ -1201,5 +1201,211 @@ summary {
   }
   .play .options {
     max-height: 35%;
+  }
+}
+
+.tabs,
+.cap-actions,
+.family {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.tabs {
+  gap: 0;
+  border-bottom: 1px solid var(--border);
+}
+.tabs button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 9px 14px;
+}
+.tabs button[aria-pressed='true'] {
+  border-color: var(--brand);
+  color: var(--brand);
+  font-weight: 650;
+}
+.family {
+  margin: 10px 0;
+  gap: 8px 18px;
+}
+.family label {
+  margin: 0;
+}
+.family label:first-child {
+  width: 100%;
+  font-weight: 650;
+  color: var(--brand);
+}
+.family label:not(:first-child) {
+  margin-left: 12px;
+}
+.matrix {
+  width: min(95vw, 860px);
+}
+.cap-actions {
+  margin: 15px 0;
+}
+.cap-actions select {
+  flex: 1;
+  min-width: 140px;
+}
+.matrix .tablewrap {
+  max-height: 54vh;
+}
+.tablewrap th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.monitor .tablewrap,
+.workspace main > .panel > .tablewrap {
+  max-height: 68vh;
+}
+.dialog.drawer {
+  margin: 0 0 0 auto;
+  width: min(96vw, 480px);
+  height: 100dvh;
+  max-height: 100dvh;
+  border-radius: 0;
+  border-right: none;
+}
+.drawer .actions,
+.matrix .actions {
+  position: sticky;
+  bottom: -1px;
+  padding: 10px 0;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.drawer .actions {
+  bottom: -20px;
+}
+nav .active {
+  box-shadow: inset 3px 0 var(--brand);
+}
+@media (min-width: 901px) {
+  :root[data-density='compact'] {
+    font-size: 13px;
+    .shell:not(.compact) {
+      --rail: 184px;
+    }
+    aside {
+      padding: 12px 9px;
+    }
+    nav small {
+      margin: 20px 9px 7px;
+    }
+    nav button {
+      font-size: 13px;
+      padding: 7px 10px;
+      margin-bottom: 1px;
+      gap: 9px;
+    }
+    nav svg,
+    .tools svg {
+      width: 16px;
+      height: 16px;
+    }
+    header {
+      height: 46px;
+      padding: 0 20px;
+    }
+    .workspace main {
+      max-width: none;
+      padding: 17px 20px 32px;
+    }
+    .heading {
+      margin-bottom: 14px;
+    }
+    h1 {
+      font-size: 21px;
+      letter-spacing: -0.35px;
+    }
+    h2 {
+      font-size: 18px;
+    }
+    h3 {
+      font-size: 14px;
+    }
+    .panel,
+    .start {
+      border-radius: 6px;
+      box-shadow: none;
+    }
+    .padded,
+    .stats .panel,
+    .chart,
+    .routes,
+    .start {
+      padding: 12px 14px;
+    }
+    .monitor,
+    .stats,
+    .middle {
+      gap: 11px;
+    }
+    .subtitle {
+      margin-bottom: 12px;
+    }
+    .shell button,
+    .dialog button {
+      min-height: 28px;
+      padding: 4px 9px;
+      border-radius: 5px;
+    }
+    .shell nav button {
+      min-height: 33px;
+    }
+    .shell .tabs button {
+      padding: 8px 13px;
+      border-radius: 0;
+    }
+    .shell :is(input, select):not([type='checkbox']),
+    .dialog :is(input, select):not([type='checkbox']) {
+      padding: 5px 8px;
+      min-height: 29px;
+      border-radius: 4px;
+    }
+    .dialog label,
+    .monitor label {
+      margin-top: 9px;
+    }
+    .workspace :is(th, td),
+    .matrix :is(th, td) {
+      height: 33px;
+      padding: 4px 10px;
+    }
+    .workspace td button {
+      min-height: 24px;
+      padding: 2px 7px;
+    }
+    .tablewrap td p {
+      font-size: 12px;
+    }
+    .tablewrap td .row {
+      gap: 5px;
+    }
+    .monitor form {
+      margin-bottom: 9px;
+    }
+    .play .messages {
+      font-size: 14px;
+    }
+  }
+}
+@media (max-width: 900px) {
+  .density {
+    display: none;
+  }
+  .tabs button {
+    min-height: 40px;
+  }
+  .matrix .actions {
+    flex-wrap: wrap;
   }
 }

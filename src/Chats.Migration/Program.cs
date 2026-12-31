@@ -95,14 +95,16 @@ try
     {
         long id = r.GetInt64(0);
         if (!users.TryGetValue(r.GetInt64(1), out var user)) { warnings.Add($"orphan key {id} skipped"); return; }
-        Require((r.IsDBNull(10) || string.IsNullOrWhiteSpace(r.GetString(10))) && (r.IsDBNull(11) || r.GetString(11) is "" or "default"), "unsupported key IP or group policy");
+        bool restricted = !(r.IsDBNull(10) || string.IsNullOrWhiteSpace(r.GetString(10))) || !(r.IsDBNull(11) || r.GetString(11) is "" or "default");
+        Require(!restricted || plan.QuarantineRestrictedKeys, "unsupported key IP or group policy");
+        if (restricted) warnings.Add($"restricted key {id} imported disabled");
         string key = r.GetString(3);
         Require(key.Length >= 12 && !key.Any(char.IsWhiteSpace), "invalid client key");
         var models = r.GetBoolean(8) ? JsonSerializer.Serialize(r.GetString(9).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) : null;
         Run("""
                 INSERT INTO api_keys(id,user_id,name,prefix,digest,enabled,expires,budget,models,imported)
                 VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,1)
-                """, id, user, r.GetString(2), "sk-" + key[..6], Digest("sk-" + key), r.GetInt32(4) == 1,
+                """, id, user, r.GetString(2), "sk-" + key[..6], Digest("sk-" + key), !restricted && r.GetInt32(4) == 1,
             r.GetInt64(5) < 0 ? null : r.GetInt64(5), r.GetBoolean(6) ? null : Money(r.GetInt64(7)), models);
         Link("key", id, id); keys++;
     });
@@ -136,7 +138,7 @@ try
         string mapping = r.IsDBNull(5) ? "" : r.GetString(5);
         mappings[id] = string.IsNullOrWhiteSpace(mapping) ? new() : JsonSerializer.Deserialize<Dictionary<string, string>>(mapping) ?? new();
         Run("INSERT INTO channels(id,name,base_url,secret,enabled,protocols,maintenance,retry) VALUES($0,$1,$2,$3,$4,$5,$6,$7)",
-            id, r.GetString(1), url, r.GetString(3), r.GetInt32(4) == 1, string.Join(',', entry.Protocols), entry.Maintenance, entry.Retry);
+            id, r.GetString(1), url, r.GetString(3), r.GetInt32(4) == 1, string.Join(',', entry.Protocols.SelectMany(x => x switch { "chat" => new[] { x, "chat-stream" }, "responses" => new[] { x, "responses-stream" }, "messages" => new[] { x, "messages-stream", "count" }, _ => new[] { x } }).Distinct()), entry.Maintenance, entry.Retry);
         Link("channel", id, id); channels++;
     });
     Each("""
@@ -197,7 +199,7 @@ catch (Exception ex)
     Console.Error.WriteLine(ex is PlanError ? "Migration blocked: " + ex.Message : "Migration failed: " + ex.GetType().Name + ". Check the source schema, plan and destination.");
     return 1;
 }
-record Plan(long QuotaPerUnit, string Currency, Dictionary<string, Price> Prices, Dictionary<long, Route> Channels);
+record Plan(long QuotaPerUnit, string Currency, Dictionary<string, Price> Prices, Dictionary<long, Route> Channels, bool QuarantineRestrictedKeys = false);
 record Price(long Input, long Output, long Read, long Write);
 record Route(string[] Protocols, string? BaseUrl = null, bool Maintenance = false, bool Retry = false);
 sealed class PlanError(string reason) : Exception(reason);

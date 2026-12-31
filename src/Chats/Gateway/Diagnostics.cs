@@ -8,7 +8,7 @@ namespace Chats;
 
 record Probe(long Channel, string Protocol, long Created, int Status, long Latency, string Detail);
 record ProbeInput(long Channel, string? Protocol, string? Suite);
-record Target(long Id, string Name, string BaseUrl, string Secret, string Model, string Protocols, string? Health);
+record Target(long Id, string Name, string BaseUrl, string Secret, string Model, string Protocols, string? Health, long Revision);
 record Circuit(long Channel, string Protocol, long RetryAt, bool Testing);
 
 static class Circuits
@@ -51,9 +51,9 @@ sealed partial class Store
 {
     public Target[] Targets(long id = 0) => Read("""
         SELECT c.id,c.name,c.base_url,c.secret,coalesce((SELECT b.upstream FROM channel_models b
-          WHERE b.channel_id=c.id ORDER BY priority DESC,model_id LIMIT 1),''),c.protocols,c.health_url
+          WHERE b.channel_id=c.id ORDER BY priority DESC,model_id LIMIT 1),''),c.protocols,c.health_url,c.capability_revision
         FROM channels c WHERE ($p0=0 AND enabled AND NOT maintenance AND health_url IS NOT NULL) OR c.id=$p0
-        """, r => new Target(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Str(r, 6)), id);
+        """, r => new Target(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Str(r, 6), r.GetInt64(7)), id);
     public string ProbeModel(long channel, string protocol) => Read("""
         SELECT upstream FROM channel_models WHERE channel_id=$p0 AND
         (protocols='' OR instr(','||protocols||',',','||$p1||',')>0)
@@ -66,6 +66,20 @@ sealed partial class Store
 
 static class Diagnostics
 {
+    public static async Task<string[]> Discover(Target target, HttpClient http, CancellationToken stop)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        timeout.CancelAfter(TimeSpan.FromSeconds(12));
+        using var request = new HttpRequestMessage(HttpMethod.Get, target.BaseUrl + "/models");
+        if (target.Secret != "") request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", target.Secret);
+        using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
+        if (!response.IsSuccessStatusCode) throw new ArgumentException("Model discovery HTTP " + (int)response.StatusCode);
+        await response.Content.LoadIntoBufferAsync(4194304, timeout.Token);
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(timeout.Token));
+        if (!doc.RootElement.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.Array) throw new ArgumentException("Invalid model list.");
+        return data.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.Object && x.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.String)
+            .Select(x => x.GetProperty("id").GetString()!).Where(x => x.Length is > 0 and <= 256 && !x.Any(char.IsControl)).Distinct().Take(1000).ToArray();
+    }
     public static async Task<Probe[]> Run(string path, ProbeInput input, HttpClient client, long actor, CancellationToken ct)
     {
         Target target;
@@ -76,7 +90,7 @@ static class Diagnostics
         }
         string[] checks = input.Suite switch
         {
-            "full" => target.Protocols.Split(',').SelectMany(p => p switch
+            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "ws").SelectMany(p => p switch
             {
                 "chat" => new[] { "chat", "chat-stream", "chat-tools" },
                 "messages" => new[] { "messages", "messages-stream", "messages-tools", "count" },
@@ -111,7 +125,7 @@ static class Diagnostics
         Probe Record(int status, string detail) => new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, detail);
         try
         {
-            string protocol = check.Split('-')[0];
+            string protocol = check == "stateful" ? "responses" : check.Split('-')[0];
             bool stream = check.EndsWith("-stream", StringComparison.Ordinal);
             bool tools = check.EndsWith("-tools", StringComparison.Ordinal);
             using var req = new HttpRequestMessage();
@@ -137,6 +151,21 @@ static class Diagnostics
                     {
                         body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = 128;
                         body["stream"] = stream || protocol == "ws";
+                    }
+                    if (check == "stateful")
+                    {
+                        body["store"] = true;
+                        using var first = new HttpRequestMessage(HttpMethod.Post, t.BaseUrl + "/responses");
+                        first.Headers.Authorization = req.Headers.Authorization;
+                        first.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, Wire.Default.JsonObject));
+                        first.Content.Headers.ContentType = new("application/json");
+                        using var saved = await client.SendAsync(first, HttpCompletionOption.ResponseHeadersRead, ct);
+                        if (!saved.IsSuccessStatusCode) return Record((int)saved.StatusCode, "store failed");
+                        await saved.Content.LoadIntoBufferAsync(4194304, ct);
+                        using var doc = JsonDocument.Parse(await saved.Content.ReadAsByteArrayAsync(ct));
+                        if (!doc.RootElement.TryGetProperty("id", out var id) || string.IsNullOrWhiteSpace(id.GetString())) return Record(422, "missing id");
+                        body["previous_response_id"] = id.GetString();
+                        body["store"] = false;
                     }
                     if (stream && protocol == "chat") body["stream_options"] = new JsonObject { ["include_usage"] = true };
                     if (tools)
@@ -194,6 +223,12 @@ static class Diagnostics
             {
                 if (buffer.Length + n > 4194304) return Record(413, "probe response too large");
                 buffer.Write(bytes, 0, n);
+            }
+            if (check == "stateful")
+            {
+                using var followup = JsonDocument.Parse(buffer.ToArray());
+                if (!followup.RootElement.TryGetProperty("id", out var nextId) || string.IsNullOrWhiteSpace(nextId.GetString()))
+                    return Record(422, "missing follow-up id");
             }
             if (stream && response.Content.Headers.ContentType?.MediaType != "text/event-stream") return Record(422, "expected SSE");
             if (protocol == "models" || tools)

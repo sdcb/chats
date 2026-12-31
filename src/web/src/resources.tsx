@@ -1,3 +1,4 @@
+import { Capabilities, ProtocolFields } from './capabilities'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, Link2, Pencil, Plus, Unlink, X } from 'lucide-react'
 import {
@@ -18,6 +19,7 @@ export type Edit = { resource: string; item?: Item }
 type Props = { s: State; t: Translate; save: (res: string, body: unknown) => Promise<void> }
 
 export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) => void } & Props) {
+  const [focus, inspect] = useState<Channel>()
   const editBtn = (item: Item) => (
     <button onClick={() => edit({ resource: page, item })}>
       <Pencil />
@@ -69,15 +71,36 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               <td>
                 {c.baseUrl}
                 <p>
-                  {c.protocols} {c.maintenance && <span className="badge">{t('维护', 'Maintenance')}</span>}
+                  {c.protocols
+                    .split(',')
+                    .filter((v) => !v.includes('-'))
+                    .join(' · ')}{' '}
+                  {c.maintenance && <span className="badge">{t('维护', 'Maintenance')}</span>}
                 </p>
               </td>
               <td>{c.hasSecret ? '••••••••' : '—'}</td>
               <td>{badge(c.enabled)}</td>
-              <td>{editBtn(c)}</td>
+              <td>
+                <div className="row">
+                  {editBtn(c)}
+                  <button onClick={() => inspect(c)}>{t('协议能力', 'Capabilities')}</button>
+                </div>
+              </td>
             </tr>
           )),
           t('新建渠道以连接上游服务。', 'Add your first upstream channel.'),
+        )}
+        {focus && (
+          <Capabilities
+            c={focus}
+            bind={(upstream) => {
+              inspect(undefined)
+              edit({ resource: 'bindings', item: { channelId: focus.id, upstream } })
+            }}
+            s={s}
+            t={t}
+            close={() => inspect(undefined)}
+          />
         )}
       </>
     )
@@ -90,45 +113,49 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
             'Clients use the public name. The highest enabled priority wins, then weighted selection.',
           )}
         </p>
-        {s.models.map((m) => (
-          <section className="panel model" key={m.id}>
-            <div className="row between padded">
-              <div>
-                <div className="row">
-                  <h3>{m.name}</h3>
-                  {badge(m.enabled)}
-                </div>
-                <p>
-                  {t('每百万 Token 输入 / 输出', 'Input / output per 1M tokens')} · {money(m.inputPrice)} /{' '}
-                  {money(m.outputPrice)}
-                </p>
-              </div>
-              <div className="row">
-                {editBtn(m)}
-                <button onClick={() => edit({ resource: 'bindings', item: { modelId: m.id } })}>
-                  <Link2 />
-                  {t('绑定渠道', 'Bind channel')}
-                </button>
-              </div>
-            </div>
-            {table(
-              [t('渠道', 'Channel'), t('上游模型', 'Upstream model'), t('优先级', 'Priority'), status, op],
-              s.bindings
-                .filter((b) => b.modelId === m.id)
-                .map((b) => {
-                  const c = s.channels.find((c) => c.id === b.channelId)!
-                  return (
-                    <tr key={b.channelId}>
-                      <td>{c.name}</td>
-                      <td>{b.upstream}</td>
-                      <td>
-                        {b.priority} · ×{b.weight}
-                      </td>
-                      <td>{badge(c.enabled)}</td>
-                      <td>
-                        <div className="row">
+        {table(
+          [
+            t('模型', 'Model'),
+            t('输入 / 输出 · 每百万', 'In / out · per million'),
+            status,
+            t('渠道', 'Channel'),
+            t('上游模型', 'Upstream model'),
+            t('优先级 × 权重', 'Priority × weight'),
+            op,
+          ],
+          s.models.flatMap((m) => {
+            const bindings = s.bindings.filter((b) => b.modelId === m.id)
+            return (bindings.length ? bindings : [undefined]).map((b, i) => {
+              const c = s.channels.find((a) => a.id === b?.channelId)
+              return (
+                <tr key={m.id + '-' + (c?.id ?? 0)}>
+                  <td>
+                    <strong>{m.name}</strong>
+                  </td>
+                  <td>
+                    {money(m.inputPrice)} / {money(m.outputPrice)}
+                  </td>
+                  <td>{badge(m.enabled)}</td>
+                  <td>
+                    {c?.name ?? '—'} {c && (!c.enabled || c.maintenance) && badge(false)}
+                  </td>
+                  <td>{b?.upstream ?? '—'}</td>
+                  <td>{b ? b.priority + ' × ' + b.weight : '—'}</td>
+                  <td>
+                    <div className="row">
+                      {!i && (
+                        <>
+                          {editBtn(m)}
+                          <button onClick={() => edit({ resource: 'bindings', item: { modelId: m.id } })}>
+                            <Link2 />
+                            {t('绑定', 'Bind')}
+                          </button>
+                        </>
+                      )}
+                      {b && (
+                        <>
                           <button
-                            title={t('编辑', 'Edit')}
+                            title={t('编辑绑定', 'Edit binding')}
                             onClick={() => edit({ resource: 'bindings', item: b })}
                           >
                             <Pencil />
@@ -139,22 +166,15 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
                           >
                             <Unlink />
                           </button>
-                        </div>
-                      </td>
-                    </tr>
-                  )
-                }),
-              t('尚未绑定渠道，客户端暂时看不到此模型。', 'Bind a channel to make this model available.'),
-            )}
-          </section>
-        ))}
-        {!s.models.length && (
-          <div className="panel empty">
-            <button onClick={() => edit({ resource: 'models' })}>
-              <Plus />
-              {t('创建第一个模型', 'Create your first model')}
-            </button>
-          </div>
+                        </>
+                      )}
+                    </div>
+                  </td>
+                </tr>
+              )
+            })
+          }),
+          t('请创建模型', 'Add your first model'),
         )}
       </>
     )
@@ -283,7 +303,7 @@ export function Editor({
         rates[field.slice(6) as keyof Rates] = Math.round(Number(value) * 1e6)
     try {
       await save(r, {
-        protocols: data.getAll('protocol').join(','),
+        capabilityList: data.getAll('protocol'),
         timeout: n('timeout') || 120,
         retry: data.has('retry'),
         maintenance: data.has('maintenance'),
@@ -335,7 +355,11 @@ export function Editor({
     )
   }
   return (
-    <dialog ref={dialog} className="dialog" onCancel={close}>
+    <dialog
+      ref={dialog}
+      className={['models', 'channels', 'bindings', 'keys', 'users'].includes(r) ? 'dialog drawer' : 'dialog'}
+      onCancel={close}
+    >
       <form onSubmit={submit}>
         <div className="row between">
           <h2>{names[r]}</h2>
@@ -481,23 +505,11 @@ export function Editor({
             s.users.filter((u) => u.enabled),
           )}
         {['channels', 'bindings'].includes(r) && (
-          <fieldset>
-            <legend>{t('原生协议', 'Native protocols')}</legend>
-            {['chat', 'responses', 'messages', 'ws', 'compact'].map((proto) => (
-              <label className="check" key={proto}>
-                <input
-                  type="checkbox"
-                  name="protocol"
-                  value={proto}
-                  defaultChecked={(x.protocols ?? (r === 'channels' ? 'chat' : ''))
-                    .split(',')
-                    .includes(proto)}
-                />
-                {proto}
-              </label>
-            ))}
-            {r === 'bindings' && <p>{t('留空继承渠道', 'Leave empty to inherit channel protocols')}</p>}
-          </fieldset>
+          <ProtocolFields
+            value={x.protocols ?? (r === 'channels' ? 'chat,chat-stream' : '')}
+            inherit={r === 'bindings'}
+            t={t}
+          />
         )}
         {r === 'channels' && (
           <>

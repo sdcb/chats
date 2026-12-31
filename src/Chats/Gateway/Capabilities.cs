@@ -1,0 +1,152 @@
+using System.Text.Json;
+namespace Chats;
+
+record CapabilityRequest(long Channel, string? Model, string Action, long Revision, Dictionary<string, string>? Overrides, bool Accept = false);
+record CapabilityRow(string Id, string Family, string Detected, string Override, bool Effective, bool Proposed, bool Automatic, int? Status, long? Latency, long? Checked);
+record CapabilityReport(long Revision, string[] Models, CapabilityRow[] Rows);
+static class Capabilities
+{
+    public static readonly Dictionary<string, string[]> Families = new()
+    {
+        ["chat"] = ["chat", "chat-stream", "chat-tools"],
+        ["responses"] = ["responses", "responses-stream", "ws", "compact", "stateful", "background"],
+        ["messages"] = ["messages", "messages-stream", "count", "messages-tools"]
+    };
+    public static readonly string[] Names = Families.Values.SelectMany(x => x).ToArray();
+    public static string Parent(string id) => id switch
+    {
+        "chat-stream" or "chat-tools" => "chat",
+        "responses-stream" or "stateful" or "background" => "responses",
+        "messages-stream" or "messages-tools" or "count" => "messages",
+        _ => id
+    };
+    public static string[] Required(string protocol, JsonElement body)
+    {
+        List<string> needs = [protocol];
+        if (protocol is "chat" or "responses" or "messages" && body.TryGetProperty("stream", out var stream) && stream.ValueKind == JsonValueKind.True) needs.Add(protocol + "-stream");
+        if (protocol == "responses")
+        {
+            if (body.TryGetProperty("previous_response_id", out var previous) && previous.ValueKind != JsonValueKind.Null ||
+               body.TryGetProperty("store", out var save) && save.ValueKind == JsonValueKind.True ||
+               body.TryGetProperty("conversation", out var conversation) && conversation.ValueKind != JsonValueKind.Null) needs.Add("stateful");
+            if (body.TryGetProperty("background", out var bg) && bg.ValueKind == JsonValueKind.True) needs.Add("background");
+        }
+        return needs.ToArray();
+    }
+    public static HashSet<string> Expand(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+    public static string[] Legacy(string list)
+    {
+        var items = Expand(list);
+        foreach (var p in new[] { "chat", "messages", "responses" }) if (items.Contains(p)) items.Add(p + "-stream");
+        if (items.Contains("messages")) items.Add("count");
+        return items.ToArray();
+    }
+    public static void Map(WebApplication app, string path, HttpClient http)
+    {
+        app.MapPost("/api/capabilities", new RequestDelegate(async ctx =>
+        {
+            var actor = Access.Current(ctx)!;
+            if (!actor.Admin) throw new UnauthorizedAccessException();
+            var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.CapabilityRequest, ctx.RequestAborted) ?? throw new ArgumentException("Missing input.");
+            if (input.Channel < 1) throw new ArgumentException("Missing channel.");
+            using var db = new Store(path);
+
+            var target = db.Targets(input.Channel).SingleOrDefault() ?? throw new KeyNotFoundException();
+            long rev = target.Revision;
+            string model = input.Model?.Trim() ?? "";
+            if (model.Length > 256 || model.Any(char.IsControl)) throw new ArgumentException("Invalid model.");
+            string[] models = [];
+            if (input.Action == "discover")
+            {
+                try { models = await Diagnostics.Discover(target, http, ctx.RequestAborted); }
+                catch (OperationCanceledException) when (!ctx.RequestAborted.IsCancellationRequested)
+                { await WebError.Send(ctx, 504, "Model discovery timed out."); return; }
+                catch (Exception e) when (e is HttpRequestException or InvalidOperationException or JsonException)
+                { await WebError.Send(ctx, 502, "Could not retrieve a valid model list."); return; }
+                db.Audit(actor.UserId, "discover", target.Id);
+            }
+            else if (input.Action is "probe" or "apply")
+            {
+                if (model == "" || input.Revision != rev) throw new ArgumentException("Select a model and refresh the current revision.");
+                List<Probe> observations = [];
+                if (input.Action == "probe")
+                {
+                    foreach (string check in Names.Where(n => n != "background"))
+                        observations.Add(await Diagnostics.Check(target with { Model = model }, check, http, ctx.RequestAborted));
+                }
+                db.ApplyCapabilities(input, model, observations, actor.UserId);
+            }
+            else if (input.Action != "read") throw new ArgumentException("Invalid action.");
+            await ctx.Response.WriteAsJsonAsync(db.CapabilitySnapshot(input.Channel, model, models), Wire.Default.CapabilityReport);
+        }));
+    }
+}
+
+sealed partial class Store
+{
+    public long Revision(long channel) => Number("SELECT capability_revision FROM channels WHERE id=$p0", channel);
+    record Rule(string Id, string Detected, string Mode, bool? Applied, int? Status, long? Latency, long? Checked);
+    Dictionary<string, Rule> Rules(long channel, string upstream) => Read("""
+        SELECT capability,detected,override,applied,status,latency,checked FROM capabilities WHERE channel=$p0 AND upstream=$p1
+        """, r => new Rule(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetBoolean(3), (int?)Optional(r, 4), Optional(r, 5), Optional(r, 6)), channel, upstream).ToDictionary(r => r.Id);
+    static HashSet<string> Evaluate(string config, Dictionary<string, Rule> rules, bool preview = false)
+    {
+        var result = Capabilities.Expand(config);
+        foreach (var rule in rules.Values)
+        {
+            bool? value = rule.Mode switch { "on" => true, "off" => false, _ => preview && rule.Detected != "unknown" ? rule.Detected == "yes" : rule.Applied };
+            if (value == true) result.Add(rule.Id);
+            if (value == false) result.Remove(rule.Id);
+        }
+        result.RemoveWhere(id => !result.Contains(Capabilities.Parent(id)));
+        return result;
+    }
+    public string[] Effective(long channel, string upstream, string config, string binding)
+    {
+        var values = Evaluate(config, Rules(channel, upstream));
+        if (binding != "") values.IntersectWith(Capabilities.Expand(binding));
+        return values.Where(x => values.Contains(Capabilities.Parent(x))).ToArray();
+    }
+    public CapabilityReport CapabilitySnapshot(long channel, string model, string[] models) => Atomic(() =>
+    {
+        var target = Targets(channel).Single();
+        var rules = Rules(channel, model);
+        var current = Evaluate(target.Protocols, rules);
+        var preview = Evaluate(target.Protocols, rules, true);
+        var defaults = Capabilities.Expand(target.Protocols);
+        return new CapabilityReport(Revision(channel), models, Capabilities.Families.SelectMany(f => f.Value.Select(id =>
+        {
+            var rule = rules.GetValueOrDefault(id);
+            return new CapabilityRow(id, f.Key, rule?.Detected ?? "unknown", rule?.Mode ?? "auto", current.Contains(id), preview.Contains(id), rule?.Detected switch { "yes" => true, "no" => false, _ => rule?.Applied ?? defaults.Contains(id) }, rule?.Status, rule?.Latency, rule?.Checked);
+        })).ToArray());
+    });
+    public void ApplyCapabilities(CapabilityRequest input, string model, List<Probe> probes, long actor) => Atomic(() =>
+    {
+        long id = input.Channel;
+        if (Run("UPDATE channels SET capability_revision=capability_revision+1 WHERE id=$p0 AND capability_revision=$p1", id, input.Revision) != 1)
+            throw new ArgumentException("Configuration changed. Refresh before applying.");
+        foreach (var p in probes)
+        {
+            string detected = p.Status is >= 200 and < 300 ? "yes" : p.Status is 405 or 501 ? "no" : "unknown";
+            Run("""
+                INSERT INTO capabilities(channel,upstream,capability,detected,status,latency,checked) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)
+                ON CONFLICT(channel,upstream,capability) DO UPDATE SET detected=excluded.detected,status=excluded.status,latency=excluded.latency,checked=excluded.checked
+                """, id, model, p.Protocol, detected, p.Status, p.Latency, p.Created);
+            ProbeResult(p);
+        }
+        if (input.Action == "apply")
+        {
+            if (input.Accept) Run("UPDATE capabilities SET applied=(detected='yes') WHERE channel=$p0 AND upstream=$p1 AND detected<>'unknown'", id, model);
+            if (input.Overrides != null) foreach (var (key, value) in input.Overrides)
+            {
+                if (!Capabilities.Names.Contains(key) || value is not ("auto" or "on" or "off")) throw new ArgumentException("Invalid capability.");
+                Run("""
+                    INSERT INTO capabilities(channel,upstream,capability,override) VALUES($p0,$p1,$p2,$p3)
+                    ON CONFLICT(channel,upstream,capability) DO UPDATE SET override=excluded.override
+                    """, id, model, key, value);
+            }
+        }
+        Audit(actor, "capabilities:" + input.Action, id);
+        return true;
+    });
+}

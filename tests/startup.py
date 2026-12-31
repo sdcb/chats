@@ -85,3 +85,12 @@ os._exit(0)
     migrate(False)
     assert chats.read_bytes() == old.read_bytes()
     print('PASS legacy gateway + history, committed WAL, restart, ambiguous names rejected')
+
+    old.unlink()
+    with contextlib.closing(sqlite3.connect(gateway)) as db:
+        db.execute("insert into schema_migrations values(2,0,'obsolete')")
+        db.commit()
+    migrate(False)
+    with contextlib.closing(sqlite3.connect(gateway)) as db:
+        assert db.execute("select checksum from schema_migrations where version=2").fetchone()==('obsolete',)
+    print('PASS incompatible development gateway is preserved')

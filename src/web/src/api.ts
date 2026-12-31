@@ -107,7 +107,7 @@ export type Movement = {
 export type State = {
   currency: string
   decimals: number
-  available: { id: string; protocols: ('chat' | 'responses' | 'messages')[] }[]
+  available: { id: string; capabilities: string[]; protocols: ('chat' | 'responses' | 'messages')[] }[]
   me: Account & { hasPassword: boolean }
   channels: Channel[]
   models: Model[]

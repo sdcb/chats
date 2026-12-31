@@ -19,7 +19,7 @@ static class Proxy
         string name = Turn.Model(root);
         meter.Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True;
         using var turn = new Turn(path, caller, name, meter);
-        var routes = turn.Routes(protocol);
+        var routes = turn.Routes(Capabilities.Required(meter.Protocol, root));
         if (routes.Length == 0) { await WebError.Send(ctx, turn.Status == 503 ? 503 : 404, "No enabled route for this model and protocol."); return; }
         var watch = turn.Watch;
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);

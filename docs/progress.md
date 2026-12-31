@@ -19,5 +19,11 @@
 | P0.15 | [PostgreSQL New API import](new-api.md), dry runs and verification |
 | P0.16 | Operator and CLI protocol probes, attempt history and queue monitoring |
 | P0.17 | Latency statistics, filtered logs, scheduled paired snapshots and diagnostic retention |
+| P0.18 | Protocol families, channel defaults and model-specific capability rules, one development baseline per database |
+| P0.19 | Model discovery, explicit probes, changes preview and revision-checked apply |
+| P0.20 | Request-specific routing, binding restrictions and advertised capabilities |
+| P0.21 | Compact and standard density, blue-violet themes and tabular model management |
+| P0.22 | Tabbed operations, configuration drawers and per-model capability review |
+| P0.23 | Isolated import rehearsal, restricted key quarantine and native client acceptance with loopback upstreams |
 
 [Verification](testing.md) · [Operating limits](operations.md) · [Next steps](roadmap.md)

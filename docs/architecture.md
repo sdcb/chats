@@ -26,6 +26,16 @@ The proxy relays upstream status, body, media type and Retry-After. Each inferen
 
 POST /v1/responses/compact and GET /v1/responses (WebSocket upgrade) use compact and ws bindings respectively. The same channel can provide both and ordinary responses. Each response.create authenticates the key again, acquires admission and reserves funds. One active turn per socket. The first route pins the model, endpoint and credential. A terminal frame ends the lease. Idle sockets consume no generation slots. Clients must reconnect on transport failure. No automatic replay or conversion to HTTP occurs.
 
+## Protocols and capabilities
+
+Channel defaults describe Chat Completions, Responses and Messages. The management API accepts an exact capabilityList on channels and bindings. Legacy protocols strings also enable streaming for selected HTTP families and count for Messages. A nonempty binding can only restrict the channel and upstream model combination. The model list advertises base protocols separately from capabilities. A capability union across routes does not guarantee every combination. Admission selects one binding satisfying the whole request, then applies priority and weight.
+
+Streaming requires the corresponding stream capability. Responses store=true, conversation and previous_response_id require stateful. Background is a manual request-routing flag only. The gateway does not implement asynchronous job retrieval. WebSocket and compact are independent operations in the Responses family, allowing dedicated channels without enabling HTTP generation. A socket continuation does not imply stored HTTP history. Count requires both messages and count. Parallel tools are informational.
+
+In Channels → Capabilities, discover model IDs via GET /models or choose a bound upstream model. Probe sends synthetic requests, including a stored Responses test, which may incur charges and leave test history at the provider. The WebSocket check exercises two turns on one connection. A successful stateful check demonstrates acceptance of a previous ID, not semantic retention. HTTP 405 and 501 indicate unsupported operations. Ambiguous failures, authentication errors, timeouts and throttling remain unknown. Probe results alone never change routing.
+
+Review the proposed changes before applying. Auto uses the last accepted observation, then the channel default. Force on/off overrides Auto. Unknown observations preserve accepted values. Endpoint or credential changes clear previous observations and overrides. Concurrent edits are checked against a revision. Probe and apply are scoped to the exact upstream model on one channel. The monitor's health checks and CLI diagnostic suite are separate from this review.
+
 ## Playground
 
 React sends native inference requests using the current session. The separate `/api/conversations` API stores user-scoped conversations, ordered message parts, parent IDs, settings and a selected head in chats.db. Completed messages are immutable. Streaming drafts are checkpointed approximately every two seconds as chunks arrive. Regeneration creates siblings. Only the current path of completed messages enters the next request. Selecting a conversation fetches its tree again. Simultaneous edits can move the selected head, with the last write winning.

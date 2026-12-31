@@ -43,6 +43,7 @@ export type Live = {
 }
 
 export function Operations({
+  view,
   report: r,
   s,
   t,
@@ -52,6 +53,7 @@ export function Operations({
   load,
   fail,
 }: {
+  view: number
   report: Live
   s: State
   t: Translate
@@ -92,46 +94,49 @@ export function Operations({
     pool = t('共享并发池', 'Shared pools')
   return (
     <>
-      {table(
-        t('近 24 小时 · 最近一万次请求', 'Last 24h · latest 10,000 requests'),
-        ['TTFT n', 'P50', 'P95', 'P99', 'tok/s', t('重试', 'Retries'), t('累计排队', 'Total wait')],
-        [
+      {view === 0 &&
+        table(
+          t('近 24 小时 · 最近一万次请求', 'Last 24h · latest 10,000 requests'),
+          ['TTFT n', 'P50', 'P95', 'P99', 'tok/s', t('重试', 'Retries'), t('累计排队', 'Total wait')],
           [
-            m.samples,
-            elapsed(m.p50),
-            elapsed(m.p95),
-            elapsed(m.p99),
-            m.decodeTps ?? '—',
-            m.retries,
-            elapsed(m.waitingMs),
+            [
+              m.samples,
+              elapsed(m.p50),
+              elapsed(m.p95),
+              elapsed(m.p99),
+              m.decodeTps ?? '—',
+              m.retries,
+              elapsed(m.waitingMs),
+            ],
           ],
-        ],
-      )}
-      {table(
-        t('排队中', 'Waiting') + ' · ' + r.waiting.length,
-        [user, model, channel, pool, t('入队时间', 'Queued at'), 'ID'],
-        r.waiting.map((w) => [
-          name('user', w.request.user),
-          name('model', w.request.model),
-          name('channel', w.request.channel),
-          w.pools.join(', '),
-          time(w.since),
-          w.request.request,
-        ]),
-      )}
-      {table(
-        pool,
-        [t('名称', 'Name'), model, channel, t('模式', 'Mode'), ...Object.values(fields), ''],
-        r.pools.map((x) => [
-          x.name,
-          x.models.map((i) => name('model', i)).join(', ') || '*',
-          x.channels.map((i) => name('channel', i)).join(', ') || '*',
-          modes[x.mode],
-          ...Object.keys(fields).map((k) => x[k as keyof typeof fields]),
-          <button onClick={() => edit(x)}>{t('编辑', 'Edit')}</button>,
-        ]),
-      )}
-      <section className="panel padded">
+        )}
+      {view === 0 &&
+        table(
+          t('排队中', 'Waiting') + ' · ' + r.waiting.length,
+          [user, model, channel, pool, t('入队时间', 'Queued at'), 'ID'],
+          r.waiting.map((w) => [
+            name('user', w.request.user),
+            name('model', w.request.model),
+            name('channel', w.request.channel),
+            w.pools.join(', '),
+            time(w.since),
+            w.request.request,
+          ]),
+        )}
+      {view === 1 &&
+        table(
+          pool,
+          [t('名称', 'Name'), model, channel, t('模式', 'Mode'), ...Object.values(fields), ''],
+          r.pools.map((x) => [
+            x.name,
+            x.models.map((i) => name('model', i)).join(', ') || '*',
+            x.channels.map((i) => name('channel', i)).join(', ') || '*',
+            modes[x.mode],
+            ...Object.keys(fields).map((k) => x[k as keyof typeof fields]),
+            <button onClick={() => edit(x)}>{t('编辑', 'Edit')}</button>,
+          ]),
+        )}
+      <section hidden={view !== 1} className="panel padded">
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -204,7 +209,7 @@ export function Operations({
           </button>
         </form>
       </section>
-      <section className="panel padded">
+      <section hidden={view !== 3} className="panel padded">
         <h3>{t('渠道探测', 'Channel probes')}</h3>
         <form
           className="row"
@@ -239,27 +244,29 @@ export function Operations({
           <button disabled={busy || !s.channels.length}>{t('执行探测', 'Run probe')}</button>
         </form>
       </section>
-      {table(
-        t('最近探测结果', 'Latest probes'),
-        [channel, 'API', 'HTTP', t('耗时', 'Latency'), t('结果', 'Result'), t('时间', 'Time')],
-        r.probes.map((a) => [
-          name('channel', a.channel),
-          a.protocol,
-          a.status,
-          elapsed(a.latency),
-          a.detail,
-          time(a.created),
-        ]),
-      )}
-      {table(
-        t('已熔断', 'Open circuits'),
-        [channel, 'API', t('重试时间', 'Retry at')],
-        r.circuits.map((a) => [
-          name('channel', a.channel),
-          a.protocol,
-          a.testing ? t('试探中', 'Testing') : time(a.retryAt),
-        ]),
-      )}
+      {view === 3 &&
+        table(
+          t('最近探测结果', 'Latest probes'),
+          [channel, 'API', 'HTTP', t('耗时', 'Latency'), t('结果', 'Result'), t('时间', 'Time')],
+          r.probes.map((a) => [
+            name('channel', a.channel),
+            a.protocol,
+            a.status,
+            elapsed(a.latency),
+            a.detail,
+            time(a.created),
+          ]),
+        )}
+      {view === 3 &&
+        table(
+          t('已熔断', 'Open circuits'),
+          [channel, 'API', t('重试时间', 'Retry at')],
+          r.circuits.map((a) => [
+            name('channel', a.channel),
+            a.protocol,
+            a.testing ? t('试探中', 'Testing') : time(a.retryAt),
+          ]),
+        )}
     </>
   )
 }

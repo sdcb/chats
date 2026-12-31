@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  ListCollapse,
   Activity,
   ArrowRight,
   ArrowUpRight,
@@ -359,6 +360,10 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
 }
 function App() {
   const [lang, language] = useState(localStorage.lang || (navigator.language.startsWith('zh') ? 'zh' : 'en'))
+  const [compact, density] = useState(localStorage.density !== 'standard')
+  useEffect(() => {
+    document.documentElement.dataset.density = localStorage.density = compact ? 'compact' : 'standard'
+  }, [compact])
   const [dark, theme] = useState(localStorage.theme === 'dark')
   const t: Translate = (a, b) => (lang === 'zh' ? a : b)
   const [s, set] = useState<State | null>(null),
@@ -366,7 +371,7 @@ function App() {
   const [busy, setBusy] = useState(false),
     [error, fail] = useState(''),
     [opened, open] = useState(false),
-    [compact, collapse] = useState(false)
+    [collapsed, collapse] = useState(false)
   const [edit, editor] = useState<Edit | null>(null),
     [token, setToken] = useState(''),
     [copied, copy] = useState(false)
@@ -466,6 +471,14 @@ function App() {
   }
   const tools = (
     <>
+      <button
+        className="bare density"
+        aria-pressed={compact}
+        title={compact ? t('标准密度', 'Standard density') : t('紧凑密度', 'Compact density')}
+        onClick={() => density(!compact)}
+      >
+        <ListCollapse />
+      </button>
       <button className="bare" title={t('切换语言', 'Language')} onClick={() => language(t('en', 'zh'))}>
         <Globe2 />
         {t('EN', '中文')}
@@ -516,12 +529,12 @@ function App() {
           ? t('绑定渠道', 'Bind channel')
           : t('创建密钥', 'Create key')
   return (
-    <div className={'shell ' + (opened ? 'opened ' : '') + (compact ? 'compact' : '')}>
+    <div className={'shell ' + (opened ? 'opened ' : '') + (collapsed ? 'compact' : '')}>
       {opened && <div className="shade" onClick={() => open(false)} />}
       <aside>
         <div className="row between">
           <Brand />
-          <button className="bare desktop" title={t('收起', 'Collapse')} onClick={() => collapse(!compact)}>
+          <button className="bare desktop" title={t('收起', 'Collapse')} onClick={() => collapse(!collapsed)}>
             <PanelLeftClose />
           </button>
           <button className="bare mobile" onClick={() => open(false)}>

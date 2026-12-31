@@ -1,6 +1,6 @@
 # Chats v2 快速上手
 
-从 [v2 CI](https://github.com/sdcb/chats/actions/workflows/v2.yml?query=branch%3Av2) 下载对应系统和架构的 ZIP。解压后只需运行 chats 或 chats.exe。发布版已静态链接 SQLite，内嵌中英文前端。请为 v2 单独准备数据目录，勿指向 1.x 数据库。
+从 [v2 CI](https://github.com/sdcb/chats/actions/workflows/v2.yml?query=branch%3Av2) 下载对应系统和架构的 ZIP。解压后只需运行 chats 或 chats.exe。发布版已静态链接 SQLite，内嵌中英文前端。本开发版将每个库的建表脚本合并为一份基线，请使用全新数据目录。保留旧版程序及配套数据，勿用本版直接打开旧开发库或 1.x 数据库。
 
 默认输出可读的启动信息和文本日志。可用 `chats serve --log-format json`、环境变量 `CHATS_LOG_FORMAT=json` 或工作目录的 `chats.json` 中的 `{"logFormat":"json"}` 切换为 JSON。命令行优先于环境变量，环境变量优先于文件。改为 `text` 即可恢复文本输出。
 
@@ -23,7 +23,7 @@ chats db backup gateway-copy.db
 chats db backup playground-copy.db --chats
 ~~~
 
-两个备份分别一致。要求同一时间点时先暂停写入。恢复时停服务，在新的空目录中将同一实例的两份备份分别放为 `gateway.db` 和 `chats.db`，设置 `CHATS_DATA` 后执行 `chats db migrate` 和 `chats doctor`。确认账号、对话及余额后再接入。从旧版 v2 升级前先停服务，保留同一实例的两份备份。启动或执行 `chats db migrate` 时，会根据表结构识别旧 PoC 的网关库 `chats.db` 并改名为 `gateway.db`，再将原对话库 `playground.db` 改为 `chats.db`。遇到重名冲突会停止，避免覆盖数据。旧的备份参数 `--playground` 仍可使用。回退请用升级前的备份。
+两个备份分别一致。要求同一时间点时先暂停写入。恢复时停服务，在新的空目录中将同一实例的两份备份分别放为 `gateway.db` 和 `chats.db`，设置 `CHATS_DATA` 后执行 `chats db migrate` 和 `chats doctor`。确认账号、对话及余额后再接入。旧文件名恢复仅适用于结构相同的数据库。
 
 这是单实例 Alpha。数据库中含上游凭据与对话明文，请限制数据目录和备份的访问权限。外部部署需 HTTPS，反代应禁用流式缓冲。详见[运维手册](operations.md)和[测试说明](testing.md)。
 
@@ -36,3 +36,13 @@ chats db backup playground-copy.db --chats
 共享池按模型和渠道的交集匹配，留空表示全部。先用影子模式观察，再启用执行模式。队列长度、等待秒数都大于 0 时允许排队，超时或队满返回 429。原有五种范围的策略仍会直接拒绝。只运行一个接流量的实例。
 
 在配置中设置 backupIntervalMinutes 开启双库定时快照，backupKeep 默认保留 7 份。diagnosticRetentionDays 只清理诊断数据和过期会话。两项默认关闭。可用 chats db snapshot 目录名 手动备份。跨库同一时点备份仍需暂停写入。
+
+## 协议能力和显示密度
+
+进入「渠道 → 协议能力」，发现上游模型或选择已有绑定。探测会发送真实请求，部分测试会要求上游保存合成响应。请核对费用和留存要求。探测只记录结果。确认差异后点击「应用变化」，按渠道和上游模型生效。未知结果不会清除上次确认值。强制开关优先于自动值。修改地址或上游密钥会重置该渠道的探测和覆盖设置。
+
+Responses 下的 WebSocket、Compact、HTTP 状态续接分别判断。可单独启用 WebSocket 渠道。流式、计数和状态续接按请求筛选，绑定只能进一步收窄可用范围。并行工具调用只展示。Background 仅手动标记请求能力，当前网关不提供异步任务查询。
+
+桌面默认紧凑，可用右上角密度按钮切换，偏好保存在浏览器。监控页分为实时监控、并发策略、限流记录、渠道健康、对账、操作审计。
+
+迁移计划中可显式配置 quarantineRestrictedKeys 为 true。带 IP 或非默认分组限制的密钥将停用并列入报告。默认遇到这些限制时停止导入。

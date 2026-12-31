@@ -25,35 +25,35 @@ sealed partial class Store
         """;
     public ModelList Models(long user)
     {
-        var rows = Read("SELECT m.name,c.protocols,b.protocols " + Routes + " ORDER BY m.name", r =>
-            (Name: r.GetString(0), Channel: r.GetString(1).Split(','), Binding: r.GetString(2)), user);
+        var rows = Read("SELECT m.name,c.protocols,b.protocols,c.id,b.upstream " + Routes + " ORDER BY m.name", r =>
+            (Name: r.GetString(0), Available: Effective(r.GetInt64(3), r.GetString(4), r.GetString(1), r.GetString(2))), user);
         return new(rows.GroupBy(x => x.Name).Select(group => new ModelItem(group.Key,
-            group.SelectMany(x => x.Binding == "" ? x.Channel : x.Channel.Intersect(x.Binding.Split(','))).Distinct().ToArray()))
-            .Where(x => x.Protocols.Length > 0).ToArray());
+            group.SelectMany(x => x.Available).Distinct().ToArray()))
+            .Where(x => x.Capabilities.Length > 0).ToArray());
     }
-    static string Protocols(string? value, bool inherit = false)
+    static string Protocols(Change input, bool inherit = false)
     {
-        if (inherit && string.IsNullOrEmpty(value)) return "";
-        string[] names = (value ?? "chat").Split(',', StringSplitOptions.TrimEntries);
-        if (names.Any(n => n is not ("chat" or "responses" or "messages" or "ws" or "compact"))) throw new ArgumentException("Invalid protocol.");
+        var names = input.CapabilityList ?? Capabilities.Legacy(input.Protocols ?? (inherit ? "" : "chat"));
+        if ((names.Length == 0 && !inherit) || names.Any(n => !Capabilities.Names.Contains(n) || !names.Contains(Capabilities.Parent(n))))
+            throw new ArgumentException("Invalid protocol or missing parent.");
         return string.Join(',', names.Distinct());
     }
-    public Destination[] Resolve(string name, long user, string protocol)
+    public Destination[] Resolve(string name, long user, string[] required)
     {
         var routes = Read("""
             SELECT c.name,c.base_url,c.secret,b.upstream,m.input_price,m.output_price,m.id,c.id,b.priority,b.weight,c.timeout,c.retry,
-            coalesce(b.rates,m.rates)
+            coalesce(b.rates,m.rates),c.protocols,b.protocols
             """ + " " + Routes + """
-             AND m.name=$p1 AND instr(','||c.protocols||',',','||$p2||',')>0
-             AND (b.protocols='' OR instr(','||b.protocols||',',','||$p2||',')>0)
+             AND m.name=$p1
             """, r =>
         {
+            if (required.Except(Effective(r.GetInt64(7), r.GetString(3), r.GetString(13), r.GetString(14))).Any()) return null;
             var price = Rates.Parse(r.IsDBNull(12) ? null : r.GetString(12)) ?? new Rates();
             long input = price.Input ?? r.GetInt64(4), output = price.Output ?? r.GetInt64(5);
             return new Destination(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), input, output,
                 r.GetInt64(6), r.GetInt64(7), r.GetInt32(8), r.GetInt32(9), r.GetInt32(10), r.GetBoolean(11),
                 price with { Input = input, Output = output });
-        }, user, name, protocol);
+        }, user, name).OfType<Destination>();
         return routes.OrderByDescending(x => x.Priority)
             .ThenBy(x => -Math.Log(1 - Random.Shared.NextDouble()) / x.Weight).ToArray();
     }
@@ -68,7 +68,7 @@ sealed partial class Store
                 Run("UPDATE channels SET maintenance=$p0,health_url=nullif($p1,'') WHERE id=$p2", x.Maintenance, x.HealthPath, result.Id);
                 int timeout = x.Timeout ?? 120;
                 if (timeout is < 1 or > 1800) throw new ArgumentException("Timeout out of range.");
-                Run("UPDATE channels SET protocols=$p0,timeout=$p1,retry=$p2 WHERE id=$p3", Protocols(x.Protocols), timeout, x.Retry, result.Id);
+                Run("UPDATE channels SET protocols=$p0,timeout=$p1,retry=$p2 WHERE id=$p3", Protocols(x), timeout, x.Retry, result.Id);
                 break;
             case "models":
                 if (x.Context < 0) throw new ArgumentException("Invalid context.");
@@ -79,9 +79,10 @@ sealed partial class Store
             case "bindings":
                 int weight = x.Weight ?? 1;
                 if (weight is < 1 or > 10000) throw new ArgumentException("Invalid weight.");
-                string protocols = Protocols(x.Protocols, true);
-                var allowed = Read("SELECT protocols FROM channels WHERE id=$p0", r => r.GetString(0), x.ChannelId).Single().Split(',');
-                if (protocols != "" && protocols.Split(',').Except(allowed).Any()) throw new ArgumentException("Unsupported channel protocol.");
+                string protocols = Protocols(x, true);
+                var config = Read("SELECT protocols FROM channels WHERE id=$p0", r => r.GetString(0), x.ChannelId).Single();
+                var allowed = Effective(x.ChannelId, Text(x.Upstream), config, "");
+                if (protocols != "" && Capabilities.Expand(protocols).Except(allowed).Any()) throw new ArgumentException("Unsupported channel capability.");
                 Run("UPDATE channel_models SET weight=$p0,protocols=$p1,rates=$p2 WHERE model_id=$p3 AND channel_id=$p4",
                     weight, protocols, x.Rates?.Serialize(), x.ModelId, x.ChannelId);
                 break;
