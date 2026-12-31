@@ -8,6 +8,7 @@ dotnet eng/Build.cs test linux-x64
 python -m pip install playwright
 python -m playwright install chromium
 python tests/browser.py artifacts/linux-x64/chats
+python eng/load.py artifacts/linux-x64/chats
 dotnet publish src/Chats -c Release -r linux-x64 -p:BuildFrontend=false -p:EmbedFrontend=false -o artifacts/external
 python tests/smoke.py artifacts/external/chats --external
 ~~~
@@ -19,6 +20,7 @@ python tests/smoke.py artifacts/external/chats --external
 | history.py | Bootstrap retirement, session revocation, ordinary user permissions, cross-account isolation, two sessions, immutable replies, branch selection, online backup and clean restore, checksum rejection |
 | recovery.py | v2 PoC schema and filename, daily backfill, simulated stale reservation and synthetic recovery row |
 | browser.py | Chromium setup, response rendering, fee, regenerate, fork, branch navigation and reload, Chinese and English, mobile layout, regular user |
+| eng/load.py (optional) | Eight accounts, 320 mixed JSON/SSE calls at each of 8, 16 and 32 clients, end-to-end latency percentiles and final ledger check |
 | container job | Linux x64 image startup, health, embedded UI and doctor |
 
 The v2 workflow builds and tests both asset modes on Windows x64, Linux x64/arm64 and macOS arm64. Chromium runs on Linux x64. The publish log records executable, ZIP and web asset bytes. Smoke prints elapsed time from process launch to listener and health. Runner timing is diagnostic only. These bounded fixtures do not establish sustained production capacity, upstream compatibility, or financial correctness against real invoices.

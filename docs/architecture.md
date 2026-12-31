@@ -1,6 +1,6 @@
 # Gateway and Playground
 
-ASP.NET Core Minimal APIs run under .NET 10 NativeAOT. Wire types use System.Text.Json source generation. Microsoft.Data.Sqlite.Core executes parameterized SQL over Sdcb.SQLite.Static 3.55.0 in published builds. Vite assets are embedded resources by default. Gateway and Playground migrations are independent.
+ASP.NET Core Minimal APIs run under .NET 10 NativeAOT. Wire types use System.Text.Json source generation. Microsoft.Data.Sqlite.Core executes parameterized SQL over Sdcb.SQLite.Static 3.55.0 in published builds. Vite assets are embedded resources by default. Gateway and Playground migrations are independent. Each database has its own process-local writer semaphore to avoid SQLite busy-handler backoffs. Transactions never span an upstream call. Under saturation this favors predictable tail latency over the fastest possible individual writes.
 
 ## Identity
 

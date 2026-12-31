@@ -6,6 +6,10 @@ namespace Chats;
 
 sealed partial class Store : IDisposable
 {
+    // SQLite permits one writer per database. Queue local writers before BEGIN IMMEDIATE
+    // to avoid long busy-handler backoffs. Cross-process coordination stays with SQLite.
+    static readonly SemaphoreSlim GatewayWriter = new(1, 1), HistoryWriter = new(1, 1);
+    readonly SemaphoreSlim writer;
     readonly SqliteConnection db;
     SqliteTransaction? transaction;
     public static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -14,9 +18,11 @@ sealed partial class Store : IDisposable
 
     public Store(string path)
     {
+        writer = Path.GetFileName(path) == "playground.db" ? HistoryWriter : GatewayWriter;
         db = new(new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, DefaultTimeout = 5 }.ToString());
         db.Open();
-        Run("PRAGMA busy_timeout=5000;");
+        using var timeout = Command("PRAGMA busy_timeout=5000;");
+        timeout.ExecuteNonQuery();
     }
 
     public void Dispose() => db.Dispose();
@@ -34,7 +40,10 @@ sealed partial class Store : IDisposable
     int Run(string sql, params object?[] values)
     {
         using var cmd = Command(sql, values);
-        return cmd.ExecuteNonQuery();
+        if (transaction != null) return cmd.ExecuteNonQuery();
+        writer.Wait();
+        try { return cmd.ExecuteNonQuery(); }
+        finally { writer.Release(); }
     }
 
     long Number(string sql, params object?[] values)
@@ -53,6 +62,13 @@ sealed partial class Store : IDisposable
     }
 
     T Atomic<T>(Func<T> operation)
+    {
+        writer.Wait();
+        try { return Transact(operation); }
+        finally { writer.Release(); }
+    }
+
+    T Transact<T>(Func<T> operation)
     {
         using var tx = db.BeginTransaction();
         transaction = tx;
