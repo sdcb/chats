@@ -163,7 +163,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               <td>{k.name}</td>
               <td>{s.users.find((u) => u.id === k.userId)?.name}</td>
               <td>
-                <code>{k.prefix}…</code>
+                <code>{k.prefix}…</code>{k.expires && <small>{time(k.expires)}</small>}
               </td>
               <td>{badge(k.enabled)}</td>
               <td>
@@ -268,6 +268,8 @@ export function Editor({
         name: data.get('name'),
         enabled: r === 'keys' || data.has('enabled'),
         unlimited: data.has('unlimited'),
+        password:data.get('password')||null,email:data.get('email'),admin:data.has('admin'),
+        expires:data.get('expires') ? Math.floor(Date.parse(String(data.get('expires')))/1000) : null,
         baseUrl: data.get('url'),
         secret: data.has('clear') ? '' : data.get('secret') || null,
         inputPrice: amount('in'),
@@ -400,6 +402,12 @@ export function Editor({
             </p>
           </>
         )}
+        {r==='users' && <>
+          <label>Email<input type="email" name="email" defaultValue={x.email||''}/></label>
+          <label>{t('设置或重置密码（留空不修改）','Set or reset password (blank keeps existing)')}<input type="password" autoComplete="new-password" name="password" minLength={12}/></label>
+          <label className="check"><input type="checkbox" name="admin" defaultChecked={x.admin}/>{t('管理员','Administrator')}</label>
+        </>}
+        {r==='keys' && <label>{t('有效期至（可选）','Expires (optional)')}<input type="datetime-local" name="expires"/></label>}
         {r === 'keys' &&
           selector(
             t('用户', 'User'),

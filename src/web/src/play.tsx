@@ -32,7 +32,7 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
     let answer = ''
     try {
       const response = await request(
-        'play',
+        '/v1/chat/completions',
         {
           model,
           stream,

@@ -66,14 +66,14 @@ sealed partial class Store : IDisposable
     }
 
     public Identity? Authenticate(string key) =>
-        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.digest=$p0 AND k.enabled AND u.enabled",
+        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.digest=$p0 AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
             r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key)).FirstOrDefault();
 
     const string Routes = """
         FROM models m JOIN channel_models b ON b.model_id=m.id JOIN channels c ON c.id=b.channel_id
         WHERE m.enabled AND c.enabled
         """;
-    public ModelList Models() => new(Read("SELECT DISTINCT m.name " + Routes + " ORDER BY m.name", r => new ModelItem(r.GetString(0))));
+    public ModelList Models(long user) => new(Read("SELECT DISTINCT m.name " + Routes + " ORDER BY m.name", r => new ModelItem(r.GetString(0))));
     public Destination? Resolve(string name) =>
         Read("SELECT c.name,c.base_url,c.secret,b.upstream,m.input_price,m.output_price " + Routes +
              " AND m.name=$p0 ORDER BY b.priority DESC,c.id LIMIT 1",
@@ -87,10 +87,8 @@ sealed partial class Store : IDisposable
             r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4))),
         Read("SELECT model_id,channel_id,upstream,priority FROM channel_models ORDER BY priority DESC,channel_id",
             r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3))),
-        Read("SELECT id,name,balance,unlimited,enabled FROM users ORDER BY id",
-            r => new Account(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetBoolean(3), r.GetBoolean(4))),
-        Read("SELECT id,user_id,name,prefix,enabled FROM api_keys ORDER BY id DESC",
-            r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4))),
+        Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id",AccountRow),
+        Keys(),
         Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
             r => new Hour(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)), Now / 3600 * 3600 - 23 * 3600),
         Read("""
@@ -119,7 +117,18 @@ sealed partial class Store : IDisposable
         return id;
     }
 
-    public Result Change(string resource, Change x) => Atomic(() =>
+    public Result Change(string resource, Change x, Identity actor) => Atomic(() =>
+    {
+        if(!actor.Admin && (resource is not ("keys" or "revoke") ||
+            (resource=="keys" && x.UserId!=actor.UserId) ||
+            (resource=="revoke" && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1",actor.UserId,x.Id)!=1)))
+            throw new UnauthorizedAccessException();
+        var result=Apply(resource,x);
+        Audit(actor.UserId,resource,result.Id);
+        return result;
+    });
+
+    Result Apply(string resource,Change x)
     {
         switch (resource)
         {
@@ -149,22 +158,27 @@ sealed partial class Store : IDisposable
                 return new Result(x.ModelId);
             case "users":
                 if (x.Id == 1) throw new ArgumentException("Owner is reserved.");
-                return new Result(Save(x.Id, "INSERT INTO users(name,unlimited,enabled) VALUES($p0,$p1,$p2)",
-                    "UPDATE users SET name=$p0,unlimited=$p1,enabled=$p2 WHERE id=$p3", Text(x.Name), x.Unlimited, x.Enabled));
+                var user=Save(x.Id, "INSERT INTO users(name,unlimited,enabled) VALUES($p0,$p1,$p2)",
+                    "UPDATE users SET name=$p0,unlimited=$p1,enabled=$p2 WHERE id=$p3", Text(x.Name), x.Unlimited, x.Enabled);
+                Run("UPDATE users SET admin=$p0,email=$p1,password=coalesce($p2,password) WHERE id=$p3",x.Admin,x.Email,
+                    string.IsNullOrEmpty(x.Password)?null:Encode(x.Password),user);
+                Run("DELETE FROM sessions WHERE user_id=$p0",user);
+                return new Result(user);
             case "credit":
                 if (x.Amount is 0 or > 1000000000000 or < -1000000000000) throw new ArgumentException("Invalid amount.");
                 Post(x.UserId, x.Amount, null, "adjustment");
                 return new Result(x.UserId);
             case "keys":
                 string key = NewKey();
-                Run("INSERT INTO api_keys(user_id,name,prefix,digest) VALUES($p0,$p1,$p2,$p3)", x.UserId, Text(x.Name), key[..15], Hash(key));
+                if(x.Expires<=Now) throw new ArgumentException("Expiry must be in the future.");
+                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires) VALUES($p0,$p1,$p2,$p3,$p4)", x.UserId, Text(x.Name), key[..15], Hash(key),x.Expires);
                 return new Result(Number("SELECT last_insert_rowid()"), key);
             case "revoke":
                 Run("UPDATE api_keys SET enabled=0 WHERE id=$p0", x.Id);
                 return new Result(x.Id);
             default: throw new ArgumentException("Unknown operation.");
         }
-    });
+    }
 
     void Post(long user, long amount, long? usage, string reason)
     {

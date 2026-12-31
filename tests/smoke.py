@@ -194,7 +194,7 @@ def check(g, mock):
     assert sum(r['delta'] for r in state['ledger'])==999970
     assert sum(r['requests'] for r in state['hours'])==3
     assert sum(r['errors'] for r in state['hours'])==1
-    assert g.call('/api/play',g.admin,dict(req,stream=True),raw=True)[0]==STREAM
+    assert g.call(chat,key,dict(req,stream=True),raw=True)[0]==STREAM
     assert g.call(chat,key,dict(req,mode='large'),raw=True)[0]==b' '*1100000+OK
     conn,resp=g.open(chat,key,dict(req,mode='cancel',stream=True))
     assert resp.read(1)==b':'
@@ -205,7 +205,7 @@ def check(g, mock):
         results=list(pool.map(lambda _:g.call(chat,key,req,raw=True)[0],range(24)))
     assert all(x==OK for x in results)
     state=g.overview()
-    assert state['users'][1]['balance']==999970-24*20
+    assert state['users'][1]['balance']==999960-24*20
     assert len(state['logs'])==30
     assert any(l['status']==499 for l in state['logs'])
     g.change('channels',id=channel,name='Local',enabled=False,baseUrl=url)

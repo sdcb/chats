@@ -31,7 +31,7 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { available, elapsed, manage, money, num, overview, time, type State, type Translate } from './api'
+import { available, elapsed, manage, money, num, overview, request, time, type State, type Translate } from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
 import './style.css'
@@ -45,6 +45,7 @@ const icons = {
   users: UsersRound,
   logs: ScrollText,
   ledger: Wallet,
+  account: KeyRound,
 }
 type Page = keyof typeof icons
 const pages = Object.keys(icons) as Page[]
@@ -68,7 +69,7 @@ function Login({
   busy,
 }: {
   t: Translate
-  login: (key: string) => void
+  login: (key: string, before:number, name:string) => void
   tools: ReactNode
   error: string
   busy: boolean
@@ -100,23 +101,23 @@ function Login({
         <form
           onSubmit={(e: FormEvent<HTMLFormElement>) => {
             e.preventDefault()
-            login(String(new FormData(e.currentTarget).get('key')).trim())
+            const data=new FormData(e.currentTarget); login(String(data.get('key')),0,String(data.get('name')))
           }}
         >
           <div className="icon big">
             <KeyRound size={26} />
           </div>
           <h2>{t('登录控制台', 'Sign in to Chats')}</h2>
-          <p>{t('使用管理员密钥访问当前实例。', 'Enter the administrator key for this instance.')}</p>
+          <label>{t('用户名','Username')}<input name="name" autoComplete="username" defaultValue="Admin" required /></label>
           <label>
-            {t('管理员密钥', 'Administrator key')}
+            {t('密码或初始化密钥', 'Password or setup key')}
             <span className="field">
               <input
                 autoFocus
                 name="key"
                 type={show ? 'text' : 'password'}
                 required
-                placeholder="sk-chats-…"
+
                 autoComplete="current-password"
               />
               <button
@@ -304,11 +305,13 @@ function App() {
     keys: t('API 密钥', 'API keys'),
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
+    account:t('我的账户','My account'),
     ledger: t('账户流水', 'Ledger'),
   }
   function logout() {
+    sessionStorage.removeItem("signed")
     serial.current++
-    sessionStorage.removeItem('admin')
+    void request('logout',{}).catch(()=>{})
     open(false)
     set(null)
     setToken('')
@@ -317,14 +320,15 @@ function App() {
     setBusy(false)
     historyStack([0])
   }
-  async function refresh(key?: string, before = 0) {
+  async function refresh(key?: string, before = 0,name?:string) {
     const id = ++serial.current
     setBusy(true)
     fail('')
     try {
-      const state = await overview(before, key)
+      if(key) {await request('login',{name,password:key}); sessionStorage.signed='1'}
+      const state = await overview(before)
       if (id !== serial.current) return
-      if (key) sessionStorage.setItem('admin', key)
+      if(!state.me.admin && !['playground','keys','account'].includes(current())) setPage('playground')
       set(state)
     } catch (e) {
       if (id === serial.current) fail((e as Error).message)
@@ -335,16 +339,16 @@ function App() {
   useEffect(() => {
     function expired() {
       logout()
-      fail(t('无效的管理员密钥', 'Invalid administrator key'))
+      fail(t('登录已失效', 'Session expired'))
     }
     const pop = () => {
       setPage(current())
       historyStack([0])
-      if (sessionStorage.admin) refresh()
+      if (sessionStorage.signed) refresh()
     }
     window.addEventListener('expired', expired)
     window.addEventListener('popstate', pop)
-    if (sessionStorage.admin) refresh()
+    if (sessionStorage.signed) refresh()
     return () => {
       window.removeEventListener('expired', expired)
       window.removeEventListener('popstate', pop)
@@ -431,7 +435,7 @@ function App() {
           </button>
         </div>
         <nav>
-          {pages.map((p, i) => {
+          {pages.filter(p=>s.me.admin || ['keys','playground','account'].includes(p)).map((p, i) => {
             const Icon = icons[p]
             return (
               <div key={p}>
@@ -455,7 +459,7 @@ function App() {
         <div className="account">
           <b>A</b>
           <div>
-            Admin<small>{t('管理员', 'Administrator')}</small>
+            {s.me.name}<small>{money(s.me.balance)}</small>
           </div>
           <button title={t('退出', 'Sign out')} className="bare" onClick={logout}>
             <LogOut />
@@ -478,6 +482,7 @@ function App() {
           <div className="tools">{tools}</div>
         </header>
         <main>
+          {!s.me.hasPassword && page!=='account' && <button className="notice" onClick={()=>go('account')}>{t('请设置管理员密码以停用初始化密钥','Set a password to retire the setup key')}</button>}
           <div className="row between heading">
             <h1>{labels[page]}</h1>
             <div className="row">
@@ -636,7 +641,16 @@ function App() {
             </section>
           )}
           {page === 'playground' && <Playground state={s} t={t} setup={() => go('models')} />}
-          {!['logs', 'overview', 'playground'].includes(page) && (
+          {page==='account' && <form className="panel padded" onSubmit={async e=>{
+            e.preventDefault()
+            try{await request('password',Object.fromEntries(new FormData(e.currentTarget))); logout()}catch(err){fail((err as Error).message)}
+          }}>
+            <h3>{s.me.name} · {money(s.me.balance)}</h3>
+            <label>{t('当前密码或初始化密钥','Current password or setup key')}<input type="password" name="current" autoComplete="current-password" required/></label>
+            <label>{t('新密码（至少 12 个字符）','New password (12+ characters)')}<input type="password" name="password" autoComplete="new-password" minLength={12} required/></label>
+            <button className="primary">{t('修改密码并重新登录','Change password and sign out')}</button>
+          </form>}
+          {!['logs', 'overview', 'playground','account'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />
           )}
         </main>

@@ -82,6 +82,7 @@ app.Use(async (ctx, next) =>
         var (status, message) = ex switch
         {
             BadHttpRequestException bad => (bad.StatusCode, "Invalid request or payload too large."),
+            UnauthorizedAccessException => (403,"Forbidden."),
             JsonException => (400, "Malformed JSON."),
             ArgumentException arg => (400, arg.Message),
             SqliteException { SqliteErrorCode: 19 } => (409, "Duplicate name or invalid reference."),
@@ -92,6 +93,7 @@ app.Use(async (ctx, next) =>
     }
 });
 
+Access.Map(app,path,adminDigest);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);
@@ -102,15 +104,13 @@ app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 
 app.MapGet("/api/overview", new RequestDelegate(async (HttpContext ctx) =>
 {
-    if (!await Admin(ctx)) return;
     long.TryParse(ctx.Request.Query["before"], out var before);
     using var db = new Store(path);
-    var snapshot = db.Snapshot(before);
+    var snapshot = db.Dashboard(Access.Current(ctx)!,before);
     await ctx.Response.WriteAsJsonAsync(snapshot, Wire.Default.Overview);
 }));
 app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx) =>
 {
-    if (!await Admin(ctx)) return;
     if (!ctx.Request.HasJsonContentType())
     {
         await WebError.Send(ctx, 415, "Expected application/json.");
@@ -119,41 +119,22 @@ app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx
     Change? change = await ctx.Request.ReadFromJsonAsync(Wire.Default.Change, ctx.RequestAborted);
     if (change == null) throw new ArgumentException("Missing request body.");
     using var db = new Store(path);
-    var result = db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change);
+    var result = db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change,Access.Current(ctx)!);
     await ctx.Response.WriteAsJsonAsync(result, Wire.Default.Result);
 }));
 app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
 {
     using var db = new Store(path);
-    if (db.Authenticate(Bearer(ctx)) == null) { await WebError.Send(ctx, 401, "Invalid API key."); return; }
-    await ctx.Response.WriteAsJsonAsync(db.Models(), Wire.Default.ModelList);
+    await ctx.Response.WriteAsJsonAsync(db.Models(Access.Current(ctx)!.UserId), Wire.Default.ModelList);
 }));
 app.MapPost("/v1/chat/completions", new RequestDelegate(async (HttpContext ctx) =>
 {
-    Identity? caller;
-    using (var db = new Store(path)) caller = db.Authenticate(Bearer(ctx));
-    if (caller == null) { await WebError.Send(ctx, 401, "Invalid API key."); return; }
+    var caller=Access.Current(ctx)!;
     if (!caller.CanSpend) { await WebError.Send(ctx, 402, "Insufficient balance."); return; }
     await Proxy.Forward(ctx, caller, path, client);
 }));
-app.MapPost("/api/play", new RequestDelegate(async (HttpContext ctx) =>
-{
-    if (await Admin(ctx)) await Proxy.Forward(ctx, new Identity(1, null, true), path, client);
-}));
 app.MapFallback("/{**path}", ui.Serve);
 await app.RunAsync();
-
-static string Bearer(HttpContext ctx)
-{
-    string value = ctx.Request.Headers.Authorization.ToString();
-    return value.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase) ? value[7..] : "";
-}
-async Task<bool> Admin(HttpContext ctx)
-{
-    if (CryptographicOperations.FixedTimeEquals(adminDigest, Convert.FromHexString(Store.Hash(Bearer(ctx))))) return true;
-    await WebError.Send(ctx, 401, "Invalid administrator key.");
-    return false;
-}
 
 static class WebError
 {

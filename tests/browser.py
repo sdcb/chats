@@ -13,7 +13,7 @@ def verify(page, gateway, mock, screenshots):
     page.goto(gateway.url)
     page.get_by_role('button',name='Sign in').wait_for()
     page.screenshot(path=str(screenshots/'login.png'))
-    page.locator('input').fill(gateway.admin)
+    page.locator('input[name=key]').fill(gateway.admin)
     page.get_by_role('button',name='Sign in').click()
     expect(page.locator('.start')).to_be_visible()
 

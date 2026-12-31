@@ -1,8 +1,8 @@
 export type Channel = { id: number; name: string; baseUrl: string; enabled: boolean; hasSecret: boolean }
 export type Model = { id: number; name: string; inputPrice: number; outputPrice: number; enabled: boolean }
 export type Binding = { modelId: number; channelId: number; upstream: string; priority: number }
-export type Account = { id: number; name: string; enabled: boolean; unlimited: boolean; balance: number }
-export type Key = { id: number; name: string; userId: number; prefix: string; enabled: boolean }
+export type Account = { id: number; name: string; enabled: boolean; unlimited: boolean; balance: number; admin:boolean; email?:string }
+export type Key = { id: number; name: string; userId: number; prefix: string; expires?:number; enabled: boolean }
 export type Hour = {
   hourStart: number
   requests: number
@@ -35,6 +35,7 @@ export type Movement = {
   usageId: number | null
 }
 export type State = {
+  me: Account & {hasPassword:boolean}
   channels: Channel[]
   models: Model[]
   bindings: Binding[]
@@ -63,16 +64,15 @@ export async function request(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
-  key = sessionStorage.getItem('admin'),
 ) {
-  const response = await fetch('/api/' + path, {
+  const response = await fetch(path.startsWith('/') ? path : '/api/' + path, {
     method: body ? 'POST' : 'GET',
-    headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+    headers: { 'X-Chats': '1', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     signal,
   })
   if (!response.ok) {
-    if (response.status === 401 && path !== 'play') window.dispatchEvent(new Event('expired'))
+    if (response.status === 401 && !path.startsWith('/') && path !== 'login' && path !== 'logout') window.dispatchEvent(new Event('expired'))
     let text = await response.text()
     try {
       text = JSON.parse(text).error.message || text
@@ -81,13 +81,14 @@ export async function request(
   }
   return response
 }
-export async function overview(before = 0, key?: string): Promise<State> {
-  return (await request('overview?before=' + before, undefined, undefined, key)).json()
+export async function overview(before = 0): Promise<State> {
+  return (await request('overview?before=' + before)).json()
 }
 export async function manage(resource: string, body: unknown): Promise<{ id: number; key?: string }> {
   return (await request('manage/' + resource, body)).json()
 }
 export function available(s: State) {
+  if(!s.me.admin) return s.models
   return s.models.filter(
     (m) =>
       m.enabled &&
