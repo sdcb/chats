@@ -23,13 +23,12 @@ static class Circuits
         {
             foreach (var p in new[] { "health", protocol })
                 if (Open.TryGetValue((channel, p), out var item) && item.RetryAt > Store.Now) return false;
-            if (acquire)
-                foreach (var p in new[] { protocol })
-                    if (Open.ContainsKey((channel, p))) Open[(channel, p)] = new(channel, p, Store.Now + 1801, true);
+            if (acquire && Open.ContainsKey((channel, protocol)))
+                Open[(channel, protocol)] = new(channel, protocol, Store.Now + 1801, true);
             return true;
         }
     }
-    public static void Result(long channel, string protocol, int status)
+    public static void Result(long channel, string protocol, int status, int cooldown = 15)
     {
         lock (Gate)
         {
@@ -41,7 +40,7 @@ static class Circuits
             }
             if (status >= 500 || status == 429)
             {
-                if ((Failures[k] = Failures.GetValueOrDefault(k) + 1) >= 3) Open[k] = new(channel, protocol, Store.Now + 15, false);
+                if ((Failures[k] = Failures.GetValueOrDefault(k) + 1) >= 3) Open[k] = new(channel, protocol, Store.Now + cooldown, false);
             }
             else { Failures.Remove(k); Open.Remove(k); }
         }
@@ -55,6 +54,11 @@ sealed partial class Store
           WHERE b.channel_id=c.id ORDER BY priority DESC,model_id LIMIT 1),''),c.protocols,c.health_url
         FROM channels c WHERE ($p0=0 AND enabled AND NOT maintenance AND health_url IS NOT NULL) OR c.id=$p0
         """, r => new Target(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Str(r, 6)), id);
+    public string ProbeModel(long channel, string protocol) => Read("""
+        SELECT upstream FROM channel_models WHERE channel_id=$p0 AND
+        (protocols='' OR instr(','||protocols||',',','||$p1||',')>0)
+        ORDER BY priority DESC,model_id LIMIT 1
+        """, r => r.GetString(0), channel, protocol).FirstOrDefault() ?? "";
     public void ProbeResult(Probe p) => Run("INSERT OR REPLACE INTO probes VALUES($p0,$p1,$p2,$p3,$p4,$p5)", p.Channel, p.Protocol, p.Created, p.Status, p.Latency, p.Detail);
     public Probe[] Probes() => Read("SELECT channel,protocol,created,status,latency,detail FROM probes ORDER BY created DESC",
         r => new Probe(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt32(3), r.GetInt64(4), r.GetString(5)));
@@ -88,6 +92,8 @@ static class Diagnostics
             if (check is not ("health" or "models" or "chat" or "responses" or "messages" or "compact" or "ws" or "count" or "chat-stream" or "responses-stream" or "messages-stream" or "chat-tools" or "messages-tools"))
                 throw new ArgumentException("Unsupported probe.");
             ct.ThrowIfCancellationRequested();
+            using (var db = new Store(path))
+                target = target with { Model = db.ProbeModel(target.Id, check == "count" ? "messages" : check.Split('-')[0]) };
             var row = await Check(target, check, client, ct);
             using var store = new Store(path);
             store.ProbeResult(row);
@@ -159,8 +165,12 @@ static class Diagnostics
                                 var type = frame.GetProperty("type").GetString();
                                 if (type is "response.failed" or "error" or "response.incomplete") return Record(502, "incomplete");
                                 if (type != "response.completed") continue;
-                                if (!frame.GetProperty("response").TryGetProperty("usage", out _)) return Record(422, "missing usage");
-                                if (frame.GetProperty("response").TryGetProperty("id", out var id)) body["previous_response_id"] = id.GetString();
+                                if (!frame.GetProperty("response").TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object || !usage.TryGetProperty("input_tokens", out _) || !usage.TryGetProperty("output_tokens", out _)) return Record(422, "missing usage");
+                                if (i == 0)
+                                {
+                                    if (!frame.GetProperty("response").TryGetProperty("id", out var id) || string.IsNullOrWhiteSpace(id.GetString())) return Record(422, "missing continuation id");
+                                    body["previous_response_id"] = id.GetString();
+                                }
                                 break;
                             }
                         }

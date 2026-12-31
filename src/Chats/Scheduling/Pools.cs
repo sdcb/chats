@@ -74,15 +74,17 @@ static partial class Admission
                         // Prefer the least represented contender. Preserve FIFO among ties.
                         bool ahead = others.TakeWhile(t => t != ticket).Any(t => active.Count(a => a.User == t.Request.User) <= mine)
                             || others.Any(t => active.Count(a => a.User == t.Request.User) < mine);
+                        int hitsInWindow = 0;
                         bool rpm = false;
                         if (pool.Rpm > 0 && !meter.Counted.Contains(pool.Name))
                         {
                             if (!Rates.TryGetValue((pool.Name, r.User), out var hits)) Rates[(pool.Name, r.User)] = hits = new();
                             while (hits.TryPeek(out long at) && at <= now - 60) hits.Dequeue();
-                            rpm = hits.Count >= pool.Rpm;
+                            hitsInWindow = hits.Count;
+                            rpm = hitsInWindow >= pool.Rpm;
                         }
                         if (!full && !ahead && !rpm) continue;
-                        if (ticket == null) events.Add(new(now, r.Request, r.User, (rpm ? "rpm:" : "pool:") + pool.Name, 0, pool.Mode, count, pool.Limit));
+                        if (ticket == null || rpm && pool.Mode == "enforce") events.Add(new(now, r.Request, r.User, (rpm ? "rpm:" : "pool:") + pool.Name, 0, pool.Mode, rpm ? hitsInWindow : count, rpm ? pool.Rpm : pool.Limit));
                         if (pool.Mode == "shadow") continue;
                         if (rpm || pool.WaitSeconds == 0 || (ticket == null && others.Length >= pool.MaxQueue)) { reject = true; break; }
                         timeout = Math.Min(timeout, 1000L * pool.WaitSeconds);
@@ -99,7 +101,8 @@ static partial class Admission
                     }
                     if (ticket == null)
                     {
-                        ticket = new(r, pools.Where(p => p.Mode == "enforce").Select(p => p.Name).ToArray(), now);
+                        // A request waiting on one bottleneck must not block unrelated work in a free pool.
+                        ticket = new(r, events.Where(e => e.Mode == "enforce" && e.Scope.StartsWith("pool:", StringComparison.Ordinal)).Select(e => e.Scope[5..]).ToArray(), now);
                         Queue.Add(ticket);
                     }
                     changed = pulse.Task;

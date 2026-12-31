@@ -40,38 +40,49 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
     readonly int retention = Option(config, "diagnosticRetentionDays", 0, 1, 3650);
     readonly int backup = Option(config, "backupIntervalMinutes", 0, 1, 525600);
     readonly int keep = Option(config, "backupKeep", 7, 1, 365);
-    protected override async Task ExecuteAsync(CancellationToken stop)
+    protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(
+        Repeat(interval, Probe, stop),
+        Repeat(backup > 0 ? backup * 60 : 0, Snapshot, stop),
+        Repeat(retention > 0 ? 86400 : 0, Prune, stop));
+
+    async Task Repeat(int seconds, Func<CancellationToken, Task> work, CancellationToken stop)
     {
-        long nextCleanup = 0, nextBackup = 0;
-        using var tick = new PeriodicTimer(TimeSpan.FromSeconds(interval));
-        do
+        if (seconds == 0) return;
+        // Independent schedules keep a slow backup or failed cleanup from disabling health checks.
+        await Task.Yield();
+        while (!stop.IsCancellationRequested)
         {
-            try
-            {
-                using var db = new Store(path);
-                if (retention > 0 && Store.Now >= nextCleanup)
-                {
-                    int removed = db.Prune(retention);
-                    logger.LogInformation("Removed {Count} expired diagnostic records", removed);
-                    nextCleanup = Store.Now + 86400;
-                }
-                if (backup > 0 && Store.Now >= nextBackup)
-                {
-                    string root = Path.Combine(Path.GetDirectoryName(path)!, "snapshots");
-                    Operations.CreatePair(path, root, keep);
-                    nextBackup = Store.Now + 60L * backup;
-                    logger.LogInformation("Verified both database snapshots");
-                }
-                foreach (var target in db.Targets())
-                {
-                    var result = await Diagnostics.Check(target, "health", client, stop);
-                    db.ProbeResult(result);
-                    Circuits.Result(target.Id, "health", result.Status is >= 200 and < 300 ? 200 : 503);
-                }
-            }
+            try { await work(stop); }
             catch (Exception e) when (!stop.IsCancellationRequested)
             { logger.LogError("Gateway maintenance failed: {ErrorType}", e.GetType().Name); }
-        } while (await tick.WaitForNextTickAsync(stop));
+            for (int remaining = seconds; remaining > 0; remaining -= 86400)
+                await Task.Delay(TimeSpan.FromSeconds(Math.Min(86400, remaining)), stop);
+        }
+    }
+
+    async Task Probe(CancellationToken stop)
+    {
+        using var db = new Store(path);
+        foreach (var target in db.Targets())
+        {
+            var result = await Diagnostics.Check(target, "health", client, stop);
+            db.ProbeResult(result);
+            Circuits.Result(target.Id, "health", result.Status is >= 200 and < 300 ? 200 : 503, Math.Max(15, interval + 5));
+        }
+    }
+
+    Task Snapshot(CancellationToken stop)
+    {
+        Operations.CreatePair(path, Path.Combine(Path.GetDirectoryName(path)!, "snapshots"), keep);
+        logger.LogInformation("Verified both database snapshots");
+        return Task.CompletedTask;
+    }
+
+    Task Prune(CancellationToken stop)
+    {
+        using var db = new Store(path);
+        logger.LogInformation("Removed {Count} expired diagnostic records", db.Prune(retention));
+        return Task.CompletedTask;
     }
     static int Option(IConfiguration config, string key, int fallback, int min, int max)
     {

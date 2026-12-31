@@ -29,13 +29,13 @@ Policies and decisions persist. Active counts and channel health are process-loc
 
 ## Money and reconciliation
 
-Amounts and fees are integer micro-USD. Rates in storage are micro-USD per million tokens. UI pricing uses USD. A binding can replace the extended model rates. Unspecified base input/output rates fall back to the model columns. Cache charges fall back to the input rate. Set expense rates explicitly for cost reporting.
+Amounts and fees are integer micro-units. Rates in storage are micro-units per million tokens. UI prices use the configured currency. One unit equals 1,000,000 micro-units. The symbol and decimal places only change presentation. A binding can replace the extended model rates. Unspecified base input/output rates fall back to the model columns. Cache charges fall back to the input rate. Set expense rates explicitly for cost reporting.
 
-1. Admission precedes a short SQLite write transaction. A paid request holds the maximum of one micro-USD, the per-call fee and the configured hold. Available funds equal stored balance less active and pending holds. Unlimited users bypass this balance check. A hold is an estimate and final settlement may overdraw the account.
+1. Admission precedes a short SQLite write transaction. A paid request holds the maximum of one micro-unit, the per-call fee and the configured hold. Available funds equal stored balance less active and pending holds. Unlimited users bypass this balance check. A hold is an estimate and final settlement may overdraw the account.
 2. The active request stores pricing and destination. A retry rechecks funds and updates the same reservation. Attempts record upstream status separately. Failed attempts do not receive separate upstream cost estimates.
-3. For Chat and Responses, cached tokens are a subset of total input. For Messages the read and creation counts are added to ordinary input. Bill ordinary input, cache reads, cache writes and output at their respective rates, then add the per-request fee. Customer rounding carries fractional micro-USD across calls per user. Token counting is free.
-4. The final transaction writes usage, increments UTC hourly and daily totals, updates the balance and appends any debit once. Normal balance reads use the stored balance. Ordinary HTTP failures release the hold. Ambiguous disconnects, stream errors and missing required usage can leave a pending item. Enable Chat stream usage on the client. Large or opaque responses may exceed the observer limit.
-5. Inspect `chats billing pending` and compare the request with upstream evidence before settling. The Concurrency page requires confirmation. The CLI takes the final amount, including fees, in micro-USD. Zero releases a hold. Settlement is audited and cannot be repeated. After 35 minutes a stranded active request becomes eligible for manual resolution. A recovered request lacking a usage row gets synthetic status 599.
+3. For Chat and Responses, cached tokens are a subset of total input. For Messages the read and creation counts are added to ordinary input. Bill ordinary input, cache reads, cache writes and output at their respective rates, then add the per-request fee. Customer rounding carries fractional micro-units across calls per user. Token counting is free.
+4. The final transaction writes usage, increments UTC hourly and daily totals, updates the balance and appends any debit once. Normal balance reads use the stored balance. Ordinary failures release the hold. A failed or cancelled request with complete final usage can still incur charges. Ambiguous disconnects, stream errors and missing required usage can leave a pending item. Enable Chat stream usage on the client. Large or opaque responses may exceed the observer limit.
+5. Inspect `chats billing pending` and compare the request with upstream evidence before settling. The Concurrency page requires confirmation. The CLI takes the final amount, including fees, in micro-units. Zero releases a hold. Settlement is audited and cannot be repeated. After 35 minutes a stranded active request becomes eligible for manual resolution. A recovered request lacking a usage row gets synthetic status 599.
 
 ~~~sh
 chats billing pending
@@ -60,3 +60,35 @@ chats db backup history-snapshot.db --chats
 The history backup flag `--chats` also accepts the earlier alias `--playground`. Status, schema and integrity-check target the gateway. The backup command uses SQLite online backup, validates a temporary copy and refuses to overwrite a destination. Each database has its own snapshot time. Quiesce writes for a coordinated pair. Keep the setup key separately if still active.
 
 Before an upgrade, preserve both snapshots and the old executable. Restore into a new empty directory with the service stopped. Rename the pair to gateway.db and chats.db. Never copy live WAL sidecars into a restore. Set CHATS_DATA, run `chats db migrate` followed by `chats doctor`, then verify login, a known conversation, ledger and pending items before switching traffic. To roll back, start the previous binary with its matching pre-upgrade snapshots. Account for any intervening writes. No automatic downgrade is provided.
+
+## Shared capacity
+
+Use a named pool to cover models or channels sharing hardware. Empty lists match all. Specifying both applies their intersection. Saving the same name replaces its policy. Start in shadow and set off to disable. Existing waiters use their policy snapshot. Five-scope policies still reject immediately. Each request must pass all enforced checks.
+
+Target controls fair share under contention. Limit is a hard ceiling. Reserve protects slots for users with no active request. Per-user cap and rolling 60-second RPM use zero for unlimited. Set both queue size and wait seconds above zero for bounded waiting. Less represented users take precedence, then FIFO for ties. Queue overflow, expiry and RPM exhaustion return HTTP 429 with Retry-After 1. A WebSocket error carries retry guidance in its frame. Shadow decisions estimate pressure without simulating a complete queue. Counters reset on restart.
+
+## Monitoring and maintenance
+
+~~~json
+{
+  "maxBodyMiB":64, "currency":{"symbol":"$","decimals":6}, "missingUsage":"pending",
+  "healthIntervalSeconds":30, "backupIntervalMinutes":0,
+  "backupKeep":7, "diagnosticRetentionDays":0
+}
+~~~
+
+The pending default retains ambiguous holds. Choosing release waives missing-usage charges. Account and key holds are estimates. Final usage can exceed either budget. The monitor samples the latest 10,000 requests within 24 hours. TTFT percentiles use observations with first-byte data. Decode speed aggregates output after the first token over elapsed streaming time after TTFT. Inspect individual attempts for cumulative elapsed times.
+
+~~~sh
+chats stats
+chats logs
+chats logs REQUEST_ID
+chats probe channel 1
+chats probe channel 1 --protocol responses-stream
+chats probe channel 1 --suite full
+chats db snapshot ./protected-backups
+~~~
+
+Set a same-origin absolute health path such as /ready to opt into periodic unauthenticated GETs. A blank path disables automatic checks. Manual light probes default to /health. Three consecutive failed periodic checks temporarily suppress all protocols on that channel. Maintenance excludes a channel from new routes. Manual tests still work. Full probes use synthetic prompts on the highest-priority applicable binding for each configured protocol, including two WS turns where supported. They can incur upstream cost outside customer billing. Inspect results for each protocol before relying on it. Forward WebSocket upgrades through the reverse proxy.
+
+Enable automatic paired backups by setting backupIntervalMinutes above zero. Snapshots run on startup and periodically under the data directory in snapshots/. Each database is verified independently. Quiesce writes for a common point in time. Keep off-host copies. Rotation applies to automatic snapshots. Diagnostic retention above zero prunes old decisions, completed attempt details and expired sessions daily, keeping usage, financial and audit records. See the [New API import guide](new-api.md).

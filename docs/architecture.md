@@ -18,11 +18,13 @@ Client keys are random 192-bit secrets stored as digests with a display prefix. 
 | POST /v1/messages | Messages JSON or SSE, upstream x-api-key and anthropic-version |
 | POST /v1/messages/count_tokens | Messages route, no charge |
 
-The public model selects enabled bindings. Bindings inherit or narrow channel protocols. Priority sorts descending and weight randomizes ties. The proxy buffers at most 16 MiB of request data. It forwards the original bytes when model names match and rewrites the top-level model otherwise. Unknown fields survive. Only selected headers and the beta query parameter pass through. Redirects are disabled.
+The public model selects enabled bindings. Bindings inherit or narrow channel protocols. Priority sorts descending and weight randomizes ties. The proxy buffers at most 64 MiB by default (maxBodyMiB, 1–256), including after gzip or zstd decoding. It forwards the original bytes when model names match and rewrites the top-level model otherwise. Unknown fields survive. Only selected headers and the beta query parameter pass through. Redirects are disabled.
 
-A channel can opt into one fallback before response commitment for refused connections, host-not-found, 429 or 503. After three consecutive failures a retry-enabled channel with a recent 429 or 5xx moves behind healthy candidates for 15 seconds. The idle deadline defaults to 120 seconds, with a 30 minute total budget. Client cancellation propagates. There is no replay after streaming starts.
+An HTTP request can try up to four candidates. Each hop requires opt-in and a refused connection, host-not-found, 429 or 503 before commitment. Requests with previous_response_id skip retries. Three consecutive 429 or 5xx results open a channel/protocol circuit for 15 seconds before a trial. The idle deadline defaults to 120 seconds, with a 30 minute total budget. Client cancellation propagates. There is no replay after streaming starts.
 
 The proxy relays upstream status, body, media type and Retry-After. Each inference receives an X-Request-Id. A bounded observer parses up to 1 MiB per SSE event or non-stream response. It never reserializes output. TTFT uses observed content deltas for streams and first body bytes for JSON. See [settlement](operations.md).
+
+POST /v1/responses/compact and GET /v1/responses (WebSocket upgrade) use compact and ws bindings respectively. The same channel can provide both and ordinary responses. Each response.create authenticates the key again, acquires admission and reserves funds. One active turn per socket. The first route pins the model, endpoint and credential. A terminal frame ends the lease. Idle sockets consume no generation slots. Clients must reconnect on transport failure. No automatic replay or conversion to HTTP occurs.
 
 ## Playground
 

@@ -6,6 +6,8 @@ A self-hosted AI gateway with a branching Playground. One native executable per 
 
 This branch is independent of [Chats 1.x](https://github.com/sdcb/chats/tree/main). Start with a separate data directory. Evaluate accounting and failover against your own upstream contract before handling real balances.
 
+One channel can serve HTTP, SSE and Responses WebSockets. [Rehearse a New API import](docs/new-api.md) or start with an empty directory.
+
 ## First run
 
 Download the matching ZIP from a successful [v2 CI run](https://github.com/sdcb/chats/actions/workflows/v2.yml?query=branch%3Av2). Extract it and run the executable (use `chmod +x chats` on Unix if necessary). No .NET, Node or separate SQLite installation is required for a published build.
@@ -34,6 +36,7 @@ Use .NET 10 SDK, Node 24, Python 3.12 and [NativeAOT prerequisites](https://lear
 
 ~~~sh
 dotnet eng/Build.cs publish linux-x64
+python -m pip install websockets==15.0.1 zstandard==0.24.0
 dotnet eng/Build.cs test linux-x64
 ~~~
 

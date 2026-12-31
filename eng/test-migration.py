@@ -49,6 +49,14 @@ def main(root):
         if ok:
             obj=json.loads(r.stdout)
             assert obj['totalMicroUnits']==240 and obj['keys']==1 and len(obj['suggestions'])==1
+    def sql(statement):
+        subprocess.run([*docker,'psql','-v','ON_ERROR_STOP=1','-U','postgres','-c',statement],check=True,capture_output=True)
+    sql('INSERT INTO two_fas VALUES(true,NULL)')
+    run('dry-run',False)
+    sql('DELETE FROM two_fas')
+    sql("UPDATE tokens SET allow_ips='127.0.0.1'")
+    run('dry-run',False)
+    sql("UPDATE tokens SET allow_ips=''")
     run('dry-run')
     assert not data.exists()
     run('apply')

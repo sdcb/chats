@@ -139,8 +139,8 @@ static class Operations
         Backup(Store.Playground(path), Path.Combine(stage, "chats.db"), true);
         Directory.Move(stage, Path.Combine(root, name));
         if (keep == 0) return;
-        foreach (var dir in new DirectoryInfo(root).EnumerateDirectories("chats-*").Where(x => x.Name.Length == 54 &&
-            !x.Attributes.HasFlag(FileAttributes.ReparsePoint) && Guid.TryParseExact(x.Name[^32..], "N", out _)).OrderByDescending(x => x.Name).Skip(keep))
+        foreach (var dir in new DirectoryInfo(root).EnumerateDirectories("chats-*").Where(x => x.Name != name && x.Name.Length == 54 &&
+            !x.Attributes.HasFlag(FileAttributes.ReparsePoint) && Guid.TryParseExact(x.Name[^32..], "N", out _)).OrderByDescending(x => x.LastWriteTimeUtc).Skip(keep - 1))
         {
             var files = dir.GetFiles();
             if (files.Length != 2 || files.Any(f => f.Name is not ("gateway.db" or "chats.db")) || dir.GetDirectories().Length != 0) continue;

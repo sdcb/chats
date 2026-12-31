@@ -26,3 +26,13 @@ chats db backup playground-copy.db --chats
 两个备份分别一致。要求同一时间点时先暂停写入。恢复时停服务，在新的空目录中将同一实例的两份备份分别放为 `gateway.db` 和 `chats.db`，设置 `CHATS_DATA` 后执行 `chats db migrate` 和 `chats doctor`。确认账号、对话及余额后再接入。从旧版 v2 升级前先停服务，保留同一实例的两份备份。启动或执行 `chats db migrate` 时，会根据表结构识别旧 PoC 的网关库 `chats.db` 并改名为 `gateway.db`，再将原对话库 `playground.db` 改为 `chats.db`。遇到重名冲突会停止，避免覆盖数据。旧的备份参数 `--playground` 仍可使用。回退请用升级前的备份。
 
 这是单实例 Alpha。数据库中含上游凭据与对话明文，请限制数据目录和备份的访问权限。外部部署需 HTTPS，反代应禁用流式缓冲。详见[运维手册](operations.md)和[测试说明](testing.md)。
+
+## 迁移和上线前检查
+
+从 New API 迁移时先在隔离副本上执行[试算、导入和逐行验证](new-api.md)。使用全新目录。首次登录、改配置和发请求都会造成数据变化，务必先验证。迁移会写入期初余额。历史账单保留在原系统。相同地址只提示合并，管理员确认协议、密钥、计价和模型映射后再处理。
+
+同一渠道可同时勾选 responses、ws、compact、chat 和 messages。反代需支持 WebSocket Upgrade。配置健康检查路径才会定时探测，完整测试会产生真实上游请求。可以先将渠道置于维护模式再测。
+
+共享池按模型和渠道的交集匹配，留空表示全部。先用影子模式观察，再启用执行模式。队列长度、等待秒数都大于 0 时允许排队，超时或队满返回 429。原有五种范围的策略仍会直接拒绝。只运行一个接流量的实例。
+
+在配置中设置 backupIntervalMinutes 开启双库定时快照，backupKeep 默认保留 7 份。diagnosticRetentionDays 只清理诊断数据和过期会话。两项默认关闭。可用 chats db snapshot 目录名 手动备份。跨库同一时点备份仍需暂停写入。

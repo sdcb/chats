@@ -4,7 +4,7 @@ Chats is a self-hosted AI gateway and a practical Playground. Keep model routing
 
 ## P0 · alpha
 
-The [implementation record](progress.md) covers the single-instance foundation. Before production, validate upstream contracts and usage reports, exercise long-running traffic and recovery, and choose backup and log retention policies.
+The [implementation record](progress.md) covers the single-instance foundation. P0.18 remains a separate cutover rehearsal. Before production, validate upstream contracts and usage reports, exercise long-running traffic and recovery, and choose backup and log retention policies.
 
 ## P1 · extend the Playground
 

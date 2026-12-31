@@ -40,9 +40,9 @@ def verify(g,ws,http):
         channels.append(cid)
         g.change('bindings',modelId=model,channelId=cid,upstream='actual')
     def monitor():return g.call('/api/monitor',g.admin)
-    def policy(rpm):
+    def policy(rpm,size=3,wait=2):
         g.call('/api/pools',g.admin,dict(name='shared',models=[],channels=channels,mode='enforce',
-               target=1,limit=1,reserve=0,perUser=1,maxQueue=3,waitSeconds=2,rpm=rpm),204,True)
+               target=1,limit=1,reserve=0,perUser=1,maxQueue=size,waitSeconds=wait,rpm=rpm),204,True)
     policy(0)
     uri=g.url.replace('http:','ws:')+'/v1/responses'
     with connect(uri,additional_headers={'Authorization':'Bearer '+key},proxy=None,close_timeout=2) as client:
@@ -65,6 +65,22 @@ def verify(g,ws,http):
             assert json.loads(client.recv(5))['type']=='response.cancelled'
             assert job.result()['usage']['output_tokens']==3
         assert not monitor()['active'] and not monitor()['waiting']
+        policy(0,1,1)
+        client.send('{"type":"response.create","model":"Alpha","pause":true}')
+        client.recv(5)
+        with ThreadPoolExecutor() as workers:
+            job=workers.submit(g.call,'/v1/responses',key,dict(model='Alpha'),429,True)
+            for _ in range(80):
+                if monitor()['waiting']: break
+                time.sleep(.01)
+            assert monitor()['waiting']
+            _,headers=g.call('/v1/responses',key,dict(model='Alpha'),429,True)
+            assert headers['Retry-After']=='1' and not job.done()
+            assert job.result()[1]['Retry-After']=='1'
+            assert not monitor()['waiting']
+        client.send('{"type":"response.cancel"}')
+        client.recv(5)
+        policy(0)
     print('PASS WS continuation, per-turn billing, idle release, cross-channel queue, cancellation')
     payload=json.dumps(dict(model='Alpha',vendor='retained')).encode()
     for encoding,body in [('gzip',gzip.compress(payload)),('zstd',zstandard.ZstdCompressor().compress(payload))]:
@@ -99,6 +115,19 @@ def verify(g,ws,http):
     g.call('/v1/responses',key,dict(model='Alpha'))
     g.call('/v1/responses',key,dict(model='Alpha'),429)
     assert monitor()['decisions'][0]['scope']=='rpm:shared'
+    policy(0)
+    def route(maintenance,upstream):
+        g.change('channels',id=channels[1],name='compact,responses',baseUrl=f'http://127.0.0.1:{http.server_port}/v1',protocols='compact,responses',maintenance=maintenance)
+        g.change('bindings',modelId=model,channelId=channels[1],upstream=upstream)
+    route(True,'actual')
+    g.call('/v1/responses',key,dict(model='Alpha'),404)
+    route(False,'busy')
+    before=len(http.seen)
+    for _ in range(4):g.call('/v1/responses',key,dict(model='Alpha'),503,True)
+    assert len(http.seen)==before+3 and monitor()['circuits'][0]['protocol']=='responses'
+    route(False,'actual')
+    g.call('/v1/responses/compact',key,dict(model='Alpha'))
+    print('PASS queue expiry and overflow, maintenance and per-protocol circuit breaking')
     print('PASS compressed requests, compact and per-user RPM')
 
 with tempfile.TemporaryDirectory() as tmp, serve(handle,'127.0.0.1',0) as ws, ThreadingHTTPServer(('127.0.0.1',0),Mock) as http:

@@ -27,7 +27,8 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
         attempted = false;
         if (!await Admission.EnterAsync(path, caller, route, Usage, ct)) { Status = 429; return false; }
         using var db = new Store(path);
-        if (!db.KeyAllows(caller, name) || !db.Ready(route.ChannelId)) { Status = 403; return false; }
+        if (!db.KeyAllows(caller, name) || !db.Ready(route.ChannelId) ||
+            (Usage.QueueMs > 0 && !db.Resolve(name, caller.UserId, Usage.Protocol == "count" ? "messages" : Usage.Protocol).Contains(route))) { Status = 403; return false; }
         if (!Circuits.CanTry(route.ChannelId, Usage.Protocol, true)) { Status = 503; return false; }
         if (!db.Reserve(caller, name, route, Usage)) { Circuits.Result(route.ChannelId, Usage.Protocol, 499); Status = 402; return false; }
         Route = route;

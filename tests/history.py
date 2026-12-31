@@ -59,6 +59,9 @@ def main():
             state=a.call('overview')
             assert not state['channels'] and len(state['users'])==1 and not state['me']['admin']
             a.call('monitor',status=403)
+            a.call('probe',dict(channel=1),status=403)
+            a.call('pools',dict(name='denied'),status=403)
+            a.call('attempts/example',status=403)
             a.call('settle/example',dict(amount=0),status=403)
             a.call('manage/credit',dict(userId=user,amount=1),status=403)
             a.call('manage/keys',dict(name='key',userId=1),status=403)
