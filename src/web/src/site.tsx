@@ -122,6 +122,17 @@ export function Home({
   )
 }
 export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
+  // Preserve existing preference IDs and exported site JSON across languages.
+  const names: Record<keyof typeof accents, string> = {
+    '.NET': t('鸢尾紫', 'Iris'),
+    Azure: t('钴蓝', 'Cobalt'),
+    Emerald: t('翡翠绿', 'Emerald'),
+    Amber: t('琥珀橙', 'Amber'),
+    Rose: t('玫瑰红', 'Rose'),
+    Pink: t('樱花粉', 'Pink'),
+    Cyan: t('湖青', 'Cyan'),
+  }
+  const accentLabel = (value: string) => names[value as keyof typeof accents] ?? value
   const [draft, set] = useState(site),
     [error, fail] = useState(''),
     [busy, wait] = useState(false),
@@ -200,14 +211,15 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
           {field('brand', t('品牌名', 'Brand name'), 80)}
           <div className="palette">
             <strong>
-              {t('站点强调色', 'Site accent')} · {draft.accent}
+              {t('站点强调色', 'Site accent')} · {accentLabel(draft.accent)}
             </strong>
             <div className="row">
               {Object.entries(accents).map(([name, [light]]) => (
                 <button
                   key={name}
                   type="button"
-                  title={name}
+                  title={accentLabel(name)}
+                  aria-label={accentLabel(name)}
                   aria-pressed={name === draft.accent}
                   style={{ background: light }}
                   onClick={() => update({ accent: name })}
