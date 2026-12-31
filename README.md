@@ -38,12 +38,13 @@ curl http://127.0.0.1:5000/v1/chat/completions \
 
 ## Build
 
-Use .NET 10 SDK, Node 24, Python 3.12 and [NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites). Run at the repository root on the target OS. Replace `linux-x64` with `linux-arm64`, `osx-arm64` or `win-x64` as appropriate.
+Use .NET 10 SDK, Node 24 and [NativeAOT prerequisites](https://learn.microsoft.com/dotnet/core/deploying/native-aot/#prerequisites). Run at the repository root on the target OS. Replace `linux-x64` with `linux-arm64`, `osx-arm64` or `win-x64` as appropriate.
 
 ~~~sh
 dotnet eng/Build.cs publish linux-x64
-python -m pip install websockets==15.0.1 zstandard==0.24.0
 dotnet eng/Build.cs test linux-x64
 ~~~
+
+Run `dotnet test` after publishing for the current platform. [Test instructions](docs/testing.md) cover Chromium, PostgreSQL, external assets and the loopback load test.
 
 Publish runs `npm ci` and Vite and writes `artifacts/<rid>.zip`. For external assets use `dotnet publish src/Chats -c Release -r linux-x64 -p:EmbedFrontend=false -o artifacts/external` and keep `wwwroot` next to the binary. The unbundled development build uses system SQLite.

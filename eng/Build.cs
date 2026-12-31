@@ -29,8 +29,8 @@ switch (args)
         Console.WriteLine($"{rid}: {new FileInfo(path).Length} bytes, ZIP {new FileInfo(archive).Length} bytes, web {Directory.GetFiles("src/web/dist","*",SearchOption.AllDirectories).Sum(x => new FileInfo(x).Length)} bytes");
         break;
     case ["test"] or ["test", _]:
-        foreach (string test in Directory.GetFiles("tests","*.py").Where(p => Path.GetFileName(p) != "browser.py"))
-            Run(OperatingSystem.IsWindows() ? "python" : "python3", test, Path.Combine(dir,exe));
+        Environment.SetEnvironmentVariable("TEST_RID", rid);
+        Run("dotnet", "test", "--project", "tests/Chats.Tests.csproj", "-c", "Release");
         break;
     default: Console.Error.WriteLine("dotnet eng/Build.cs build | publish <rid> | test [rid]"); return 2;
 }

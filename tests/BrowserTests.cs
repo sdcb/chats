@@ -1,0 +1,238 @@
+using Microsoft.Playwright;
+using static Microsoft.Playwright.Assertions;
+
+public class BrowserTests
+{
+    [Fact(Explicit = true)]
+    public async Task PlaygroundAndAdministration()
+    {
+        using var g = new Gateway();
+        await using var mock = new Upstream();
+        await mock.Start();
+        await g.Start();
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync();
+        var page = await browser.NewPageAsync(new() { Locale = "en-US", ViewportSize = new() { Width = 1360, Height = 860 } });
+        var errors = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        page.PageError += (_, error) => errors.Enqueue(error);
+        page.SetDefaultTimeout(7000);
+        var folder = Directory.CreateDirectory(Path.Combine(Gateway.Repo, "artifacts", "screenshots")).FullName;
+        Task Shot(string name, bool full = false) => page.ScreenshotAsync(new() { Path = Path.Combine(folder, name + ".png"), FullPage = full });
+        ILocator Find(string selector) => page.Locator(selector);
+        ILocator Button(string name) => page.GetByRole(AriaRole.Button, new() { Name = name, Exact = true });
+        Task Title(string name) => page.GetByTitle(name, new() { Exact = true }).ClickAsync();
+        Task Nav(string name) => Find("nav").GetByText(name, new() { Exact = true }).ClickAsync();
+        async Task Submit(string question, string answer)
+        {
+            var input = Find(".composer textarea");
+            await input.FillAsync(question);
+            await input.PressAsync("Enter");
+            await Expect(Find("article.assistant p").Last).ToHaveTextAsync(answer);
+            await Expect(input).ToBeEnabledAsync();
+        }
+        async Task Configure(params (string Name, string Value)[] fields)
+        {
+            await Find(".start button").ClickAsync();
+            foreach (var (name, value) in fields) await Find($"dialog input[name={name}]").FillAsync(value);
+            if (fields.Any(f => f.Name == "url"))
+                foreach (var protocol in new[] { "responses", "responses-stream", "messages", "messages-stream" })
+                    await Find($"dialog input[value={protocol}]").CheckAsync();
+            await Find("dialog .primary").ClickAsync();
+            await Expect(Find("dialog")).ToHaveCountAsync(0);
+        }
+        await page.GotoAsync(g.Url);
+        await page.GetByRole(AriaRole.Link, new() { Name = "Sign in" }).ClickAsync();
+        await Button("Sign in").WaitForAsync();
+        await Shot("login");
+        await Find("input[name=key]").FillAsync(g.Admin);
+        await Button("Sign in").ClickAsync();
+        await Expect(Find(".start")).ToBeVisibleAsync();
+        await Configure(("name", "Lab"), ("url", mock.Url), ("secret", "local-only"));
+        await Configure(("name", "Example"), ("in", "1.50"), ("out", "5"));
+        await Configure(("upstream", "upstream-model"));
+        await Configure(("name", "Client"));
+        await Expect(Find(".secret")).ToBeVisibleAsync();
+        await Button("Done").ClickAsync();
+        await Expect(Find(".start")).ToHaveCountAsync(0);
+        await Button("Open Playground").ClickAsync();
+        await Submit("Hello", "你好");
+        Assert.True(await Find(".composer").EvaluateAsync<bool>("e=>e.getBoundingClientRect().bottom<=innerHeight"));
+        await Shot("playground");
+        await Nav("Usage logs");
+        await Expect(Find("tbody tr")).ToHaveCountAsync(1);
+        await Expect(Find("tbody")).ToContainTextAsync("$0.000023");
+        await Nav("Runtime logs");
+        await Button("Follow").ClickAsync();
+        var row = Find(".diagnostics tbody tr").Filter(new() { HasText = "POST /v1/chat/completions" }).First;
+        await Expect(row).ToBeVisibleAsync();
+        await Button("Pause").ClickAsync();
+        await row.Locator("td").Last.Locator("button").ClickAsync();
+        await Expect(Find(".diagnostics tbody tr")).ToHaveCountAsync(2);
+        await Shot("diagnostics");
+        await Nav("Overview");
+        await Expect(Find(".stats b").First).ToHaveTextAsync("1");
+        await Shot("overview");
+        await Nav("Playground");
+        await Title("Regenerate");
+        await Expect(Find("article.assistant small").First).ToHaveTextAsync("2/2");
+        await Title("Previous branch");
+        await Expect(Find("article.assistant small").First).ToHaveTextAsync("1/2");
+        await Title("Edit and fork");
+        await Find(".composer textarea").FillAsync("Edited");
+        await Find(".composer textarea").PressAsync("Enter");
+        await Expect(Find("article.user p")).ToHaveTextAsync("Edited");
+        await Expect(Find(".composer textarea")).ToBeEnabledAsync();
+        await page.ReloadAsync();
+        await Expect(Find("article.user p")).ToHaveTextAsync("Edited");
+        await Find("article.user").GetByTitle("Previous branch").ClickAsync();
+        await Expect(Find("article.user p")).ToHaveTextAsync("Hello");
+        await Find("article.user").GetByTitle("Next branch").ClickAsync();
+        await Expect(Find("article.user p")).ToHaveTextAsync("Edited");
+        const string fits = "document.documentElement.scrollWidth<=innerWidth";
+        await page.SetViewportSizeAsync(390, 844);
+        Assert.True(await page.EvaluateAsync<bool>(fits));
+        await page.SetViewportSizeAsync(1360, 860);
+        await Title("New chat");
+        await Title("Options");
+        await Find(".options select").SelectOptionAsync("responses");
+        await Submit("Responses", "Responded");
+        Assert.Equal("Responses", mock.Last.Body["input"]![0]!.Text("content"));
+        await Find(".options select").SelectOptionAsync("messages");
+        await Find(".options input[type=checkbox]").UncheckAsync();
+        await Submit("Messages", "Message");
+        Assert.Equal(3, mock.Last.Body.Items("messages").Count);
+        await Title("Inspect");
+        await Expect(Find(".inspect")).ToContainTextAsync("/v1/messages");
+        await Nav("Overview");
+        await Title("Standard density");
+        await Expect(Find("html")).ToHaveAttributeAsync("data-density", "standard");
+        await Title("Compact density");
+        await Nav("Site settings");
+        await Find("[name=brand]").FillAsync("Demo Lab");
+        await Find("[name=title]").FillAsync("Welcome");
+        await Find("[name=content]").FillAsync("## Guide\n\nRead [docs](https://example.org)\n\n<script>bad()</script>");
+        var palette = Find(".palette strong");
+        await Expect(palette).ToContainTextAsync("Iris");
+        await Title("Cobalt");
+        await Expect(palette).ToContainTextAsync("Cobalt");
+        await Expect(Find(""".palette button[title=".NET"], .palette button[title="Azure"]""")).ToHaveCountAsync(0);
+        await Title("Emerald");
+        await Button("Publish").ClickAsync();
+        await Expect(page.GetByText("Published", new() { Exact = true })).ToBeVisibleAsync();
+        await Expect(Find("html")).ToHaveAttributeAsync("data-accent", "Emerald");
+        var guest = await browser.NewPageAsync(new() { Locale = "en-US", ViewportSize = new() { Width = 390, Height = 844 } });
+        await guest.GotoAsync(g.Url);
+        await Expect(guest.Locator(".hero h1")).ToContainTextAsync("Welcome");
+        await Expect(guest.Locator(".site-copy h2")).ToHaveTextAsync("Guide");
+        await Expect(guest.Locator(".site-copy script")).ToHaveCountAsync(0);
+        await Expect(guest.Locator("html")).ToHaveAttributeAsync("data-accent", "Emerald");
+        Assert.True(await guest.EvaluateAsync<bool>(fits));
+        await guest.CloseAsync();
+        await Title("Appearance");
+        await Find("#appearance select").First.SelectOptionAsync("system");
+        await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Dark });
+        await Expect(Find("html")).ToHaveAttributeAsync("data-theme", "dark");
+        await Shot("appearance");
+        await Expect(Find("#appearance [title=Emerald]")).ToHaveCountAsync(0);
+        await page.Keyboard.PressAsync("Escape");
+        await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
+        await Expect(Find("html")).ToHaveAttributeAsync("data-theme", "light");
+        await Nav("Channels");
+        await Button("Capabilities").ClickAsync();
+        var drawer = Find("dialog.drawer");
+        await Expect(drawer).ToHaveCountAsync(1);
+        await Expect(drawer).ToHaveCSSAsync("width", "720px");
+        await Title("Maximize");
+        await Expect(drawer).ToHaveCSSAsync("width", "1360px");
+        await Title("Restore");
+        var grip = (await drawer.Locator(".resize").BoundingBoxAsync())!;
+        await page.Mouse.MoveAsync(grip.X + 2, grip.Y + 60);
+        await page.Mouse.DownAsync();
+        await page.Mouse.MoveAsync(grip.X - 70, grip.Y + 60, new() { Steps = 4 });
+        await page.Mouse.UpAsync();
+        Assert.True((await drawer.BoundingBoxAsync())!.Width >= 780);
+        await page.Mouse.ClickAsync(20, 250);
+        await Expect(drawer).ToHaveCountAsync(0);
+        await Button("Capabilities").ClickAsync();
+        Assert.True((await drawer.BoundingBoxAsync())!.Width >= 780);
+        var compact = Find("select[aria-label=compact]");
+        await compact.SelectOptionAsync("on");
+        void Dismiss(object? sender, IDialog dialog) => _ = dialog.DismissAsync();
+        page.Dialog += Dismiss;
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(drawer).ToBeVisibleAsync();
+        page.Dialog -= Dismiss;
+        await Title("Retest chat");
+        await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
+        await Shot("capabilities");
+        await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
+        await Expect(drawer).ToHaveCountAsync(0);
+        await Button("Capabilities").ClickAsync();
+        await Expect(compact).ToHaveValueAsync("on");
+        await page.Keyboard.PressAsync("Escape");
+        await Expect(drawer).ToHaveCountAsync(0);
+        await Button("New").ClickAsync();
+        await drawer.Locator("[name=name]").FillAsync("Uncommitted");
+        await drawer.Locator("[name=url]").FillAsync(mock.Url);
+        await drawer.GetByText("Models & capabilities").ClickAsync();
+        await drawer.GetByRole(AriaRole.Button, new() { Name = "Discover models" }).ClickAsync();
+        await Expect(drawer.Locator("[list=model-options]")).ToHaveValueAsync("draft-model");
+        await drawer.GetByRole(AriaRole.Button, new() { Name = "Probe capabilities" }).ClickAsync();
+        await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
+        await drawer.GetByRole(AriaRole.Button, new() { Name = "Stop", Exact = true }).ClickAsync();
+        await Expect(drawer.GetByRole(AriaRole.Status)).ToContainTextAsync("Stopped");
+        await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
+        Assert.Single(g.Overview().Items("channels"));
+        void Accept(object? sender, IDialog dialog) => _ = dialog.AcceptAsync();
+        page.Dialog += Accept;
+        await page.Mouse.ClickAsync(10, 200);
+        await Expect(drawer).ToHaveCountAsync(0);
+        page.Dialog -= Accept;
+        Assert.Single(g.Overview().Items("channels"));
+        await Nav("Overview");
+        await Find("header button").Last.ClickAsync();
+        await page.GetByText("中文").ClickAsync();
+        await Expect(Find("h1")).ToHaveTextAsync("概览");
+        await page.SetViewportSizeAsync(390, 844);
+        await Shot("mobile", true);
+        await Find("header .mobile").ClickAsync();
+        await Nav("站点设置");
+        await Expect(palette).ToContainTextAsync("翡翠绿");
+        foreach (var title in new[] { "钴蓝", "鸢尾紫" })
+        {
+            await Title(title);
+            await Expect(palette).ToContainTextAsync(title);
+        }
+        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账户流水", "使用日志", "运行日志", "概览" })
+        {
+            await Find("header .mobile").ClickAsync();
+            await Nav(name);
+            await Expect(Find("h1")).ToHaveTextAsync(name);
+            Assert.True(await page.EvaluateAsync<bool>(fits), name);
+        }
+        g.Add("users", ("name", "BrowserUser"), ("password", "example-password"), ("unlimited", true));
+        await page.GotoAsync(g.Url + "/monitor");
+        await Find(".tabs button").Nth(1).ClickAsync();
+        await Find("[name=pool-name]").FillAsync("BrowserPool");
+        Assert.True(await Find("[name=pool-name]").EvaluateAsync<bool>("e=>e.clientWidth>=150"));
+        Assert.True(await Find(".pool-fields").EvaluateAsync<bool>("e=>e.scrollWidth<=e.clientWidth"));
+        await Find(".pool-fields").ScreenshotAsync(new() { Path = Path.Combine(folder, "pool-fields.png") });
+        await Find("#save-pool").ClickAsync();
+        var pool = page.GetByRole(AriaRole.Cell, new() { Name = "BrowserPool", Exact = true });
+        await Expect(pool).ToBeVisibleAsync();
+        await page.ReloadAsync();
+        await Expect(pool).ToBeVisibleAsync();
+        await page.SetViewportSizeAsync(1360, 860);
+        await Shot("monitor");
+        await page.Context.ClearCookiesAsync();
+        await page.GotoAsync(g.Url + "/monitor");
+        await Find("input[name=name]").FillAsync("BrowserUser");
+        await Find("input[name=key]").FillAsync("example-password");
+        await Find("input[name=key]").PressAsync("Enter");
+        await Expect(Find(".composer textarea")).ToBeEnabledAsync();
+        await Expect(Find("nav button[title=站点设置],nav button[title=运行日志]")).ToHaveCountAsync(0);
+        await Expect(Find("article")).ToHaveCountAsync(0);
+        await Submit("Hi", "你好");
+        Assert.Empty(errors);
+    }
+}

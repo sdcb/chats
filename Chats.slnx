@@ -3,4 +3,8 @@
     <Project Path="src/Chats/Chats.csproj" />
     <Project Path="src/Chats.Migration/Chats.Migration.csproj" />
   </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Chats.Tests.csproj" />
+    <Project Path="tests/Infrastructure/Fixtures.csproj" />
+  </Folder>
 </Solution>

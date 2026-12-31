@@ -19,16 +19,12 @@ jobs:
         include:
           - os: windows-2025
             rid: win-x64
-            exe: chats.exe
           - os: macos-15
             rid: osx-arm64
-            exe: chats
           - os: ubuntu-24.04-arm
             rid: linux-arm64
-            exe: chats
           - os: ubuntu-24.04
             rid: linux-x64
-            exe: chats
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     steps:
@@ -41,34 +37,25 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: src/web/package-lock.json
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.12'
       - name: Linux AOT prerequisites
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libsqlite3-0
       - name: Build embedded app with Vite
         run: dotnet eng/Build.cs publish ${{ matrix.rid }}
-      - run: python -m pip install websockets==15.0.1 zstandard==0.24.0
-      - name: Run isolated gateway and accounting tests
+      - name: Test gateway, accounting, launcher and SQLite import
         run: dotnet eng/Build.cs test ${{ matrix.rid }}
-      - name: Verify native migration tool and SQLite import
-        run: |
-          python -m pip install bcrypt argon2-cffi
-          python eng/test-launcher.py artifacts/${{ matrix.rid }}/${{ matrix.exe }}
       - name: Rehearse PostgreSQL import
         if: matrix.rid == 'linux-x64'
-        run: CHATS_MIGRATE_PATH="$PWD/artifacts/chats-migrate-linux-x64" python eng/test-migration.py artifacts/linux-x64/chats --launcher
+        run: dotnet test --project tests/Chats.Tests.csproj -c Release --no-build --explicit only --filter-method MigrationTests.PostgreSQL
       - name: Browser workflow
         if: matrix.rid == 'linux-x64'
         run: |
-          python -m pip install playwright
-          python -m playwright install --with-deps chromium
-          python tests/browser.py artifacts/linux-x64/chats
+          pwsh tests/bin/Release/net10.0/playwright.ps1 install --with-deps chromium
+          dotnet test --project tests/Chats.Tests.csproj -c Release --no-build --explicit only --filter-class BrowserTests
       - name: Build and test external frontend
         run: |
           dotnet publish src/Chats -c Release -r ${{ matrix.rid }} -p:BuildFrontend=false -p:EmbedFrontend=false -o artifacts/external
-          python tests/smoke.py artifacts/external/${{ matrix.exe }} --external
+          dotnet test --project tests/Chats.Tests.csproj -c Release --no-build --explicit only --filter-method SmokeTests.External
       - uses: actions/upload-artifact@v7
         with:
           name: chats-${{ matrix.rid }}
@@ -102,12 +89,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '10.0.x'
       - name: Verify tag and reuse tested binaries
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          version=$(python -c 'import xml.etree.ElementTree as ET; print(ET.parse("src/Chats/Runtime.props").findtext("PropertyGroup/Version"))')
+          version=$(dotnet msbuild src/Chats/Chats.csproj -getProperty:Version)
           test "$GITHUB_REF_NAME" = "v$version"
           run=$(gh run list --workflow v2.yml --branch v2 --event push --commit "$GITHUB_SHA" --status success --json databaseId --jq '.[0].databaseId')
           test -n "$run"
