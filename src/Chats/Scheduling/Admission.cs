@@ -18,9 +18,9 @@ record Rank(string Label, long Requests, long Errors, long Input, long Output, l
 record AuditLine(long Created, long Actor, string Action, long Target);
 record Status(long Channel, int Failures, long? LastSuccess, long? LastFailure, int HttpStatus);
 record Dashboard(Running[] Active, Policy[] Policies, Decision[] Decisions, Rank[] Users, Rank[] Models, Rank[] Channels,
-    Status[] Health, Pending[] Pending, AuditLine[] Audit);
+    Status[] Health, Pending[] Pending, AuditLine[] Audit,Pool[] Pools,Waiting[] Waiting);
 
-static class Admission
+static partial class Admission
 {
     static readonly Lock Gate = new();
     static readonly Dictionary<string, Running> Active = [];
@@ -28,15 +28,8 @@ static class Admission
     // Recent contenders retain a share briefly so a busy client cannot reclaim every free slot.
     static readonly Dictionary<(string, long, long), long> Contenders = [];
 
-    public static bool Enter(Store db, Identity owner, Destination route, Meter meter)
+    static bool CheckPolicies(Policy[] policies,Running current,List<Decision> events)
     {
-        var current = new Running(meter.Request, owner.UserId, owner.KeyId, route.ModelId, route.ChannelId, Store.Now, meter.Protocol);
-        List<Decision> events = [];
-        Policy[] policies = db.Policies();
-        bool admit;
-        lock (Gate)
-        {
-            Active.Remove(current.Request);
             long now = Store.Now;
             foreach (var pair in Contenders.Where(x => x.Value <= now).ToArray()) Contenders.Remove(pair.Key);
             foreach (var p in policies.Where(current.Matches))
@@ -56,15 +49,12 @@ static class Admission
                 }
                 if (blocked) events.Add(new(now, current.Request, current.User, p.Scope, p.Target, p.Mode, count, limit));
             }
-            admit = events.All(e => e.Mode != "enforce");
-            if (admit) Active.Add(current.Request, current);
-        }
-        foreach (var e in events) db.Decision(e);
-        return admit;
+        return events.All(e=>e.Mode!="enforce");
     }
+
     public static void Exit(string id)
     {
-        lock (Gate) Active.Remove(id);
+        lock(Gate)if(Active.Remove(id))Wake();
     }
     public static void Observe(long id, int status)
     {
@@ -121,6 +111,6 @@ sealed partial class Store
                 r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7))),
             Ranks("u.name"), Ranks("l.model"), Ranks("l.channel"), health, PendingRequests(),
             Read("SELECT created,actor,action,target FROM audit ORDER BY id DESC LIMIT 50",
-                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))));
+                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))),Pools(),Admission.Pending());
     }
 }

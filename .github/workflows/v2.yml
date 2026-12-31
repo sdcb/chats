@@ -47,6 +47,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y clang zlib1g-dev libsqlite3-0
       - name: Build embedded app with Vite
         run: dotnet eng/Build.cs publish ${{ matrix.rid }}
+      - run: python -m pip install websockets==15.0.1 zstandard==0.24.0
       - name: Run isolated gateway and accounting tests
         run: dotnet eng/Build.cs test ${{ matrix.rid }}
       - name: Browser workflow

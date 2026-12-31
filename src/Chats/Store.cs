@@ -82,8 +82,8 @@ sealed partial class Store : IDisposable
     }
 
     public Identity? Authenticate(string key) =>
-        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.digest=$p0 AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
-            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key)).FirstOrDefault();
+        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
+            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key),Hash("sk-"+key)).FirstOrDefault();
 
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public Overview Snapshot(long before = 0) => new(
@@ -179,7 +179,9 @@ sealed partial class Store : IDisposable
             case "keys":
                 string key = NewKey();
                 if (x.Expires <= Now) throw new ArgumentException("Expiry must be in the future.");
-                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires) VALUES($p0,$p1,$p2,$p3,$p4)", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires);
+                if(x.Budget<0 || x.AllowedModels?.Any(m=>string.IsNullOrWhiteSpace(m))==true)throw new ArgumentException("Invalid key restrictions.");
+                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires,budget,models) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires,x.Budget,
+                    x.AllowedModels==null?null:System.Text.Json.JsonSerializer.Serialize(x.AllowedModels,Wire.Default.StringArray));
                 return new Result(Number("SELECT last_insert_rowid()"), key);
             case "revoke":
                 Run("UPDATE api_keys SET enabled=0 WHERE id=$p0", x.Id);

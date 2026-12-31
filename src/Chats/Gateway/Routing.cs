@@ -20,7 +20,7 @@ sealed partial class Store
 {
     const string Routes = """
         FROM models m JOIN channel_models b ON b.model_id=m.id JOIN channels c ON c.id=b.channel_id
-        WHERE m.enabled AND c.enabled AND (NOT EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id)
+        WHERE m.enabled AND c.enabled AND NOT c.maintenance AND (NOT EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id)
           OR EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id AND g.user_id=$p0))
         """;
     public ModelList Models(long user)
@@ -35,7 +35,7 @@ sealed partial class Store
     {
         if (inherit && string.IsNullOrEmpty(value)) return "";
         string[] names = (value ?? "chat").Split(',', StringSplitOptions.TrimEntries);
-        if (names.Any(n => n is not ("chat" or "responses" or "messages"))) throw new ArgumentException("Invalid protocol.");
+        if (names.Any(n => n is not ("chat" or "responses" or "messages" or "ws" or "compact"))) throw new ArgumentException("Invalid protocol.");
         return string.Join(',', names.Distinct());
     }
     public Destination[] Resolve(string name, long user, string protocol)

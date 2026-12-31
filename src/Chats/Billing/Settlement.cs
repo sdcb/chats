@@ -13,6 +13,10 @@ sealed partial class Store
         var price = route.Price;
         bool paid = price.Input > 0 || price.Output > 0 || price.Read > 0 || price.Write > 0 || price.Fee > 0;
         long hold = meter.Protocol == "count" || !paid ? 0 : Math.Max(Math.Max(1, price.Fee), price.Hold ?? 0);
+        if(caller.KeyId!=null && Number("""
+           SELECT count(*) FROM api_keys WHERE id=$p0 AND enabled AND (expires IS NULL OR expires>unixepoch())
+           AND (budget IS NULL OR $p1=0 OR budget>=$p1+coalesce((SELECT sum(reserved) FROM requests WHERE key_id=$p0 AND state IN ('active','pending') AND request<>$p2),0))
+           """,caller.KeyId,hold,meter.Request)==0)return false;
         if (Number("""
             SELECT count(*) FROM users WHERE id=$p0 AND enabled AND (unlimited OR $p1=0 OR
               balance >= $p1+coalesce((SELECT sum(reserved) FROM requests WHERE user_id=$p0 AND state IN ('active','pending') AND request<>$p2),0))
@@ -38,15 +42,18 @@ sealed partial class Store
         var price = route.Price;
         bool needsTokens = price.Input > 0 || price.Output > 0 || price.Read > 0 || price.Write > 0 || price.ExpenseInput > 0 ||
             price.ExpenseOutput > 0 || price.ExpenseRead > 0 || price.ExpenseWrite > 0;
-        bool pending = !count && (success && (!complete && needsTokens || meter.Incomplete) || meter.Uncertain);
-        string state = pending ? "pending" : success ? "settled" : "released";
+        bool billable=success||meter.FinalUsage&&complete;
+        bool missing=!count&&((success&&(!complete&&needsTokens||meter.Incomplete))||meter.Uncertain&&!(meter.FinalUsage&&complete));
+        bool pending=missing&&RuntimeOptions.MissingUsage=="pending";
+        string state=pending?"pending":billable&&!missing?"settled":"released";
+        string evidence=missing?"missing":!success&&billable?"partial":"upstream";
         long charge = 0, expense = 0;
         long cached = meter.Cached, written = meter.Written;
         long input = meter.Input ?? 0, output = meter.Output ?? 0;
         if (meter.Protocol == "messages") input += cached + written;
         cached = Math.Min(input, cached);
         written = Math.Min(input - cached, written);
-        if (success && !pending && !count)
+        if (billable && !missing && !count)
         {
             decimal raw = (decimal)(input - cached - written) * route.InputPrice + (decimal)cached * (price.Read ?? route.InputPrice)
                 + (decimal)written * (price.Write ?? route.InputPrice) + (decimal)output * route.OutputPrice;
@@ -66,6 +73,8 @@ sealed partial class Store
             UPDATE requests SET usage_id=$p0,state=$p1,cached=$p2,written=$p3,expense=$p4,retries=$p5,queue_ms=$p6
             WHERE request=$p7
             """, usage, state, cached, written, expense, meter.Retries, meter.QueueMs, meter.Request);
+        Run("UPDATE requests SET evidence=$p0 WHERE request=$p1",evidence,meter.Request);
+        if(charge>0 && owner.KeyId!=null)Run("UPDATE api_keys SET budget=budget-$p0 WHERE id=$p1 AND budget IS NOT NULL",charge,owner.KeyId);
         if (charge > 0) Post(owner.UserId, -charge, usage, "usage");
         Aggregate(now, status, input, output, charge, elapsed);
         return true;
@@ -117,8 +126,10 @@ sealed partial class Store
             Run("UPDATE usage_logs SET cost=$p0 WHERE id=$p1", amount, usage);
             Run("UPDATE hourly SET cost=cost+$p0 WHERE hour=$p1", amount, at / 3600 * 3600);
             Run("UPDATE daily SET cost=cost+$p0 WHERE day=$p1", amount, at / 86400 * 86400);
+            Run("UPDATE api_keys SET budget=budget-$p0 WHERE id=(SELECT key_id FROM requests WHERE request=$p1) AND budget IS NOT NULL",amount,request);
             Post(user, -amount, usage, "manual settlement");
         }
+        Run("UPDATE requests SET evidence='manual' WHERE request=$p0",request);
         Audit(actor, "settle:" + request, user);
         return true;
     });

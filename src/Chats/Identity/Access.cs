@@ -18,6 +18,23 @@ sealed partial class Store
         Rfc2898DeriveBytes.Pbkdf2(value, salt, 600000, HashAlgorithmName.SHA256, 32);
     static bool Verify(string? password, string? encoded)
     {
+        if(encoded?.StartsWith('$')==true)
+        {
+            if(password is not {Length:>0 and <=256})return false;
+            try
+            {
+                if(encoded.Length==60 && encoded.StartsWith("$2",StringComparison.Ordinal) &&
+                   int.TryParse(encoded.AsSpan(4,2),out int cost)&&cost is >=4 and <=14)
+                    return Encoding.UTF8.GetByteCount(password)<=72 && BCrypt.Net.BCrypt.Verify(password,encoded);
+                if(!encoded.StartsWith("$argon2id$v=19$m=19456,t=2,p=1$",StringComparison.Ordinal))return false;
+                var parts=encoded.Split('$');
+                if(parts.Length!=6||parts[4].Length!=22||parts[5].Length!=43)return false;
+                using var argon=new Konscious.Security.Cryptography.Argon2id(Encoding.UTF8.GetBytes(password))
+                {Salt=Convert.FromBase64String(parts[4]+"=="),MemorySize=19456,Iterations=2,DegreeOfParallelism=1};
+                return CryptographicOperations.FixedTimeEquals(argon.GetBytes(32),Convert.FromBase64String(parts[5]+"="));
+            }
+            catch(Exception e)when(e is FormatException or ArgumentException or BCrypt.Net.SaltParseException){return false;}
+        }
         var pair = encoded?.Split(':');
         if (password is not { Length: > 0 and <= 256 }) return false;
         var actual = Derive(password, pair == null ? new byte[16] : Convert.FromHexString(pair[0]));
@@ -36,9 +53,11 @@ sealed partial class Store
     {
         var row = Read("SELECT id,password FROM users WHERE name=$p0 AND enabled", r => (Id: r.GetInt64(0), Password: r.IsDBNull(1) ? null : r.GetString(1)), login.Name).SingleOrDefault();
         if (!(bootstrap && row.Id == 1 && row.Password == null) && !Verify(login.Password, row.Password)) return null;
+        string? upgraded=row.Password?.StartsWith('$')==true && login.Password is {Length:>=12}?Encode(login.Password):null;
         return Atomic(() =>
         {
             if (Number("SELECT count(*) FROM users WHERE id=$p0 AND enabled AND password IS $p1", row.Id, row.Password) != 1) return null;
+            if(upgraded!=null)Run("UPDATE users SET password=$p0 WHERE id=$p1",upgraded,row.Id);
             string token = NewKey();
             Run("DELETE FROM sessions WHERE expires<=$p0", Now);
             Run("INSERT INTO sessions VALUES($p0,$p1,$p2)", Hash(token), row.Id, Now + 86400 * 7);
@@ -72,8 +91,8 @@ sealed partial class Store
             Keys(caller.UserId), [], [], [])
         { Me = me, Available = list };
     }
-    public KeyInfo[] Keys(long? user = null) => Read("SELECT id,user_id,name,prefix,enabled,expires FROM api_keys WHERE $p0 IS NULL OR user_id=$p0 ORDER BY id DESC",
-        r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), Optional(r, 5)), user);
+    public KeyInfo[] Keys(long? user = null) => Read("SELECT id,user_id,name,prefix,enabled,expires,budget,models FROM api_keys WHERE $p0 IS NULL OR user_id=$p0 ORDER BY id DESC",
+        r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), Optional(r, 5),Optional(r,6),Str(r,7)), user);
     static Account AccountRow(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetBoolean(3), r.GetBoolean(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetString(6));
 }
 
