@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -52,6 +53,24 @@ with tempfile.TemporaryDirectory() as tmp:
     start('text', '--log-format=text')
     assert subprocess.run([exe,'--log-format','invalid'],env=env,cwd=root,capture_output=True).returncode==2
     print('PASS text banner, JSON lines, CLI/environment/file precedence, no credentials or ANSI')
+
+    with socket.socket() as occupied:
+        occupied.bind(('127.0.0.1', 0))
+        occupied.listen()
+        url = f'http://127.0.0.1:{occupied.getsockname()[1]}'
+        for fmt in ('text', 'json'):
+            result = subprocess.run([exe, 'serve', '--log-format', fmt, '--urls', url],
+                                    cwd=root, env=env, capture_output=True, timeout=15)
+            assert result.returncode == 1 and not result.stdout, result
+            assert len(result.stderr.splitlines()) == 1, result.stderr
+            message = result.stderr.decode()
+            if fmt == 'json':
+                error = json.loads(message)['error']
+                assert error['type'] == 'address_in_use'
+                message = error['message']
+            assert url in message and 'already in use' in message and 'chats serve --urls' in message
+            assert 'Exception' not in message and 'Hosting failed' not in message
+    print('PASS one actionable bind error in text and JSON')
 
     def migrate(ok=True):
         result = subprocess.run([exe,'db','migrate'],cwd=root,env=env,capture_output=True,timeout=15)

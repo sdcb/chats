@@ -1,6 +1,8 @@
 using Chats;
 using SQLitePCL;
 using Microsoft.Data.Sqlite;
+using System.Net.Sockets;
+using Microsoft.AspNetCore.Connections;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -45,6 +47,10 @@ else builder.Logging.AddSimpleConsole(options =>
         : Microsoft.Extensions.Logging.Console.LoggerColorBehavior.Default;
 });
 builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning);
+// Host logs a startup error before rethrowing it. Report startup exceptions once at the CLI boundary.
+bool starting = true;
+builder.Logging.AddFilter("Microsoft.Extensions.Hosting.Internal.Host",
+    level => level >= LogLevel.Information && (!starting || level != LogLevel.Error));
 if (config["urls"] is string urls) builder.WebHost.UseUrls(urls);
 if (config["maxBodyMiB"] is string limit)
 {
@@ -59,7 +65,7 @@ builder.WebHost.ConfigureKestrel(options =>
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5000");
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
-var app = builder.Build();
+await using var app = builder.Build();
 
 Store.Initialize(path);
 if (config["currency:symbol"] == null)
@@ -253,8 +259,21 @@ app.Lifetime.ApplicationStarted.Register(() =>
     app.Logger.LogInformation("Now listening on {Addresses} | Ready in {ElapsedMs} ms", addresses, startup.ElapsedMilliseconds);
 });
 using var service = new OperationsService(path, config, client);
+try { await app.StartAsync(); }
+catch (IOException ex) when (ex.InnerException is AddressInUseException ||
+                             ex.GetBaseException() is SocketException { SocketErrorCode: System.Net.Sockets.SocketError.AddressAlreadyInUse })
+{
+    var alternative = ex.Message.Contains(":5050", StringComparison.Ordinal) ? 5051 : 5050;
+    var message = $"Chats: {ex.Message} Stop the other process or try: chats serve --urls http://127.0.0.1:{alternative}";
+    Console.Error.WriteLine(format == "json"
+        ? JsonSerializer.Serialize(new Failure(new Problem(message, "address_in_use")), Wire.Default.Failure)
+        : message);
+    Environment.ExitCode = 1;
+    return;
+}
+finally { starting = false; }
 await service.StartAsync(app.Lifetime.ApplicationStopping);
-try { await app.RunAsync(); }
+try { await app.WaitForShutdownAsync(); }
 finally { await service.StopAsync(CancellationToken.None); }
 
 static class WebError

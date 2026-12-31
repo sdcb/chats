@@ -8,6 +8,8 @@ The default is one active process on local disk at http://127.0.0.1:5000. Config
 {"data":"./data","urls":"http://127.0.0.1:5000"}
 ~~~
 
+If another process owns the address, Chats writes one error to stderr and exits with code 1. JSON mode reports `error.type` as `address_in_use`. Check whether Chats is already running before trying a different port. Give each concurrent instance its own data directory.
+
 The first start generates `admin.key` unless you supply a random `CHATS_ADMIN_KEY` (24–256 non-whitespace characters). Until Admin sets a password the setup secret also permits bootstrap administration over HTTP Bearer. Keep the listener private during setup. Changing the file does not reset a password.
 
 Use TLS at the ingress, enforce Secure cookies there if TLS terminates outside Kestrel, disable proxy buffering and suppress request body and credential logging. Trust only operators to configure upstreams. Restrict network egress and protect the entire data directory and backups, which contain plaintext upstream secrets, history, keys in digest form and session state.
