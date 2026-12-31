@@ -179,21 +179,4 @@ sealed partial class Store : IDisposable
             user, Now, amount, usage, reason);
     }
 
-    public void Record(Identity owner, string model, Destination route, int status, long elapsed, Meter meter) => Atomic(() =>
-    {
-        long now = Now;
-        long cost = status is >= 200 and < 300 && meter.Input.HasValue && meter.Output.HasValue
-            ? (long)decimal.Ceiling(((decimal)meter.Input.Value * route.InputPrice + (decimal)meter.Output.Value * route.OutputPrice) / 1000000) : 0;
-        Run("""
-            INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,ttft_ms,input,output,cost,stream)
-            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11)
-            """, now, owner.UserId, owner.KeyId, model, route.Channel, status, elapsed, meter.Ttft, meter.Input, meter.Output, cost, meter.Stream);
-        if (cost > 0) Post(owner.UserId, -cost, Number("SELECT last_insert_rowid()"), "usage");
-        Run("""
-            INSERT INTO hourly VALUES($p0,1,$p1,$p2,$p3,$p4,$p5)
-            ON CONFLICT(hour) DO UPDATE SET requests=requests+1,errors=errors+excluded.errors,
-              input=input+excluded.input,output=output+excluded.output,cost=cost+excluded.cost,duration_ms=duration_ms+excluded.duration_ms
-            """, now / 3600 * 3600, status >= 400 ? 1 : 0, meter.Input ?? 0, meter.Output ?? 0, cost, elapsed);
-        return true;
-    });
 }

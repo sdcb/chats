@@ -23,7 +23,7 @@ static class Operations
                         chats db migrate
                         chats db backup <new-file.db> [--playground]
                         chats db status | schema | integrity-check
-                        chats billing reconcile [--json]
+                        chats billing reconcile | pending | settle <request> <microUSD>
                         Use CHATS_DATA to choose the data directory (default ./data).
                         """);
                     break;
@@ -44,6 +44,12 @@ static class Operations
                         Console.WriteLine(JsonSerializer.Serialize(rows.ToArray(), Wire.Default.StringArray));
                         if(!schema && !rows.SequenceEqual(["ok"])) Environment.ExitCode=1;
                     }
+                    break;
+                case ["billing","pending"]:
+                    using(var db=new Store(path)) Console.WriteLine(JsonSerializer.Serialize(db.PendingRequests(),Wire.Default.PendingArray));
+                    break;
+                case ["billing","settle",var request,var amount] when long.TryParse(amount,out var charge):
+                    using(var db=new Store(path)) db.ResolveCharge(request,charge,0);
                     break;
                 case ["doctor"] or ["db","status"] or ["billing","reconcile"]:
                     using (var source = Open(path, SqliteOpenMode.ReadOnly))
@@ -66,7 +72,7 @@ static class Operations
                     break;
             }
         }
-        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
             Console.Error.WriteLine($"Operation failed: {ex.Message}");
             Environment.ExitCode = 1;
@@ -119,15 +125,17 @@ static class Operations
             SELECT sqlite_version(), (SELECT max(version) FROM schema_migrations),
                 (SELECT count(*) FROM users WHERE balance<>coalesce((SELECT sum(delta) FROM ledger WHERE user_id=users.id),0)),
                 (SELECT count(*) FROM usage_logs WHERE status BETWEEN 200 AND 299 AND (input IS NULL OR output IS NULL)),
-                (SELECT count(*) FROM pragma_foreign_key_check)
+                (SELECT count(*) FROM pragma_foreign_key_check),
+                (SELECT count(*) FROM requests WHERE state='pending' OR (state='active' AND created<unixepoch()-2100)),
+                (SELECT count(*) FROM usage_logs l LEFT JOIN ledger b ON b.usage_id=l.id WHERE l.cost<>coalesce(-b.delta,0))
             """;
         using var r = cmd.ExecuteReader();
         r.Read();
-        return new Report(Version, r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4));
+        return new Report(Version, r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4),r.GetInt64(5),r.GetInt64(6));
     }
 }
 
-record Report(string Version, string Sqlite, long Schema, long BalanceMismatches, long MissingUsage, long ForeignKeyErrors)
+record Report(string Version, string Sqlite, long Schema, long BalanceMismatches, long MissingUsage, long ForeignKeyErrors,long Pending,long ChargeMismatches)
 {
-    public bool Healthy => Schema == Store.Schema && BalanceMismatches == 0 && ForeignKeyErrors == 0;
+    public bool Healthy => Schema == Store.Schema && BalanceMismatches == 0 && ForeignKeyErrors == 0 && ChargeMismatches==0;
 }

@@ -32,8 +32,7 @@ static class Proxy
         if(routes.Length==0) {await WebError.Send(ctx,404,"No enabled route for this model and protocol.");return;}
         var meter=new Meter { Request=id,Protocol=count?"count":protocol,Stream=root.TryGetProperty("stream",out var flag) && flag.ValueKind==JsonValueKind.True };
         var route=routes[0];
-        if(!count && !caller.CanSpend && (route.InputPrice+route.OutputPrice+route.Price.Fee)>0)
-        {await WebError.Send(ctx,402,"Insufficient balance.");return;}
+        bool reserved=false;
         int status=502;
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
@@ -41,6 +40,16 @@ static class Proxy
         {
             for(int i=0;i<Math.Min(2,routes.Length);i++)
             {
+                using(var db=new Store(path))
+                {
+                    if(!db.Reserve(caller,name,routes[i],meter))
+                    {
+                        status=402;
+                        await WebError.Send(ctx,402,"Insufficient available balance.");
+                        return;
+                    }
+                }
+                reserved=true;
                 route=routes[i];
                 bool retry=i==0 && route.Retry && routes.Length>1;
                 using var request=Prepare(ctx,route,protocol,endpoint,buffer,root);
@@ -55,12 +64,15 @@ static class Proxy
                 catch(HttpRequestException ex) when(retry && ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
                     && ex.InnerException is System.Net.Sockets.SocketException {SocketErrorCode:System.Net.Sockets.SocketError.ConnectionRefused or System.Net.Sockets.SocketError.HostNotFound})
                 {
+                    using var db=new Store(path);
+                    db.Attempt(meter,route,502,watch.ElapsedMilliseconds);
                     meter.Retries++;
                     continue;
                 }
                 using(response)
                 {
                     status=(int)response.StatusCode;
+                    using(var db=new Store(path)) db.Attempt(meter,route,status,watch.ElapsedMilliseconds);
                     if(retry && status is 429 or 503) {meter.Retries++;continue;}
                     await Relay(ctx,response,route,watch,meter,idle);
                     return;
@@ -69,6 +81,8 @@ static class Proxy
         }
         catch(Exception ex) when(ex is OperationCanceledException or IOException or HttpRequestException)
         {
+            meter.Uncertain=ex is not HttpRequestException { HttpRequestError: HttpRequestError.NameResolutionError } &&
+                ex.InnerException is not System.Net.Sockets.SocketException {SocketErrorCode:System.Net.Sockets.SocketError.ConnectionRefused};
             status=ctx.RequestAborted.IsCancellationRequested ? 499 : ex is OperationCanceledException ? 504 : 502;
             if(ctx.Response.HasStarted || status==499) ctx.Abort();
             else await WebError.Send(ctx,status,status==504?"Upstream timed out.":"Upstream unavailable.");
@@ -76,7 +90,7 @@ static class Proxy
         finally
         {
             using var db=new Store(path);
-            db.Record(caller,name,route,status,watch.ElapsedMilliseconds,meter);
+            if(reserved) db.Record(caller,name,route,status,watch.ElapsedMilliseconds,meter);
         }
     }
 
@@ -186,6 +200,9 @@ sealed class UsageObserver(bool streaming, Stopwatch clock, Meter meter) : IDisp
             var obj = doc.RootElement;
             if (obj.ValueKind != JsonValueKind.Object) return;
             string? type=obj.TryGetProperty("type",out var kind) && kind.ValueKind==JsonValueKind.String ? kind.GetString() : null;
+            if(type is "response.failed" or "error") meter.Incomplete=true;
+            if(type=="message_start") meter.Incomplete=true;
+            if(type=="message_delta") meter.Incomplete=false;
             if(streaming && type is "response.output_text.delta" or "response.function_call_arguments.delta" or "response.reasoning_summary_text.delta" or "content_block_delta")
                 meter.Ttft ??= clock.ElapsedMilliseconds;
             var body=obj;

@@ -30,12 +30,15 @@ sealed class Meter
     public long? Input, Output, Ttft;
     public bool Stream;
     public required string Request,Protocol;
-    public long Cached,Written,Retries;
+    public long Cached,Written,Retries,QueueMs=0;
+    public bool Uncertain,Incomplete;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(AnthropicFailure))]
+[JsonSerializable(typeof(Receipt))]
+[JsonSerializable(typeof(Pending[]))]
 [JsonSerializable(typeof(Rates))]
 [JsonSerializable(typeof(Login))]
 [JsonSerializable(typeof(Report))]
