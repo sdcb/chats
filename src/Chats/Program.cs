@@ -128,10 +128,10 @@ app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
     using var db = new Store(path);
     await ctx.Response.WriteAsJsonAsync(db.Models(Access.Current(ctx)!.UserId), Wire.Default.ModelList);
 }));
-app.MapPost("/v1/chat/completions", new RequestDelegate(async (HttpContext ctx) =>
+foreach(string endpoint in new[]{"chat/completions","responses","messages","messages/count_tokens"})
+app.MapPost("/v1/"+endpoint, new RequestDelegate(async (HttpContext ctx) =>
 {
     var caller=Access.Current(ctx)!;
-    if (!caller.CanSpend) { await WebError.Send(ctx, 402, "Insufficient balance."); return; }
     await Proxy.Forward(ctx, caller, path, client);
 }));
 app.MapFallback("/{**path}", ui.Serve);
@@ -142,6 +142,11 @@ static class WebError
     public static Task Send(HttpContext ctx, int status, string message)
     {
         ctx.Response.StatusCode = status;
+        if(ctx.Request.Path.StartsWithSegments("/v1/messages"))
+        {
+            string type=status switch {401=>"authentication_error",403=>"permission_error",404=>"not_found_error",429=>"rate_limit_error",>=500=>"api_error",_=>"invalid_request_error"};
+            return ctx.Response.WriteAsJsonAsync(new AnthropicFailure("error",new Problem(message,type)),Wire.Default.AnthropicFailure);
+        }
         return ctx.Response.WriteAsJsonAsync(new Failure(new Problem(message, status >= 500 ? "server_error" : "invalid_request_error")), Wire.Default.Failure);
     }
 }

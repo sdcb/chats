@@ -19,6 +19,7 @@ record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabl
     string? Protocols,int? Timeout,bool Retry,int? Weight,Rates? Rates,int Context,string? Display,long[]? Grants);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
+record AnthropicFailure(string Type,Problem Error);
 record Failure(Problem Error);
 record Health(string Status, string Version, bool Embedded);
 record ModelItem(string Id, string Object = "model", long Created = 0, string Owned_by = "chats");
@@ -28,10 +29,13 @@ sealed class Meter
 {
     public long? Input, Output, Ttft;
     public bool Stream;
+    public required string Request,Protocol;
+    public long Cached,Written,Retries;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(AnthropicFailure))]
 [JsonSerializable(typeof(Rates))]
 [JsonSerializable(typeof(Login))]
 [JsonSerializable(typeof(Report))]

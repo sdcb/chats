@@ -10,79 +10,134 @@ static class Proxy
     public static async Task Forward(HttpContext ctx, Identity caller, string path, HttpClient client)
     {
         var watch = Stopwatch.StartNew();
-        using var doc = await JsonDocument.ParseAsync(ctx.Request.Body, cancellationToken: ctx.RequestAborted);
-        var root = doc.RootElement;
-        if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("model", out var model)
-            || model.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(model.GetString())
-            || root.EnumerateObject().Count(p => p.NameEquals("model")) != 1)
+        string endpoint=ctx.Request.Path.Value![3..].ToLowerInvariant();
+        string protocol=endpoint switch {"/chat/completions"=>"chat","/responses"=>"responses",_=>"messages"};
+        bool count=endpoint=="/messages/count_tokens";
+        string id=Guid.NewGuid().ToString("N");
+        ctx.Response.Headers["X-Request-Id"]=id;
+        using var buffer=new MemoryStream();
+        await ctx.Request.Body.CopyToAsync(buffer,ctx.RequestAborted);
+        using var doc=JsonDocument.Parse(buffer.GetBuffer().AsMemory(0,(int)buffer.Length));
+        var root=doc.RootElement;
+        if(root.ValueKind!=JsonValueKind.Object || !root.TryGetProperty("model",out var model)
+            || model.ValueKind!=JsonValueKind.String || string.IsNullOrWhiteSpace(model.GetString())
+            || root.EnumerateObject().Count(p=>p.NameEquals("model"))!=1)
         {
-            await WebError.Send(ctx, 400, "Expected one model name.");
+            await WebError.Send(ctx,400,"Expected one model name.");
             return;
         }
-        string name = model.GetString()!;
-        Destination? route;
-        using (var db = new Store(path)) route = db.Resolve(name,caller.UserId,"chat").FirstOrDefault();
-        if (route == null) { await WebError.Send(ctx, 404, "No enabled route for this model."); return; }
-
-        var meter = new Meter { Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True };
-        using var request = new HttpRequestMessage(HttpMethod.Post, route.BaseUrl + "/chat/completions");
-        if (route.Secret.Length > 0) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", route.Secret);
-        using var payload = new MemoryStream();
-        using (var json = new Utf8JsonWriter(payload))
-        {
-            json.WriteStartObject();
-            foreach (var prop in root.EnumerateObject())
-            {
-                if (prop.NameEquals("model")) json.WriteString("model", route.Upstream);
-                else prop.WriteTo(json);
-            }
-            json.WriteEndObject();
-        }
-        payload.Position = 0;
-        request.Content = new StreamContent(payload);
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
+        string name=model.GetString()!;
+        Destination[] routes;
+        using(var db=new Store(path)) routes=db.Resolve(name,caller.UserId,protocol);
+        if(routes.Length==0) {await WebError.Send(ctx,404,"No enabled route for this model and protocol.");return;}
+        var meter=new Meter { Request=id,Protocol=count?"count":protocol,Stream=root.TryGetProperty("stream",out var flag) && flag.ValueKind==JsonValueKind.True };
+        var route=routes[0];
+        if(!count && !caller.CanSpend && (route.InputPrice+route.OutputPrice+route.Price.Fee)>0)
+        {await WebError.Send(ctx,402,"Insufficient balance.");return;}
+        int status=502;
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ctx.RequestAborted);
         timeout.CancelAfter(TimeSpan.FromMinutes(30));
-        var ct = timeout.Token;
-        int status = 502;
         try
         {
-            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-            status = (int)response.StatusCode;
-            ctx.Response.StatusCode = status;
-            ctx.Response.ContentType = response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
-            // Never serve upstream HTML with dashboard privileges.
-            ctx.Response.Headers["Content-Security-Policy"] = "default-src 'none'; sandbox";
-            if (response.Headers.RetryAfter != null) ctx.Response.Headers.RetryAfter = response.Headers.RetryAfter.ToString();
-            bool sse = response.Content.Headers.ContentType?.MediaType == "text/event-stream";
-            if (sse) ctx.Response.Headers["X-Accel-Buffering"] = "no";
-            meter.Stream = sse;
-            using var source = await response.Content.ReadAsStreamAsync(ct);
-            using var observer = new UsageObserver(sse, watch, meter);
-            byte[] bytes = ArrayPool<byte>.Shared.Rent(32768);
-            try
+            for(int i=0;i<Math.Min(2,routes.Length);i++)
             {
-                int n;
-                while ((n = await source.ReadAsync(bytes, ct)) > 0)
+                route=routes[i];
+                bool retry=i==0 && route.Retry && routes.Length>1;
+                using var request=Prepare(ctx,route,protocol,endpoint,buffer,root);
+                using var idle=CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                var ct=idle.Token;
+                HttpResponseMessage response;
+                try
                 {
-                    if (response.IsSuccessStatusCode) observer.Append(bytes.AsSpan(0, n));
-                    await ctx.Response.Body.WriteAsync(bytes.AsMemory(0, n), ct);
+                    idle.CancelAfter(TimeSpan.FromSeconds(route.Timeout));
+                    response=await client.SendAsync(request,HttpCompletionOption.ResponseHeadersRead,ct);
                 }
-                observer.Finish();
+                catch(HttpRequestException ex) when(retry && ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
+                    && ex.InnerException is System.Net.Sockets.SocketException {SocketErrorCode:System.Net.Sockets.SocketError.ConnectionRefused or System.Net.Sockets.SocketError.HostNotFound})
+                {
+                    meter.Retries++;
+                    continue;
+                }
+                using(response)
+                {
+                    status=(int)response.StatusCode;
+                    if(retry && status is 429 or 503) {meter.Retries++;continue;}
+                    await Relay(ctx,response,route,watch,meter,idle);
+                    return;
+                }
             }
-            finally { ArrayPool<byte>.Shared.Return(bytes, true); }
         }
-        catch (Exception e) when (e is OperationCanceledException or IOException or HttpRequestException)
+        catch(Exception ex) when(ex is OperationCanceledException or IOException or HttpRequestException)
         {
-            status = ctx.RequestAborted.IsCancellationRequested ? 499 : ct.IsCancellationRequested ? 504 : 502;
-            if (ctx.Response.HasStarted || status == 499) ctx.Abort();
-            else await WebError.Send(ctx, status, status == 504 ? "Upstream timed out." : "Upstream unavailable.");
+            status=ctx.RequestAborted.IsCancellationRequested ? 499 : ex is OperationCanceledException ? 504 : 502;
+            if(ctx.Response.HasStarted || status==499) ctx.Abort();
+            else await WebError.Send(ctx,status,status==504?"Upstream timed out.":"Upstream unavailable.");
         }
         finally
         {
-            using var db = new Store(path);
-            db.Record(caller, name, route, status, watch.ElapsedMilliseconds, meter);
+            using var db=new Store(path);
+            db.Record(caller,name,route,status,watch.ElapsedMilliseconds,meter);
         }
+    }
+
+    static HttpRequestMessage Prepare(HttpContext ctx,Destination route,string protocol,string endpoint,MemoryStream original,JsonElement root)
+    {
+        string suffix=ctx.Request.Query.ContainsKey("beta")?"?beta="+Uri.EscapeDataString(ctx.Request.Query["beta"].ToString()):"";
+        var request=new HttpRequestMessage(HttpMethod.Post,route.BaseUrl+endpoint+suffix);
+        if(protocol=="messages")
+        {
+            if(route.Secret!="") request.Headers.Add("x-api-key",route.Secret);
+            request.Headers.TryAddWithoutValidation("anthropic-version",ctx.Request.Headers["anthropic-version"].FirstOrDefault()??"2023-06-01");
+        }
+        else if(route.Secret!="") request.Headers.Authorization=new AuthenticationHeaderValue("Bearer",route.Secret);
+        foreach(string key in new[]{"anthropic-beta","openai-beta","accept"})
+            if(ctx.Request.Headers.TryGetValue(key,out var value)) request.Headers.TryAddWithoutValidation(key,value.ToArray());
+
+        if(root.GetProperty("model").GetString()==route.Upstream)
+            request.Content=new ByteArrayContent(original.GetBuffer(),0,(int)original.Length);
+        else
+        {
+            using var payload=new MemoryStream();
+            using(var json=new Utf8JsonWriter(payload))
+            {
+                json.WriteStartObject();
+                foreach(var prop in root.EnumerateObject())
+                    if(prop.NameEquals("model")) json.WriteString("model",route.Upstream);
+                    else prop.WriteTo(json);
+                json.WriteEndObject();
+            }
+            request.Content=new ByteArrayContent(payload.GetBuffer(),0,(int)payload.Length);
+        }
+        request.Content.Headers.ContentType=new MediaTypeHeaderValue("application/json");
+        return request;
+    }
+
+    static async Task Relay(HttpContext ctx,HttpResponseMessage response,Destination route,Stopwatch watch,Meter meter,CancellationTokenSource idle)
+    {
+        var ct=idle.Token;
+        ctx.Response.StatusCode=(int)response.StatusCode;
+        ctx.Response.ContentType=response.Content.Headers.ContentType?.ToString()??"application/octet-stream";
+        ctx.Response.Headers["Content-Security-Policy"]="default-src 'none'; sandbox";
+        if(response.Headers.RetryAfter!=null) ctx.Response.Headers.RetryAfter=response.Headers.RetryAfter.ToString();
+        if(response.Content.Headers.ContentEncoding.Count>0) ctx.Response.Headers.ContentEncoding=string.Join(", ",response.Content.Headers.ContentEncoding);
+        meter.Stream=response.Content.Headers.ContentType?.MediaType=="text/event-stream";
+        if(meter.Stream) ctx.Response.Headers["X-Accel-Buffering"]="no";
+        using var source=await response.Content.ReadAsStreamAsync(ct);
+        using var observer=new UsageObserver(meter.Stream,watch,meter);
+        byte[] bytes=ArrayPool<byte>.Shared.Rent(32768);
+        try
+        {
+            int n;
+            while((n=await source.ReadAsync(bytes,ct))>0)
+            {
+                idle.CancelAfter(TimeSpan.FromSeconds(route.Timeout));
+                if(response.IsSuccessStatusCode) observer.Append(bytes.AsSpan(0,n));
+                await ctx.Response.Body.WriteAsync(bytes.AsMemory(0,n),ct);
+                if(meter.Stream) await ctx.Response.Body.FlushAsync(ct);
+            }
+            observer.Finish();
+        }
+        finally {ArrayPool<byte>.Shared.Return(bytes,true);}
     }
 }
 
@@ -130,10 +185,21 @@ sealed class UsageObserver(bool streaming, Stopwatch clock, Meter meter) : IDisp
             using var doc = JsonDocument.Parse(data);
             var obj = doc.RootElement;
             if (obj.ValueKind != JsonValueKind.Object) return;
-            if (obj.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
+            string? type=obj.TryGetProperty("type",out var kind) && kind.ValueKind==JsonValueKind.String ? kind.GetString() : null;
+            if(streaming && type is "response.output_text.delta" or "response.function_call_arguments.delta" or "response.reasoning_summary_text.delta" or "content_block_delta")
+                meter.Ttft ??= clock.ElapsedMilliseconds;
+            var body=obj;
+            if(obj.TryGetProperty("response",out var resp) && resp.ValueKind==JsonValueKind.Object) body=resp;
+            if(obj.TryGetProperty("message",out var msg) && msg.ValueKind==JsonValueKind.Object) body=msg;
+            if(meter.Protocol=="count") { meter.Input=Tokens(body,"input_tokens");meter.Output=0; }
+            if (body.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object)
             {
-                meter.Input = Tokens(usage, "prompt_tokens");
-                meter.Output = Tokens(usage, "completion_tokens");
+                meter.Input = Tokens(usage,"prompt_tokens")??Tokens(usage,"input_tokens")??meter.Input;
+                meter.Output = Tokens(usage,"completion_tokens")??Tokens(usage,"output_tokens")??meter.Output;
+                meter.Cached=Tokens(usage,"cache_read_input_tokens")??Tokens(usage,"prompt_cache_hit_tokens")??meter.Cached;
+                meter.Written=Tokens(usage,"cache_creation_input_tokens")??meter.Written;
+                if((usage.TryGetProperty("prompt_tokens_details",out var details)||usage.TryGetProperty("input_tokens_details",out details)) && details.ValueKind==JsonValueKind.Object)
+                    meter.Cached=Tokens(details,"cached_tokens")??meter.Cached;
             }
             if (streaming && meter.Ttft == null && obj.TryGetProperty("choices", out var choices) && choices.ValueKind == JsonValueKind.Array)
                 foreach (var choice in choices.EnumerateArray())
