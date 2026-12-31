@@ -102,7 +102,15 @@ def verify(g,ws,http):
     assert len(monitor()['probes'])==4
     assert json.loads(cli('stats'))['samples']>=1
     entry=json.loads(cli('logs','usage'))[0]
-    assert json.loads(cli('logs',entry['request']))==g.call('/api/attempts/'+entry['request'],g.admin)
+    # The API includes in-memory attempts. A separate CLI sees only committed journal batches.
+    attempts=g.call('/api/attempts/'+entry['request'],g.admin)
+    assert attempts and attempts[0]['status']==200
+    deadline=time.monotonic()+5
+    while True:
+        persisted=json.loads(cli('logs',entry['request']))
+        if persisted or time.monotonic()>=deadline: break
+        time.sleep(.05)
+    assert persisted==attempts,(persisted,attempts)
     assert not g.call('/api/overview?model=Unknown',g.admin)['logs']
     backup=g.root/'backup'
     cli('db','snapshot',str(backup))
