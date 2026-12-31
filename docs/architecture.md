@@ -1,27 +1,31 @@
-# Architecture decisions
+# Gateway and Playground
 
-## Scope
+ASP.NET Core Minimal APIs run under .NET 10 NativeAOT. Wire types use System.Text.Json source generation. Microsoft.Data.Sqlite.Core executes parameterized SQL over Sdcb.SQLite.Static 3.55.0 in published builds. Vite assets are embedded resources by default. Gateway and Playground migrations are independent.
 
-The gateway owns authentication, model routing, streaming and usage accounting. The Playground is a first-party client. A provider is not a required entity. A logical model can bind to multiple channels, and each channel can serve multiple models. Protocol support belongs to the channel. The only implemented protocol in Step 0 is OpenAI Chat Completions.
+## Identity
 
-## HTTP
+The first owner can use a setup secret until they set a password. Passwords use salted PBKDF2-SHA256 (600,000 iterations). Sessions last seven days, use HttpOnly SameSite=Strict cookies and are revoked on password change. Cookie writes and login require JSON and `X-Chats: 1`. Login is limited to 20 attempts per minute per connection IP. Behind a reverse proxy callers may share a limit.
 
-ASP.NET Core Minimal API on .NET 10 with explicit request delegates and source-generated JSON contracts. The web API and client API have separate keys. A client key is stored as a SHA-256 digest of an independently generated 192-bit random value. The administrator key is supplied by the environment or a local file. Administrative access is trusted to choose upstream URLs. The overview projects an allowlist and does not include the upstream secret or client key digests.
+Client keys are random 192-bit secrets stored as digests with a display prefix. They authorize inference only. Enabled users see their own keys, history and receipts. Administrators manage trusted destinations and prices. Management responses omit upstream credentials. The server keeps upstream secrets in retrievable form in the gateway database.
 
-The proxy parses the input JSON and writes the selected upstream model name. Unknown JSON fields survive, but whitespace and encoding can change. It constructs new upstream headers and credentials. Redirects and automatic cookies are disabled. The upstream status, content type, Retry-After and body are propagated. No retry is attempted once a channel is selected. The cancellation token links the client disconnect and a 30-minute total deadline.
+## Request path
 
-Responses are copied incrementally. A bounded observer reads the JSON object or each OpenAI-style SSE data line. Multi-line SSE events are outside the observer contract. The 1 MiB cap applies to observation, not forwarding. For streams TTFT measures the first content, reasoning or tool delta. For non-streaming requests it approximates time to the first response byte. Unknown token counts remain null. Neither message bodies nor complete upstream responses are usage log fields.
+| Resource | Behavior |
+|---|---|
+| GET /v1/models | Enabled, authorized, routable model names with supported protocols |
+| POST /v1/chat/completions | Chat JSON or SSE |
+| POST /v1/responses | Responses JSON or SSE |
+| POST /v1/messages | Messages JSON or SSE, upstream x-api-key and anthropic-version |
+| POST /v1/messages/count_tokens | Messages route, no charge |
 
-## SQLite
+The public model selects enabled bindings. Bindings inherit or narrow channel protocols. Priority sorts descending and weight randomizes ties. The proxy buffers at most 16 MiB of request data. It forwards the original bytes when model names match and rewrites the top-level model otherwise. Unknown fields survive. Only selected headers and the beta query parameter pass through. Redirects are disabled.
 
-A local file with foreign keys, WAL, a five-second busy timeout and a schema version table. New migrations run under a write transaction. Unknown nonempty databases are rejected. Keep WAL on local storage. Same-host blue/green upgrades require migrations readable by both binaries. Never mount this file across machines.
+A channel can opt into one fallback before response commitment for refused connections, host-not-found, 429 or 503. After three consecutive failures a retry-enabled channel with a recent 429 or 5xx moves behind healthy candidates for 15 seconds. The idle deadline defaults to 120 seconds, with a 30 minute total budget. Client cancellation propagates. There is no replay after streaming starts.
 
-Accounts contain their current balance. Credits and debits append a ledger entry with the resulting balance. The usage record, any debit and the UTC hourly aggregate commit together. Rows use integer milliseconds, UTC Unix seconds and integer micro-USD. Price snapshots are taken when routing the request. A normal dashboard query fetches up to 24 hourly rows, 50 requests and 50 ledger entries alongside configuration. Full reconciliation is a deliberate CLI operation.
+The proxy relays upstream status, body, media type and Retry-After. Each inference receives an X-Request-Id. A bounded observer parses up to 1 MiB per SSE event or non-stream response. It never reserializes output. TTFT uses observed content deltas for streams and first body bytes for JSON. See [settlement](operations.md).
 
-The alpha does not reserve budget. Delivery and final settlement are separate operations. A crash between them can leave an upstream call unaccounted for. No cache-specific pricing, tiering or replay protection for administrative adjustments yet.
+## Playground
 
-## Distribution
+React sends native inference requests using the current session. The separate `/api/conversations` API stores user-scoped conversations, ordered message parts, parent IDs, settings and a selected head in playground.db. Completed messages are immutable. Streaming drafts are checkpointed approximately every two seconds as chunks arrive. Regeneration creates siblings. Only the current path of completed messages enters the next request. Selecting a conversation fetches its tree again. Simultaneous edits can move the selected head, with the last write winning.
 
-The two modes use identical Vite output. The default executable loads a sibling wwwroot folder. EmbedFrontend includes Vite output as assembly resources. AOT needs no managed runtime on the host. SQLite remains an OS dependency. Hashed assets are immutable for a year. HTML is revalidated. API paths never fall through to the SPA.
-
-The single-container build has separate frontend, .NET build and Linux runtime stages. Publish workflows only produce CI artifacts. They do not touch deployments, releases, DNS or the v1 branch.
+The browser renders text, GFM and selected highlighted code languages. Inspect keeps the first 262,144 response characters in memory. History and usage logs have separate lifetimes. The request ID links a message to a receipt. Deleting a conversation leaves accounting intact.

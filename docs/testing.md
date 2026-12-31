@@ -1,0 +1,24 @@
+# Release checks
+
+Run from the root with an isolated loopback listener and ephemeral data. All test upstreams are local. Build on each target OS with Node 24, .NET 10 SDK, a native toolchain and Python 3.12.
+
+~~~sh
+dotnet eng/Build.cs publish linux-x64
+dotnet eng/Build.cs test linux-x64
+python -m pip install playwright
+python -m playwright install chromium
+python tests/browser.py artifacts/linux-x64/chats
+dotnet publish src/Chats -c Release -r linux-x64 -p:BuildFrontend=false -p:EmbedFrontend=false -o artifacts/external
+python tests/smoke.py artifacts/external/chats --external
+~~~
+
+| Suite | Evidence |
+|---|---|
+| smoke.py | Standalone copied executable, asset routing, API keys, model alias, JSON and byte-exact fragmented SSE, early flush, cancellation, errors, 24 requests with eight workers, backup and restart |
+| gateway.py | Native usage formats, multiline events, cache pricing, protocol grants, fallback, contested funds, missing usage, manual settlement, shadow and enforced limits, two-user fairness, 48 streamed requests with eight workers |
+| history.py | Bootstrap retirement, session revocation, ordinary user permissions, cross-account isolation, two sessions, immutable replies, branch selection, online backup and clean restore, checksum rejection |
+| recovery.py | v2 PoC schema and filename, daily backfill, simulated stale reservation and synthetic recovery row |
+| browser.py | Chromium setup, response rendering, fee, regenerate, fork, branch navigation and reload, Chinese and English, mobile layout, regular user |
+| container job | Linux x64 image startup, health, embedded UI and doctor |
+
+The v2 workflow builds and tests both asset modes on Windows x64, Linux x64/arm64 and macOS arm64. Chromium runs on Linux x64. The publish log records executable, ZIP and web asset bytes. Smoke prints elapsed time from process launch to listener and health. Runner timing is diagnostic only. These bounded fixtures do not establish sustained production capacity, upstream compatibility, or financial correctness against real invoices.
