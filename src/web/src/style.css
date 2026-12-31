@@ -1070,6 +1070,35 @@ label.check {
   grid-template-columns: minmax(0, 1fr);
   gap: 18px;
 }
+.monitor fieldset {
+  min-width: 0;
+}
+.monitor fieldset .row,
+form.row.padded {
+  flex-wrap: wrap;
+  align-items: end;
+}
+form.row.padded label {
+  flex: 1 1 135px;
+  min-width: 0;
+  margin: 0;
+}
+.pool-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(116px, 100%), 1fr));
+  gap: 14px;
+  align-items: end;
+}
+.pool-fields label {
+  min-width: 0;
+  margin: 0;
+}
+.pool-fields label:first-child {
+  grid-column: 1 / -1;
+}
+.monitor form .pool-fields input[type='number'] {
+  width: 100%;
+}
 .monitor form {
   flex-wrap: wrap;
   align-items: end;

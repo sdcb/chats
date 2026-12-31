@@ -566,7 +566,7 @@ export function Editor({
                   ...(r === 'bindings' ? { input: t('输入', 'Input'), output: t('输出', 'Output') } : {}),
                   read: t('缓存读', 'Cache read'),
                   write: t('缓存写', 'Cache write'),
-                  fee: t('每次费用', 'USD per call'),
+                  fee: t('每次费用', 'Fee per call'),
                   hold: t('预扣', 'Hold'),
                   expenseInput: t('输入成本', 'Input cost'),
                   expenseOutput: t('输出成本', 'Output cost'),

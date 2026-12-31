@@ -138,7 +138,7 @@ export function Operations({
             void send('pools', p)
           }}
         >
-          <div className="row">
+          <div className="pool-fields">
             <label>
               {t('池名称（同名覆盖）', 'Pool name (upsert)')}
               <input
@@ -162,7 +162,6 @@ export function Operations({
               <label key={k}>
                 {fields[k]}
                 <input
-                  style={{ width: 95 }}
                   type="number"
                   min={k === 'target' || k === 'limit' ? 1 : 0}
                   required
