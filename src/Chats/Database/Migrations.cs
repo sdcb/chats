@@ -3,10 +3,11 @@ namespace Chats;
 sealed partial class Store
 {
     public const int Schema = 3;
-    public static string Playground(string path) => Path.Combine(Path.GetDirectoryName(path)!, "playground.db");
+    public static string Playground(string path) => Path.Combine(Path.GetDirectoryName(path)!, "chats.db");
     public static void Initialize(string path)
     {
         Operations.EnsureFolder(Path.GetDirectoryName(path)!);
+        DatabaseFiles.Resolve(Path.GetDirectoryName(path)!, upgrade: true);
         using var gateway = new Store(path);
         gateway.Migrate(false);
         using var play = new Store(Playground(path));

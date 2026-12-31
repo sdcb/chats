@@ -96,7 +96,7 @@ def main():
             b.call('overview',status=401)
             admin.call('manage/users',dict(id=user,name='Client',enabled=True,password='new-password-456'))
             cli('db','backup','gw.db')
-            cli('db','backup','play.db','--playground')
+            cli('db','backup','play.db','--chats')
             cli('db','backup','play.db','--playground',ok=False)
             assert json.loads(cli('db','integrity-check','--json'))==['ok']
             assert json.loads(cli('db','status','--json'))['sqlite']=='3.55.0'
@@ -120,7 +120,8 @@ def main():
             assert fresh.call(path)['conversation']['head']==first['id']
         with contextlib.closing(sqlite3.connect(root/'play.db')) as db:
             assert db.execute('select count(*) from messages').fetchone()==(3,)
-        with contextlib.closing(sqlite3.connect(root/'data'/'playground.db')) as db:
+        assert (data/'chats.db').exists() and not (data/'playground.db').exists()
+        with contextlib.closing(sqlite3.connect(root/'data'/'chats.db')) as db:
             db.execute("update schema_migrations set checksum='invalid'")
             db.commit()
         cli('db','migrate',ok=False)

@@ -19,7 +19,7 @@ docker build -t chats:v2 .
 docker run --rm -p 127.0.0.1:5000:5000 -v chats-data:/data chats:v2
 ~~~
 
-`GET /health` checks the gateway schema and reports version and embedded mode. Check upstream availability separately. Console logging uses JSON for application events. No prompt or response capture is required for accounting.
+`GET /health` checks the gateway schema and reports version and embedded mode. Check upstream availability separately. The server defaults to a readable startup summary and timestamped text logs. Use `chats serve --log-format json`, `CHATS_LOG_FORMAT=json` or `{"logFormat":"json"}` in `chats.json` for structured console output. Precedence is command line, environment, file, then the default `text`. Redirected text output does not use terminal colors. Maintenance commands retain their existing output formats. No prompt or response capture is required for accounting.
 
 ## Scheduling and telemetry
 
@@ -47,16 +47,16 @@ Review pending and missingUsage separately even if healthy is true. Reconciliati
 
 ## Storage, backup and rollback
 
-`gateway.db` holds identity, routing, accounting and operations. `playground.db` holds conversations and messages. An existing v2 PoC `chats.db` takes precedence over gateway.db. Do not mix files from different installations. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. Never edit an applied migration.
+`gateway.db` holds identity, routing, accounting and operations. `chats.db` holds conversations and messages. Stop the previous service and back up the matching databases before upgrading. On startup or `chats db migrate`, the schema identifies an early PoC gateway named `chats.db`. It moves to `gateway.db` first. Earlier `playground.db` files then move to `chats.db`. SQLite checkpoints WAL before moving each file. Each move refuses to overwrite another database. If both names contain candidates for the same role, check the backups and restore the intended pair to an empty directory. Do not start the older binary against the renamed files. Do not mix files from different installations. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. Never edit an applied migration.
 
 ~~~sh
 chats db status
 chats db schema
 chats db integrity-check
 chats db backup gateway-snapshot.db
-chats db backup history-snapshot.db --playground
+chats db backup history-snapshot.db --chats
 ~~~
 
-Status, schema and integrity-check target the gateway. The backup command uses SQLite online backup, validates a temporary copy and refuses to overwrite a destination. Each database has its own snapshot time. Quiesce writes for a coordinated pair. Keep the setup key separately if still active.
+The history backup flag `--chats` also accepts the earlier alias `--playground`. Status, schema and integrity-check target the gateway. The backup command uses SQLite online backup, validates a temporary copy and refuses to overwrite a destination. Each database has its own snapshot time. Quiesce writes for a coordinated pair. Keep the setup key separately if still active.
 
-Before an upgrade, preserve both snapshots and the old executable. Restore into a new empty directory with the service stopped. Rename the pair to gateway.db and playground.db. Never copy live WAL sidecars into a restore. Set CHATS_DATA, run `chats db migrate` followed by `chats doctor`, then verify login, a known conversation, ledger and pending items before switching traffic. To roll back, start the previous binary with its matching pre-upgrade snapshots. Account for any intervening writes. No automatic downgrade is provided.
+Before an upgrade, preserve both snapshots and the old executable. Restore into a new empty directory with the service stopped. Rename the pair to gateway.db and chats.db. Never copy live WAL sidecars into a restore. Set CHATS_DATA, run `chats db migrate` followed by `chats doctor`, then verify login, a known conversation, ledger and pending items before switching traffic. To roll back, start the previous binary with its matching pre-upgrade snapshots. Account for any intervening writes. No automatic downgrade is provided.

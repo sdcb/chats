@@ -18,6 +18,7 @@ python tests/smoke.py artifacts/external/chats --external
 | smoke.py | Standalone copied executable, asset routing, API keys, model alias, JSON and byte-exact fragmented SSE, early flush, cancellation, errors, 24 requests with eight workers, backup and restart |
 | gateway.py | Native usage formats, multiline events, cache pricing, protocol grants, fallback, contested funds, missing usage, manual settlement, shadow and enforced limits, two-user fairness, 48 streamed requests with eight workers |
 | history.py | Bootstrap retirement, session revocation, ordinary user permissions, cross-account isolation, two sessions, immutable replies, branch selection, online backup and clean restore, checksum rejection |
+| startup.py | Text and JSON startup, configuration precedence, legacy file layouts, committed WAL and name collisions |
 | recovery.py | v2 PoC schema and filename, daily backfill, simulated stale reservation and synthetic recovery row |
 | browser.py | Chromium setup, response rendering, fee, regenerate, fork, branch navigation and reload, Chinese and English, mobile layout, regular user |
 | eng/load.py (optional) | Eight accounts, 320 mixed JSON/SSE calls at each of 8, 16 and 32 clients, end-to-end latency percentiles and final ledger check |

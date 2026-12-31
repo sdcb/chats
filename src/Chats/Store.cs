@@ -18,7 +18,7 @@ sealed partial class Store : IDisposable
 
     public Store(string path)
     {
-        writer = Path.GetFileName(path) == "playground.db" ? HistoryWriter : GatewayWriter;
+        writer = Path.GetFileName(path) == "chats.db" ? HistoryWriter : GatewayWriter;
         db = new(new SqliteConnectionStringBuilder { DataSource = path, ForeignKeys = true, DefaultTimeout = 5 }.ToString());
         db.Open();
         using var timeout = Command("PRAGMA busy_timeout=5000;");

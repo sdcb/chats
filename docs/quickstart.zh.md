@@ -2,6 +2,8 @@
 
 从 [v2 CI](https://github.com/sdcb/chats/actions/workflows/v2.yml?query=branch%3Av2) 下载对应系统和架构的 ZIP。解压后只需运行 chats 或 chats.exe。发布版已静态链接 SQLite，内嵌中英文前端。请为 v2 单独准备数据目录，勿指向 1.x 数据库。
 
+默认输出可读的启动信息和文本日志。可用 `chats serve --log-format json`、环境变量 `CHATS_LOG_FORMAT=json` 或工作目录的 `chats.json` 中的 `{"logFormat":"json"}` 切换为 JSON。命令行优先于环境变量，环境变量优先于文件。改为 `text` 即可恢复文本输出。
+
 ## 从零发出第一条请求
 
 1. 执行 `chats serve`，浏览器打开 http://127.0.0.1:5000。首次以 Admin 和 `data/admin.key` 中的随机密钥登录，在“我的账户”设定至少 12 个字符的密码。旧会话和初始化密钥随即失效，使用新密码重新登录。
@@ -18,9 +20,9 @@
 chats doctor
 chats billing pending
 chats db backup gateway-copy.db
-chats db backup playground-copy.db --playground
+chats db backup playground-copy.db --chats
 ~~~
 
-两个备份分别一致。要求同一时间点时先暂停写入。恢复时停服务，在新的空目录中将同一实例的两份备份分别放为 `gateway.db` 和 `playground.db`，设置 `CHATS_DATA` 后执行 `chats db migrate` 和 `chats doctor`。确认账号、对话及余额后再接入。旧版 v2 PoC 的 `chats.db` 支持就地升级，升级前保留可回退快照。
+两个备份分别一致。要求同一时间点时先暂停写入。恢复时停服务，在新的空目录中将同一实例的两份备份分别放为 `gateway.db` 和 `chats.db`，设置 `CHATS_DATA` 后执行 `chats db migrate` 和 `chats doctor`。确认账号、对话及余额后再接入。从旧版 v2 升级前先停服务，保留同一实例的两份备份。启动或执行 `chats db migrate` 时，会根据表结构识别旧 PoC 的网关库 `chats.db` 并改名为 `gateway.db`，再将原对话库 `playground.db` 改为 `chats.db`。遇到重名冲突会停止，避免覆盖数据。旧的备份参数 `--playground` 仍可使用。回退请用升级前的备份。
 
 这是单实例 Alpha。数据库中含上游凭据与对话明文，请限制数据目录和备份的访问权限。外部部署需 HTTPS，反代应禁用流式缓冲。详见[运维手册](operations.md)和[测试说明](testing.md)。

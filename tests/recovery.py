@@ -25,8 +25,10 @@ with tempfile.TemporaryDirectory() as tmp:
         """)
     with app.run() as g:
         assert g.overview()['users'][1]['name']=='Existing'
-        assert not (folder/'gateway.db').exists()
-    with contextlib.closing(sqlite3.connect(legacy)) as db:
+        assert (folder/'gateway.db').exists()
+    with contextlib.closing(sqlite3.connect(folder/'chats.db')) as db:
+        assert db.execute('select count(*) from conversations').fetchone()==(0,)
+    with contextlib.closing(sqlite3.connect(folder/'gateway.db')) as db:
         assert db.execute('select requests from daily').fetchone()==(2,)
         db.execute("""INSERT INTO requests(request,user_id,created,protocol,state,reserved,pricing,model,channel)
                       VALUES('lost',2,0,'chat','active',50,'{}','model','channel')""")

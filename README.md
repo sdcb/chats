@@ -14,6 +14,8 @@ Download the matching ZIP from a successful [v2 CI run](https://github.com/sdcb/
 chats serve --urls http://127.0.0.1:5000
 ~~~
 
+Server logs default to text. Use `chats serve --log-format json` for structured logs. When upgrading an earlier v2 installation, [back up both databases](docs/operations.md#storage-backup-and-rollback) before the automatic rename to `gateway.db` and `chats.db`.
+
 1. Open http://127.0.0.1:5000 and sign in as `Admin` with the value from `./data/admin.key`. Set a password under **My account**. This retires the setup key. Sign in again.
 2. Add a trusted **channel**. Include the version prefix in its base URL, such as `https://api.openai.com/v1`. Select the native protocols the upstream supports.
 3. Add a public **model**, for example `coding`. Bind it to the channel with the upstream model ID. An empty user allowlist permits every enabled account.

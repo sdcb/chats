@@ -11,6 +11,11 @@ static class Operations
         try
         {
             if (args.LastOrDefault() == "--json") args = args[..^1];
+            var files = args is ["db", "migrate"] or ["--version"] or ["--help"] or ["-h"]
+                ? new DatabaseFiles(path, Store.Playground(path))
+                : DatabaseFiles.Resolve(Path.GetDirectoryName(path)!);
+            path = files.Gateway;
+            if (args is ["billing", ..] && !File.Exists(path)) throw new InvalidDataException("Missing gateway database.");
             switch (args)
             {
                 case ["--version"]:
@@ -18,10 +23,10 @@ static class Operations
                     break;
                 case ["-h"] or ["--help"]:
                     Console.WriteLine("""
-                        chats [serve] [--urls http://127.0.0.1:5000]
+                        chats [serve] [--urls http://127.0.0.1:5000] [--log-format text|json]
                         chats doctor
                         chats db migrate
-                        chats db backup <new-file.db> [--playground]
+                        chats db backup <new-file.db> [--chats]
                         chats db status | schema | integrity-check
                         chats billing reconcile | pending | settle <request> <microUSD>
                         Use CHATS_DATA to choose the data directory (default ./data).
@@ -59,8 +64,9 @@ static class Operations
                         if (!result.Healthy) Environment.ExitCode = 1;
                     }
                     break;
-                case ["db", "backup", var play, "--playground"]:
-                    Backup(Store.Playground(path), Path.GetFullPath(play), true);
+                case ["db", "backup", var play, "--chats" or "--playground"]:
+                    if (files.History == files.Gateway) throw new InvalidDataException("No separate history database.");
+                    Backup(files.History, Path.GetFullPath(play), true);
                     break;
                 case ["db", "backup", var destination]:
                     Backup(path, Path.GetFullPath(destination));

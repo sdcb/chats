@@ -26,6 +26,6 @@ The proxy relays upstream status, body, media type and Retry-After. Each inferen
 
 ## Playground
 
-React sends native inference requests using the current session. The separate `/api/conversations` API stores user-scoped conversations, ordered message parts, parent IDs, settings and a selected head in playground.db. Completed messages are immutable. Streaming drafts are checkpointed approximately every two seconds as chunks arrive. Regeneration creates siblings. Only the current path of completed messages enters the next request. Selecting a conversation fetches its tree again. Simultaneous edits can move the selected head, with the last write winning.
+React sends native inference requests using the current session. The separate `/api/conversations` API stores user-scoped conversations, ordered message parts, parent IDs, settings and a selected head in chats.db. Completed messages are immutable. Streaming drafts are checkpointed approximately every two seconds as chunks arrive. Regeneration creates siblings. Only the current path of completed messages enters the next request. Selecting a conversation fetches its tree again. Simultaneous edits can move the selected head, with the last write winning.
 
 The browser renders text, GFM and selected highlighted code languages. Inspect keeps the first 262,144 response characters in memory. History and usage logs have separate lifetimes. The request ID links a message to a receipt. Deleting a conversation leaves accounting intact.

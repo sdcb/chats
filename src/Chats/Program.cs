@@ -1,9 +1,11 @@
 using Chats;
+using SQLitePCL;
 using Microsoft.Data.Sqlite;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+var startup = System.Diagnostics.Stopwatch.StartNew();
 #if STATIC_SQLITE
 SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
 #else
@@ -17,19 +19,36 @@ SQLitePCL.raw.SetProvider(OperatingSystem.IsWindows()
     ? new SQLitePCL.SQLite3Provider_winsqlite3() : new SQLitePCL.SQLite3Provider_sqlite3());
 #endif
 var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true)
-    .AddEnvironmentVariables("CHATS_").AddCommandLine(args).Build();
+    .AddEnvironmentVariables("CHATS_")
+    .AddCommandLine(args, new Dictionary<string, string> { ["--log-format"] = "log_format" }).Build();
 string folder = Path.GetFullPath(config["data"] ?? "data");
-string legacy = Path.Combine(folder, "chats.db");
-string path = File.Exists(legacy) ? legacy : Path.Combine(folder, "gateway.db");
+string path = Path.Combine(folder, "gateway.db");
 if (args is ["serve", ..]) args = args[1..];
-else if (args.Length > 0 && args[0] != "--urls" && !args[0].StartsWith("--urls=", StringComparison.Ordinal))
+else if (args.Length > 0 && args[0].Split('=')[0] is not ("--urls" or "--log-format" or "--data"))
 {
     Operations.Run(args, path);
     return;
 }
+var format = (config["log_format"] ?? config["logFormat"] ?? "text").ToLowerInvariant();
+if (format is not ("text" or "json"))
+{
+    Console.Error.WriteLine("Use --log-format text or json.");
+    Environment.ExitCode = 2;
+    return;
+}
 Operations.EnsureFolder(folder);
 var builder = WebApplication.CreateSlimBuilder(args);
-builder.Logging.ClearProviders().AddJsonConsole();
+builder.Logging.ClearProviders();
+if (format == "json") builder.Logging.AddJsonConsole();
+else builder.Logging.AddSimpleConsole(options =>
+{
+    options.SingleLine = true;
+    options.TimestampFormat = "HH:mm:ss ";
+    options.ColorBehavior = Console.IsOutputRedirected
+        ? Microsoft.Extensions.Logging.Console.LoggerColorBehavior.Disabled
+        : Microsoft.Extensions.Logging.Console.LoggerColorBehavior.Default;
+});
+builder.Logging.AddFilter("Microsoft.Hosting.Lifetime", LogLevel.Warning);
 if (config["urls"] is string urls) builder.WebHost.UseUrls(urls);
 builder.WebHost.ConfigureKestrel(options =>
 {
@@ -43,6 +62,7 @@ var app = builder.Build();
 
 Store.Initialize(path);
 
+string? setupFile = null;
 var admin = Environment.GetEnvironmentVariable("CHATS_ADMIN_KEY");
 if (admin is null)
 {
@@ -55,7 +75,8 @@ if (admin is null)
         file.Write(Store.NewKey());
     }
     admin = File.ReadAllText(keyFile).Trim();
-    Console.WriteLine($"Admin key file: {keyFile}");
+    using var db = new Store(path);
+    if (db.Bootstrap()) setupFile = keyFile;
 }
 if (admin.Length < 24 || admin.Any(char.IsWhiteSpace)) throw new InvalidOperationException("CHATS_ADMIN_KEY must be at least 24 characters without whitespace.");
 byte[] adminDigest = Convert.FromHexString(Store.Hash(admin));
@@ -160,6 +181,35 @@ foreach (string endpoint in new[] { "chat/completions", "responses", "messages",
         await Proxy.Forward(ctx, caller, path, client);
     }));
 app.MapFallback("/{**path}", ui.Serve);
+app.Lifetime.ApplicationStarted.Register(() =>
+{
+    var addresses = string.Join(", ", app.Urls);
+    var runtime = System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported ? ".NET" : "NativeAOT";
+    var frontend = ui.Embedded ? "Embedded" : "External";
+    var sqlite = SQLitePCL.raw.sqlite3_libversion().utf8_to_string();
+    if (format == "text")
+    {
+        Console.WriteLine($"""
+
+              Chats {Operations.Version}
+              AI Gateway & Playground
+
+              Runtime      {runtime} · {RuntimeInformation.RuntimeIdentifier}
+              Database     SQLite {sqlite}
+              Gateway      {path}
+              Chats        {Store.Playground(path)}
+              Frontend     {frontend}
+            """);
+        if (setupFile != null) Console.WriteLine($"  Admin key    {setupFile}");
+        Console.WriteLine($"\n  Now listening on {addresses}\n  Ready in {startup.ElapsedMilliseconds} ms\n");
+        return;
+    }
+    if (setupFile != null) app.Logger.LogInformation("Admin key file: {KeyFile}", setupFile);
+    app.Logger.LogInformation("Chats {Version} | {Runtime} {Platform} | SQLite {SQLite} | Frontend: {Frontend}",
+        Operations.Version, runtime, RuntimeInformation.RuntimeIdentifier, sqlite, frontend);
+    app.Logger.LogInformation("Gateway: {Gateway} | Chats: {Chats}", path, Store.Playground(path));
+    app.Logger.LogInformation("Now listening on {Addresses} | Ready in {ElapsedMs} ms", addresses, startup.ElapsedMilliseconds);
+});
 await app.RunAsync();
 
 static class WebError
