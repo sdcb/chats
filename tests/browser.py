@@ -73,6 +73,18 @@ def verify(page, gateway, mock, screenshots):
         page.locator('nav').get_by_text(name,exact=True).click()
         expect(page.locator('h1')).to_have_text(name)
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), name
+    gateway.change('users',name='BrowserUser',password='example-password',unlimited=True)
+    page.context.clear_cookies()
+    page.goto(gateway.url+'/monitor')
+    page.locator('input[name=name]').fill('BrowserUser')
+    page.locator('input[name=key]').fill('example-password')
+    page.locator('input[name=key]').press('Enter')
+    expect(page.locator('.composer textarea')).to_be_enabled()
+    expect(page.locator('article')).to_have_count(0)
+    page.locator('.composer textarea').fill('Hi')
+    page.locator('.composer textarea').press('Enter')
+    expect(page.locator('article.assistant p')).to_have_text('你好')
+    expect(page.locator('.composer textarea')).to_be_enabled()
     assert not errors,errors
     print('PASS setup wizard, model, key, Playground, logs, pricing, Chinese/English, mobile navigation')
 

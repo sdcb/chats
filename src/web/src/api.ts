@@ -1,9 +1,66 @@
-export type Rates = Partial<Record<'input'|'output'|'read'|'write'|'fee'|'hold'|'expenseInput'|'expenseOutput'|'expenseRead'|'expenseWrite'|'expenseFee',number|null>>
-export type Channel = { protocols:string; timeout:number; retry:boolean; id: number; name: string; baseUrl: string; enabled: boolean; hasSecret: boolean }
-export type Model = { rates?:Rates; context?:number; display?:string; grants?:number[]; id: number; name: string; inputPrice: number; outputPrice: number; enabled: boolean }
-export type Binding = { weight:number; protocols:string; rates?:Rates; modelId: number; channelId: number; upstream: string; priority: number }
-export type Account = { id: number; name: string; enabled: boolean; unlimited: boolean; balance: number; admin:boolean; email?:string }
-export type Key = { id: number; name: string; userId: number; prefix: string; expires?:number; enabled: boolean }
+export type Rates = Partial<
+  Record<
+    | 'input'
+    | 'output'
+    | 'read'
+    | 'write'
+    | 'fee'
+    | 'hold'
+    | 'expenseInput'
+    | 'expenseOutput'
+    | 'expenseRead'
+    | 'expenseWrite'
+    | 'expenseFee',
+    number | null
+  >
+>
+export type Channel = {
+  protocols: string
+  timeout: number
+  retry: boolean
+  id: number
+  name: string
+  baseUrl: string
+  enabled: boolean
+  hasSecret: boolean
+}
+export type Model = {
+  rates?: Rates
+  context?: number
+  display?: string
+  grants?: number[]
+  id: number
+  name: string
+  inputPrice: number
+  outputPrice: number
+  enabled: boolean
+}
+export type Binding = {
+  weight: number
+  protocols: string
+  rates?: Rates
+  modelId: number
+  channelId: number
+  upstream: string
+  priority: number
+}
+export type Account = {
+  id: number
+  name: string
+  enabled: boolean
+  unlimited: boolean
+  balance: number
+  admin: boolean
+  email?: string
+}
+export type Key = {
+  id: number
+  name: string
+  userId: number
+  prefix: string
+  expires?: number
+  enabled: boolean
+}
 export type Hour = {
   hourStart: number
   requests: number
@@ -25,7 +82,12 @@ export type Entry = {
   input: number | null
   output: number | null
   cost: number
-  request:string;protocol:string;cached:number;expense:number;retries:number;state:string
+  request: string
+  protocol: string
+  cached: number
+  expense: number
+  retries: number
+  state: string
   stream: boolean
 }
 export type Movement = {
@@ -37,7 +99,8 @@ export type Movement = {
   usageId: number | null
 }
 export type State = {
-  me: Account & {hasPassword:boolean}
+  available: { id: string; protocols: ('chat' | 'responses' | 'messages')[] }[]
+  me: Account & { hasPassword: boolean }
   channels: Channel[]
   models: Model[]
   bindings: Binding[]
@@ -62,20 +125,16 @@ export const time = (n: number) =>
 export const elapsed = (n: number | null) =>
   n == null ? '—' : n < 1000 ? n + ' ms' : (n / 1000).toFixed(2) + ' s'
 export const num = (n: number | null) => (n == null ? '—' : n.toLocaleString('en'))
-export async function request(
-  path: string,
-  body?: unknown,
-  signal?: AbortSignal,
-  method?:string,
-) {
+export async function request(path: string, body?: unknown, signal?: AbortSignal, method?: string) {
   const response = await fetch(path.startsWith('/') ? path : '/api/' + path, {
-    method: method??(body ? 'POST' : 'GET'),
+    method: method ?? (body ? 'POST' : 'GET'),
     headers: { 'X-Chats': '1', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     signal,
   })
   if (!response.ok) {
-    if (response.status === 401 && !path.startsWith('/') && path !== 'login' && path !== 'logout') window.dispatchEvent(new Event('expired'))
+    if (response.status === 401 && !path.startsWith('/') && path !== 'login' && path !== 'logout')
+      window.dispatchEvent(new Event('expired'))
     let text = await response.text()
     try {
       text = JSON.parse(text).error.message || text
@@ -91,10 +150,5 @@ export async function manage(resource: string, body: unknown): Promise<{ id: num
   return (await request('manage/' + resource, body)).json()
 }
 export function available(s: State) {
-  if(!s.me.admin) return s.models
-  return s.models.filter(
-    (m) =>
-      m.enabled &&
-      s.bindings.some((b) => b.modelId === m.id && s.channels.some((c) => c.id === b.channelId && c.enabled)),
-  )
+  return s.models.filter((m) => s.available.some((item) => item.id === m.name))
 }

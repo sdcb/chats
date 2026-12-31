@@ -10,7 +10,7 @@ static class Operations
     {
         try
         {
-            if (args.LastOrDefault()=="--json") args=args[..^1];
+            if (args.LastOrDefault() == "--json") args = args[..^1];
             switch (args)
             {
                 case ["--version"]:
@@ -33,25 +33,25 @@ static class Operations
                     Console.WriteLine("Schema is current.");
                     break;
                 case ["db", "schema"] or ["db", "integrity-check"]:
-                    using (var source=Open(path,SqliteOpenMode.ReadOnly))
-                    using (var cmd=source.CreateCommand())
+                    using (var source = Open(path, SqliteOpenMode.ReadOnly))
+                    using (var cmd = source.CreateCommand())
                     {
-                        bool schema=args[1]=="schema";
-                        cmd.CommandText=schema ? "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name" : "PRAGMA integrity_check";
-                        using var reader=cmd.ExecuteReader();
-                        var rows=new List<string>();
-                        while(reader.Read()) rows.Add(reader.GetString(0));
+                        bool schema = args[1] == "schema";
+                        cmd.CommandText = schema ? "SELECT sql FROM sqlite_master WHERE sql IS NOT NULL ORDER BY name" : "PRAGMA integrity_check";
+                        using var reader = cmd.ExecuteReader();
+                        var rows = new List<string>();
+                        while (reader.Read()) rows.Add(reader.GetString(0));
                         Console.WriteLine(JsonSerializer.Serialize(rows.ToArray(), Wire.Default.StringArray));
-                        if(!schema && !rows.SequenceEqual(["ok"])) Environment.ExitCode=1;
+                        if (!schema && !rows.SequenceEqual(["ok"])) Environment.ExitCode = 1;
                     }
                     break;
-                case ["billing","pending"]:
-                    using(var db=new Store(path)) Console.WriteLine(JsonSerializer.Serialize(db.PendingRequests(),Wire.Default.PendingArray));
+                case ["billing", "pending"]:
+                    using (var db = new Store(path)) Console.WriteLine(JsonSerializer.Serialize(db.PendingRequests(), Wire.Default.PendingArray));
                     break;
-                case ["billing","settle",var request,var amount] when long.TryParse(amount,out var charge):
-                    using(var db=new Store(path)) db.ResolveCharge(request,charge,0);
+                case ["billing", "settle", var request, var amount] when long.TryParse(amount, out var charge):
+                    using (var db = new Store(path)) db.ResolveCharge(request, charge, 0);
                     break;
-                case ["doctor"] or ["db","status"] or ["billing","reconcile"]:
+                case ["doctor"] or ["db", "status"] or ["billing", "reconcile"]:
                     using (var source = Open(path, SqliteOpenMode.ReadOnly))
                     {
                         var result = Check(source);
@@ -59,8 +59,8 @@ static class Operations
                         if (!result.Healthy) Environment.ExitCode = 1;
                     }
                     break;
-                case ["db","backup",var play,"--playground"]:
-                    Backup(Store.Playground(path),Path.GetFullPath(play),true);
+                case ["db", "backup", var play, "--playground"]:
+                    Backup(Store.Playground(path), Path.GetFullPath(play), true);
                     break;
                 case ["db", "backup", var destination]:
                     Backup(path, Path.GetFullPath(destination));
@@ -92,7 +92,7 @@ static class Operations
         return db;
     }
 
-    static void Backup(string path, string destination,bool play=false)
+    static void Backup(string path, string destination, bool play = false)
     {
         using var source = Open(path, SqliteOpenMode.ReadOnly);
         var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
@@ -107,8 +107,8 @@ static class Operations
                 using var cmd = output.CreateCommand();
                 cmd.CommandText = "PRAGMA journal_mode=DELETE";
                 cmd.ExecuteNonQuery();
-                cmd.CommandText="PRAGMA integrity_check";
-                if ((string?)cmd.ExecuteScalar()!="ok" || (!play && !Check(output).Healthy)) throw new InvalidDataException("Snapshot validation failed.");
+                cmd.CommandText = "PRAGMA integrity_check";
+                if ((string?)cmd.ExecuteScalar() != "ok" || (!play && !Check(output).Healthy)) throw new InvalidDataException("Snapshot validation failed.");
             }
             File.Move(temp, destination, false);
         }
@@ -131,11 +131,11 @@ static class Operations
             """;
         using var r = cmd.ExecuteReader();
         r.Read();
-        return new Report(Version, r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4),r.GetInt64(5),r.GetInt64(6));
+        return new Report(Version, r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6));
     }
 }
 
-record Report(string Version, string Sqlite, long Schema, long BalanceMismatches, long MissingUsage, long ForeignKeyErrors,long Pending,long ChargeMismatches)
+record Report(string Version, string Sqlite, long Schema, long BalanceMismatches, long MissingUsage, long ForeignKeyErrors, long Pending, long ChargeMismatches)
 {
-    public bool Healthy => Schema == Store.Schema && BalanceMismatches == 0 && ForeignKeyErrors == 0 && ChargeMismatches==0;
+    public bool Healthy => Schema == Store.Schema && BalanceMismatches == 0 && ForeignKeyErrors == 0 && ChargeMismatches == 0;
 }

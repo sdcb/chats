@@ -31,10 +31,21 @@ import {
   X,
   Zap,
 } from 'lucide-react'
-import { available, elapsed, manage, money, num, overview, request, time, type State, type Translate } from './api'
+import {
+  available,
+  elapsed,
+  manage,
+  money,
+  num,
+  overview,
+  request,
+  time,
+  type State,
+  type Translate,
+} from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
-import {Monitor} from './monitor'
+import { Monitor } from './monitor'
 import './style.css'
 
 const icons = {
@@ -71,7 +82,7 @@ function Login({
   busy,
 }: {
   t: Translate
-  login: (key: string, before:number, name:string) => void
+  login: (key: string, before: number, name: string) => void
   tools: ReactNode
   error: string
   busy: boolean
@@ -103,14 +114,18 @@ function Login({
         <form
           onSubmit={(e: FormEvent<HTMLFormElement>) => {
             e.preventDefault()
-            const data=new FormData(e.currentTarget); login(String(data.get('key')),0,String(data.get('name')))
+            const data = new FormData(e.currentTarget)
+            login(String(data.get('key')), 0, String(data.get('name')))
           }}
         >
           <div className="icon big">
             <KeyRound size={26} />
           </div>
           <h2>{t('登录控制台', 'Sign in to Chats')}</h2>
-          <label>{t('用户名','Username')}<input name="name" autoComplete="username" defaultValue="Admin" required /></label>
+          <label>
+            {t('用户名', 'Username')}
+            <input name="name" autoComplete="username" defaultValue="Admin" required />
+          </label>
           <label>
             {t('密码或初始化密钥', 'Password or setup key')}
             <span className="field">
@@ -242,7 +257,18 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                 'TTFT',
                 t('耗时', 'Duration'),
                 t('输入 / 输出', 'In / Out'),
-                t('费用', 'Cost'),...(!short?['API','ID',t('缓存','Cached'),'tok/s',t('成本','Expense'),t('重试','Retries'),t('结算','Settlement')]:[]),
+                t('费用', 'Cost'),
+                ...(!short
+                  ? [
+                      'API',
+                      'ID',
+                      t('缓存', 'Cached'),
+                      'tok/s',
+                      t('成本', 'Expense'),
+                      t('重试', 'Retries'),
+                      t('结算', 'Settlement'),
+                    ]
+                  : []),
               ].map((c) => (
                 <th key={c}>{c}</th>
               ))}
@@ -267,9 +293,23 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                   {num(l.input)} / {num(l.output)}
                 </td>
                 <td>{money(l.cost)}</td>
-                {!short&&<><td>{l.protocol}</td><td><code>{l.request}</code></td><td>{l.cached}</td>
-                <td>{l.output && l.durationMs>(l.ttftMs??0)?(l.output*1000/(l.durationMs-(l.ttftMs??0))).toFixed(1):'—'}</td>
-                <td>{money(l.expense)}</td><td>{l.retries}</td><td>{l.state}</td></>}
+                {!short && (
+                  <>
+                    <td>{l.protocol}</td>
+                    <td>
+                      <code>{l.request}</code>
+                    </td>
+                    <td>{l.cached}</td>
+                    <td>
+                      {l.output && l.durationMs > (l.ttftMs ?? 0)
+                        ? ((l.output * 1000) / (l.durationMs - (l.ttftMs ?? 0))).toFixed(1)
+                        : '—'}
+                    </td>
+                    <td>{money(l.expense)}</td>
+                    <td>{l.retries}</td>
+                    <td>{l.state}</td>
+                  </>
+                )}
               </tr>
             ))}
           </tbody>
@@ -310,14 +350,17 @@ function App() {
     keys: t('API 密钥', 'API keys'),
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
-    monitor:t('监控与并发','Concurrency'),
-    account:t('我的账户','My account'),
+    monitor: t('监控与并发', 'Concurrency'),
+    account: t('我的账户', 'My account'),
     ledger: t('账户流水', 'Ledger'),
   }
   function logout() {
-    sessionStorage.removeItem("signed")
+    void request('logout', {}).catch(() => {})
+    clearSession()
+  }
+  function clearSession() {
+    sessionStorage.removeItem('signed')
     serial.current++
-    void request('logout',{}).catch(()=>{})
     open(false)
     set(null)
     setToken('')
@@ -326,15 +369,18 @@ function App() {
     setBusy(false)
     historyStack([0])
   }
-  async function refresh(key?: string, before = 0,name?:string) {
+  async function refresh(key?: string, before = 0, name?: string) {
     const id = ++serial.current
     setBusy(true)
     fail('')
     try {
-      if(key) {await request('login',{name,password:key}); sessionStorage.signed='1'}
+      if (key) {
+        await request('login', { name, password: key })
+        sessionStorage.signed = '1'
+      }
       const state = await overview(before)
       if (id !== serial.current) return
-      if(!state.me.admin && !['playground','keys','account'].includes(current())) setPage('playground')
+      if (!state.me.admin && !['playground', 'keys', 'account'].includes(current())) setPage('playground')
       set(state)
     } catch (e) {
       if (id === serial.current) fail((e as Error).message)
@@ -344,7 +390,7 @@ function App() {
   }
   useEffect(() => {
     function expired() {
-      logout()
+      clearSession()
       fail(t('登录已失效', 'Session expired'))
     }
     const pop = () => {
@@ -356,10 +402,15 @@ function App() {
     window.addEventListener('popstate', pop)
     if (sessionStorage.signed) refresh()
     else {
-      const start=serial.current
-      fetch('/api/overview').then(async res=>{
-        if(res.ok&&start===serial.current){sessionStorage.signed='1';await refresh()}
-      }).catch(()=>{})
+      const start = serial.current
+      fetch('/api/overview')
+        .then(async (res) => {
+          if (res.ok && start === serial.current) {
+            sessionStorage.signed = '1'
+            await refresh()
+          }
+        })
+        .catch(() => {})
     }
     return () => {
       window.removeEventListener('expired', expired)
@@ -447,31 +498,34 @@ function App() {
           </button>
         </div>
         <nav>
-          {pages.filter(p=>s.me.admin || ['keys','playground','account'].includes(p)).map((p, i) => {
-            const Icon = icons[p]
-            return (
-              <div key={p}>
-                {[0, 2, 6].includes(i) && (
-                  <small>
-                    {i === 0
-                      ? t('工作区', 'Workspace')
-                      : i === 2
-                        ? t('网关管理', 'Gateway')
-                        : t('用量与计费', 'Usage & billing')}
-                  </small>
-                )}
-                <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
-                  <Icon />
-                  <span>{labels[p]}</span>
-                </button>
-              </div>
-            )
-          })}
+          {pages
+            .filter((p) => s.me.admin || ['keys', 'playground', 'account'].includes(p))
+            .map((p, i) => {
+              const Icon = icons[p]
+              return (
+                <div key={p}>
+                  {[0, 2, 6].includes(i) && (
+                    <small>
+                      {i === 0
+                        ? t('工作区', 'Workspace')
+                        : i === 2
+                          ? t('网关管理', 'Gateway')
+                          : t('用量与计费', 'Usage & billing')}
+                    </small>
+                  )}
+                  <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
+                    <Icon />
+                    <span>{labels[p]}</span>
+                  </button>
+                </div>
+              )
+            })}
         </nav>
         <div className="account">
           <b>A</b>
           <div>
-            {s.me.name}<small>{money(s.me.balance)}</small>
+            {s.me.name}
+            <small>{money(s.me.balance)}</small>
           </div>
           <button title={t('退出', 'Sign out')} className="bare" onClick={logout}>
             <LogOut />
@@ -494,7 +548,11 @@ function App() {
           <div className="tools">{tools}</div>
         </header>
         <main>
-          {!s.me.hasPassword && page!=='account' && <button className="notice" onClick={()=>go('account')}>{t('请设置管理员密码以停用初始化密钥','Set a password to retire the setup key')}</button>}
+          {!s.me.hasPassword && page !== 'account' && (
+            <button className="notice" onClick={() => go('account')}>
+              {t('请设置管理员密码以停用初始化密钥', 'Set a password to retire the setup key')}
+            </button>
+          )}
           <div className="row between heading">
             <h1>{labels[page]}</h1>
             <div className="row">
@@ -653,17 +711,35 @@ function App() {
             </section>
           )}
           {page === 'playground' && <Playground state={s} t={t} setup={() => go('models')} />}
-          {page==='account' && <form className="panel padded" onSubmit={async e=>{
-            e.preventDefault()
-            try{await request('password',Object.fromEntries(new FormData(e.currentTarget))); logout()}catch(err){fail((err as Error).message)}
-          }}>
-            <h3>{s.me.name} · {money(s.me.balance)}</h3>
-            <label>{t('当前密码或初始化密钥','Current password or setup key')}<input type="password" name="current" autoComplete="current-password" required/></label>
-            <label>{t('新密码（至少 12 个字符）','New password (12+ characters)')}<input type="password" name="password" autoComplete="new-password" minLength={12} required/></label>
-            <button className="primary">{t('修改密码并重新登录','Change password and sign out')}</button>
-          </form>}
-          {page==='monitor'&&s.me.admin&&<Monitor s={s} t={t}/>}
-          {!['logs', 'overview', 'playground','account','monitor'].includes(page) && (
+          {page === 'account' && (
+            <form
+              className="panel padded"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                try {
+                  await request('password', Object.fromEntries(new FormData(e.currentTarget)))
+                  clearSession()
+                } catch (err) {
+                  fail((err as Error).message)
+                }
+              }}
+            >
+              <h3>
+                {s.me.name} · {money(s.me.balance)}
+              </h3>
+              <label>
+                {t('当前密码或初始化密钥', 'Current password or setup key')}
+                <input type="password" name="current" autoComplete="current-password" required />
+              </label>
+              <label>
+                {t('新密码（至少 12 个字符）', 'New password (12+ characters)')}
+                <input type="password" name="password" autoComplete="new-password" minLength={12} required />
+              </label>
+              <button className="primary">{t('修改密码并重新登录', 'Change password and sign out')}</button>
+            </form>
+          )}
+          {page === 'monitor' && s.me.admin && <Monitor s={s} t={t} />}
+          {!['logs', 'overview', 'playground', 'account', 'monitor'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />
           )}
         </main>

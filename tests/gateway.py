@@ -33,12 +33,14 @@ class Mock(BaseHTTPRequestHandler):
         self.end_headers()
         if request.get('missing'):
             self.wfile.write(b'{}')
-        elif 'count_tokens' in self.path:
+        elif request.get('broken'):
+            self.wfile.write(b'data: {"type":"error","error":{"message":"broken"}}\n\n')
+        elif 'count_tokens'  in self.path:
             self.wfile.write(b'{"input_tokens":9}')
         elif 'messages' in self.path:
             self.wfile.write(b'data: {"type":"message_start","message":{"usage":{"input_tokens":5,"cache_read_input_tokens":50,"cache_creation_input_tokens":2,"output_tokens":1}}}\n\ndata: {"type":"content_block_delta"}\n\ndata: {"type":"message_delta","usage":{"output_tokens":3}}\n\n')
         elif stream:
-            self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":55,"input_tokens_details":{"cached_tokens":50},"output_tokens":3}}}\n\n')
+            self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"OK"}\n\ndata: {"type":"response.completed",\r\ndata: "response":{"usage":{"input_tokens":55,"input_tokens_details":{"cached_tokens":50},"output_tokens":3}}}\n\n')
         else:
             self.wfile.write(b'{"usage":{"input_tokens":55,"input_tokens_details":{"cached_tokens":50},"output_tokens":3}}')
 
@@ -107,6 +109,38 @@ def check(g, mock):
             finally:
                 mock.release.set()
             first.result()
+    call(stream=True,broken=True)
+    pending,=g.call('/api/monitor',g.admin)['pending']
+    path='/api/settle/'+pending['request']
+    g.call(path,g.admin,{},400)
+    g.call(path,g.admin,dict(amount=-1),400)
+    g.call(path,g.admin,dict(amount=0),204,True)
+    g.call(path,g.admin,dict(amount=1),400)
+    assert not g.call('/api/monitor',g.admin)['pending']
+    assert g.call('/api/monitor',g.admin)['audit'][0]['action']=='settle:'+pending['request']
+    # A recent second caller retains a share even after their request has finished.
+    g.change('policy',scope='model',target=model,capacity=2,mode='enforce',fair=True)
+    g.change('models',id=model,name='Pro',inputPrice=1000000,outputPrice=2000000,grants=[user,other])
+    mock.busy.clear()
+    mock.release.clear()
+    with ThreadPoolExecutor() as pool:
+        first=pool.submit(call,pause=True)
+        assert mock.busy.wait(4)
+        try:
+            g.call('/v1/responses',denied,req)
+            g.call('/v1/responses',key,req,429)
+            assert g.call('/api/monitor',g.admin)['decisions'][0]['capacity']==1
+        finally:
+            mock.release.set()
+        first.result()
+    g.change('policy',scope='model',target=model,capacity=2,mode='off',fair=False)
+    g.change('credit',userId=user,amount=10000)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        futures=[pool.submit(call,stream=True) for _ in range(48)]
+        assert all(b'response.completed' in f.result()[0] for f in futures)
+    assert json.loads(cli('reconcile').stdout)['healthy']
+    assert not g.call('/api/monitor',g.admin)['active']
+    print('PASS two-user fairness and 48 streamed requests across 8 workers')
     print('PASS admission shadow / enforce and Retry-After')
     print('PASS native protocols, cache pricing, grants, failover, holds and idempotent settlement')
 

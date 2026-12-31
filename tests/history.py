@@ -59,6 +59,7 @@ def main():
             state=a.call('overview')
             assert not state['channels'] and len(state['users'])==1 and not state['me']['admin']
             a.call('monitor',status=403)
+            a.call('settle/example',dict(amount=0),status=403)
             a.call('manage/credit',dict(userId=user,amount=1),status=403)
             a.call('manage/keys',dict(name='key',userId=1),status=403)
             key=a.call('manage/keys',dict(name='key',userId=user))
@@ -94,6 +95,7 @@ def main():
             admin.call('manage/users',dict(id=user,name='Client',enabled=False))
             b.call('overview',status=401)
             admin.call('manage/users',dict(id=user,name='Client',enabled=True,password='new-password-456'))
+            cli('db','backup','gw.db')
             cli('db','backup','play.db','--playground')
             cli('db','backup','play.db','--playground',ok=False)
             assert json.loads(cli('db','integrity-check','--json'))==['ok']
@@ -106,6 +108,16 @@ def main():
             b.call(path,status=404)
             b.call('logout',{},status=204)
             b.call('overview',status=401)
+        restored=root/'restored'
+        data=restored/'data'
+        data.mkdir(parents=True)
+        (data/'gateway.db').write_bytes((root/'gw.db').read_bytes())
+        (data/'playground.db').write_bytes((root/'play.db').read_bytes())
+        with Gateway(gateway.exe,restored,True).run() as g:
+            fresh=Session(g)
+            fresh.login('Client','new-password-456')
+            assert len(fresh.call(path)['messages'])==3
+            assert fresh.call(path)['conversation']['head']==first['id']
         with contextlib.closing(sqlite3.connect(root/'play.db')) as db:
             assert db.execute('select count(*) from messages').fetchone()==(3,)
         with contextlib.closing(sqlite3.connect(root/'data'/'playground.db')) as db:

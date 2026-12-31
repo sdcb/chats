@@ -20,7 +20,7 @@ var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json
     .AddEnvironmentVariables("CHATS_").AddCommandLine(args).Build();
 string folder = Path.GetFullPath(config["data"] ?? "data");
 string legacy = Path.Combine(folder, "chats.db");
-string path = File.Exists(legacy) ? legacy : Path.Combine(folder,"gateway.db");
+string path = File.Exists(legacy) ? legacy : Path.Combine(folder, "gateway.db");
 if (args is ["serve", ..]) args = args[1..];
 else if (args.Length > 0 && args[0] != "--urls" && !args[0].StartsWith("--urls=", StringComparison.Ordinal))
 {
@@ -82,8 +82,8 @@ app.Use(async (ctx, next) =>
         var (status, message) = ex switch
         {
             BadHttpRequestException bad => (bad.StatusCode, "Invalid request or payload too large."),
-            KeyNotFoundException => (404,"Not found."),
-            UnauthorizedAccessException => (403,"Forbidden."),
+            KeyNotFoundException => (404, "Not found."),
+            UnauthorizedAccessException => (403, "Forbidden."),
             JsonException => (400, "Malformed JSON."),
             ArgumentException arg => (400, arg.Message),
             SqliteException { SqliteErrorCode: 19 } => (409, "Duplicate name or invalid reference."),
@@ -95,8 +95,8 @@ app.Use(async (ctx, next) =>
 });
 
 app.UseRouting();
-Access.Map(app,path,adminDigest);
-HistoryApi.Map(app,path);
+Access.Map(app, path, adminDigest);
+HistoryApi.Map(app, path);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);
@@ -109,7 +109,7 @@ app.MapGet("/api/overview", new RequestDelegate(async (HttpContext ctx) =>
 {
     long.TryParse(ctx.Request.Query["before"], out var before);
     using var db = new Store(path);
-    var snapshot = db.Dashboard(Access.Current(ctx)!,before);
+    var snapshot = db.Dashboard(Access.Current(ctx)!, before);
     await ctx.Response.WriteAsJsonAsync(snapshot, Wire.Default.Overview);
 }));
 app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx) =>
@@ -122,7 +122,7 @@ app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx
     Change? change = await ctx.Request.ReadFromJsonAsync(Wire.Default.Change, ctx.RequestAborted);
     if (change == null) throw new ArgumentException("Missing request body.");
     using var db = new Store(path);
-    var result = db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change,Access.Current(ctx)!);
+    var result = db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change, Access.Current(ctx)!);
     await ctx.Response.WriteAsJsonAsync(result, Wire.Default.Result);
 }));
 app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
@@ -130,23 +130,35 @@ app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
     using var db = new Store(path);
     await ctx.Response.WriteAsJsonAsync(db.Models(Access.Current(ctx)!.UserId), Wire.Default.ModelList);
 }));
-app.MapGet("/api/monitor",new RequestDelegate(async ctx=>{
-    if(!Access.Current(ctx)!.Admin) {await WebError.Send(ctx,403,"Forbidden.");return;}
-    using var db=new Store(path);
-    await ctx.Response.WriteAsJsonAsync(db.Monitor(),Wire.Default.Dashboard);
-}));
-app.MapGet("/api/receipts/{id}",new RequestDelegate(async ctx=>{
-    using var db=new Store(path);
-    var receipt=db.GetReceipt(Access.Current(ctx)!.UserId,ctx.Request.RouteValues["id"]!.ToString()!);
-    if(receipt==null) {ctx.Response.StatusCode=404;return;}
-    await ctx.Response.WriteAsJsonAsync(receipt,Wire.Default.Receipt);
-}));
-foreach(string endpoint in new[]{"chat/completions","responses","messages","messages/count_tokens"})
-app.MapPost("/v1/"+endpoint, new RequestDelegate(async (HttpContext ctx) =>
+app.MapGet("/api/monitor", new RequestDelegate(async ctx =>
 {
-    var caller=Access.Current(ctx)!;
-    await Proxy.Forward(ctx, caller, path, client);
+    if (!Access.Current(ctx)!.Admin) { await WebError.Send(ctx, 403, "Forbidden."); return; }
+    using var db = new Store(path);
+    await ctx.Response.WriteAsJsonAsync(db.Monitor(), Wire.Default.Dashboard);
 }));
+app.MapPost("/api/settle/{id}", new RequestDelegate(async ctx =>
+{
+    var actor = Access.Current(ctx)!;
+    if (!actor.Admin) throw new UnauthorizedAccessException();
+    var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.Settlement, ctx.RequestAborted);
+    if (input?.Amount is not long amount) throw new ArgumentException("Specify a charge in micro-USD.");
+    using var db = new Store(path);
+    db.ResolveCharge(ctx.Request.RouteValues["id"]!.ToString()!, amount, actor.UserId);
+    ctx.Response.StatusCode = 204;
+}));
+app.MapGet("/api/receipts/{id}", new RequestDelegate(async ctx =>
+{
+    using var db = new Store(path);
+    var receipt = db.GetReceipt(Access.Current(ctx)!.UserId, ctx.Request.RouteValues["id"]!.ToString()!);
+    if (receipt == null) { ctx.Response.StatusCode = 404; return; }
+    await ctx.Response.WriteAsJsonAsync(receipt, Wire.Default.Receipt);
+}));
+foreach (string endpoint in new[] { "chat/completions", "responses", "messages", "messages/count_tokens" })
+    app.MapPost("/v1/" + endpoint, new RequestDelegate(async (HttpContext ctx) =>
+    {
+        var caller = Access.Current(ctx)!;
+        await Proxy.Forward(ctx, caller, path, client);
+    }));
 app.MapFallback("/{**path}", ui.Serve);
 await app.RunAsync();
 
@@ -155,10 +167,10 @@ static class WebError
     public static Task Send(HttpContext ctx, int status, string message)
     {
         ctx.Response.StatusCode = status;
-        if(ctx.Request.Path.StartsWithSegments("/v1/messages"))
+        if (ctx.Request.Path.StartsWithSegments("/v1/messages"))
         {
-            string type=status switch {401=>"authentication_error",403=>"permission_error",404=>"not_found_error",429=>"rate_limit_error",>=500=>"api_error",_=>"invalid_request_error"};
-            return ctx.Response.WriteAsJsonAsync(new AnthropicFailure("error",new Problem(message,type)),Wire.Default.AnthropicFailure);
+            string type = status switch { 401 => "authentication_error", 403 => "permission_error", 404 => "not_found_error", 429 => "rate_limit_error", >= 500 => "api_error", _ => "invalid_request_error" };
+            return ctx.Response.WriteAsJsonAsync(new AnthropicFailure("error", new Problem(message, type)), Wire.Default.AnthropicFailure);
         }
         return ctx.Response.WriteAsJsonAsync(new Failure(new Problem(message, status >= 500 ? "server_error" : "invalid_request_error")), Wire.Default.Failure);
     }
