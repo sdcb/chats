@@ -2,7 +2,7 @@
 
 A self-hosted AI gateway with a branching Playground. One native executable per platform includes the Vite UI and SQLite. The browser uses the same inference endpoints as your API clients.
 
-**2.0.0-alpha.2** · [中文入门](docs/quickstart.zh.md) · [Architecture](docs/architecture.md) · [Operations](docs/operations.md) · [Tests](docs/testing.md) · [Roadmap](docs/roadmap.md)
+**[2.0.0-alpha.3](https://github.com/sdcb/chats/releases/tag/v2.0.0-alpha.3)** · [中文入门](docs/quickstart.zh.md) · [Architecture](docs/architecture.md) · [Operations](docs/operations.md) · [Tests](docs/testing.md) · [Roadmap](docs/roadmap.md)
 
 This branch is independent of [Chats 1.x](https://github.com/sdcb/chats/tree/main). Start with a separate data directory. Evaluate accounting and failover against your own upstream contract before handling real balances.
 

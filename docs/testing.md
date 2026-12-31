@@ -22,7 +22,7 @@ python tests/smoke.py artifacts/external/chats --external
 | capabilities.py | Discovery, separate model scopes, dry probe, override, conflict, throttle, binding eligibility and credential rotation |
 | transport.py | Two WS turns, cancellation, shared HTTP queue, overflow, timeout, RPM, gzip, zstd, compact, key budget, diagnostics, maintenance and circuit isolation |
 | maintenance.py | Scheduled HTTP health check, pruning and paired snapshot rotation on restart |
-| eng/test-migration.py | Disposable PostgreSQL 16, read-only snapshot, MFA and IP restriction rejection, dry run, import, verification, login and balance checks |
+| eng/test-migration.py | Disposable SQLite and PostgreSQL 16, read-only snapshot, MFA and IP restriction rejection, dry run, import, verification, login and balance checks |
 | history.py | Bootstrap retirement, session revocation, ordinary user permissions, cross-account isolation, two sessions, immutable replies, branch selection, online backup and clean restore, checksum rejection |
 | startup.py | Text and JSON startup, configuration precedence, compatible file layouts, committed WAL, name collisions and obsolete schema refusal |
 | recovery.py | Baseline schema, simulated stale reservation and synthetic recovery row |
@@ -36,8 +36,9 @@ Run the importer rehearsal with Docker available. It starts a temporary PostgreS
 
 ~~~sh
 python -m pip install bcrypt argon2-cffi
-dotnet build src/Chats.Migration -c Release
-python eng/test-migration.py artifacts/linux-x64/chats
+dotnet eng/Build.cs publish linux-x64
+python eng/test-launcher.py artifacts/linux-x64/chats
+CHATS_MIGRATE_PATH="$PWD/artifacts/chats-migrate-linux-x64" python eng/test-migration.py artifacts/linux-x64/chats --launcher
 ~~~
 
 Site checks cover public reads, administrator-only publishing, conflicting revisions, invalid addresses, browser preview, visitor color inheritance, mobile width and Markdown rendering. The PostgreSQL fixture checks HTML conversion and import verification.

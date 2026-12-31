@@ -2,13 +2,15 @@ using Chats;
 using HtmlAgilityPack;
 using System.Net;
 using System.Text.RegularExpressions;
-using Npgsql;
+using System.Data.Common;
 
 static class SiteImport
 {
-    public static Site Read(NpgsqlConnection source, NpgsqlTransaction tx, List<string> warnings)
+    public static Site Read(DbConnection source, DbTransaction tx, List<string> warnings)
     {
-        using var cmd = new NpgsqlCommand("SELECT key,value FROM options WHERE key IN ('SystemName','ServerAddress','HomePageContent','Footer')", source, tx);
+        using var cmd = source.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = "SELECT key,value FROM options WHERE key IN ('SystemName','ServerAddress','HomePageContent','Footer')";
         using var reader = cmd.ExecuteReader();
         Dictionary<string, string> values = new();
         while (reader.Read()) if (!reader.IsDBNull(1)) values[reader.GetString(0)] = reader.GetString(1).Trim();

@@ -1,28 +1,22 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
+  <Import Project="Runtime.props" />
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>chats</AssemblyName>
     <RootNamespace>Chats</RootNamespace>
-    <Version>2.0.0-alpha.2</Version>
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <BuildFrontend Condition="'$(BuildFrontend)'=='' and '$(_IsPublishing)'=='true'">true</BuildFrontend>
     <EmbedFrontend Condition="'$(EmbedFrontend)'==''">true</EmbedFrontend>
-    <DefineConstants Condition="'$(_IsPublishing)'=='true' and '$(PublishAot)'=='true'">$(DefineConstants);STATIC_SQLITE</DefineConstants>
     <FrontendDir>../web/dist</FrontendDir>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
-    <PackageReference Include="Sdcb.SQLite.Static" Version="3.55.0" />
-    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
-    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="3.0.5" />
-    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="3.0.5" />
     <EmbeddedResource Include="Migrations/*.sql" />
   </ItemGroup>
   <Target Name="PrepareFrontend" BeforeTargets="PrepareForBuild">

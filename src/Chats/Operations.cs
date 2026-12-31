@@ -5,7 +5,7 @@ namespace Chats;
 
 static class Operations
 {
-    public const string Version = "2.0.0-alpha.2";
+    public const string Version = BuildInfo.Version;
     public static void Run(string[] args, string path)
     {
         try
@@ -32,6 +32,7 @@ static class Operations
                     Console.WriteLine("""
                         chats [serve] [--urls http://127.0.0.1:5000] [--log-format text|json]
                         chats doctor
+                        chats migrate --help
                         chats db migrate
                         chats db backup <new-file.db> [--chats]
                         chats db status | schema | integrity-check

@@ -1,27 +1,50 @@
+using Chats;
+using System.Data.Common;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 using Npgsql;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-bool siteOnly = args is ["new-api", "--site"];
-if (!siteOnly && args is not ["new-api", "--dry-run" or "--apply" or "--verify", _, _])
+if (args is ["--version"]) { Console.WriteLine(BuildInfo.Version); return 0; }
+SqliteRuntime.Initialize();
+string? sqlite = null;
+if (args is ["new-api", "--sqlite", var file, ..])
 {
-    Console.Error.WriteLine("chats-migrate new-api --site or --dry-run|--apply|--verify <new-directory> <plan.json>   Source: CHATS_NEW_API_PG");
+    sqlite = file;
+    args = ["new-api", .. args[3..]];
+}
+bool siteOnly = args is ["new-api", "--site"];
+bool inspect = args is ["new-api", "--analyze"] or ["new-api", "--generate-plan", _];
+if (!siteOnly && !inspect && args is not ["new-api", "--dry-run" or "--apply" or "--verify", _, _])
+{
+    Console.Error.WriteLine("chats-migrate new-api [--sqlite FILE] --site | --analyze | --generate-plan PLAN | --dry-run|--apply|--verify DIRECTORY PLAN\nPostgreSQL uses CHATS_NEW_API_PG.");
     return 2;
 }
 try
 {
-    using var source = new NpgsqlConnection(Environment.GetEnvironmentVariable("CHATS_NEW_API_PG"));
+    if (sqlite != null && (string.IsNullOrWhiteSpace(sqlite) || !File.Exists(sqlite)))
+        throw new PlanError("supply an existing SQLite backup");
+    using DbConnection source = sqlite != null
+        ? new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.GetFullPath(sqlite), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ToString())
+        : new NpgsqlConnection(Environment.GetEnvironmentVariable("CHATS_NEW_API_PG") ?? throw new PlanError("set CHATS_NEW_API_PG or use --sqlite"));
     source.Open();
-    using var tx = source.BeginTransaction(System.Data.IsolationLevel.RepeatableRead);
-    using (var cmd = new NpgsqlCommand("SET TRANSACTION READ ONLY", source, tx)) cmd.ExecuteNonQuery();
+    using DbTransaction tx = source is SqliteConnection local
+        ? local.BeginTransaction(deferred: true)
+        : source.BeginTransaction(System.Data.IsolationLevel.RepeatableRead);
+    if (source is NpgsqlConnection pg)
+    {
+        using var readOnly = new NpgsqlCommand("SET TRANSACTION READ ONLY", pg, (NpgsqlTransaction)tx);
+        readOnly.ExecuteNonQuery();
+    }
+    if (inspect) return Inspection.Run(source, tx, args.ElementAtOrDefault(2));
     if (siteOnly)
     {
-        Console.WriteLine(JsonSerializer.Serialize(SiteImport.Read(source, tx, []), JsonSerializerOptions.Web));
+        Console.WriteLine(JsonSerializer.Serialize(SiteImport.Read(source, tx, []), MigrationJson.Default.Site));
         return 0;
     }
-    var plan = JsonSerializer.Deserialize<Plan>(File.ReadAllText(args[3]), new JsonSerializerOptions(JsonSerializerDefaults.Web) { RespectRequiredConstructorParameters = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow }) ?? throw new InvalidDataException();
+    var plan = JsonSerializer.Deserialize(File.ReadAllText(args[3]), MigrationJson.Default.Plan) ?? throw new InvalidDataException();
     using var db = new SqliteConnection("Data Source=:memory:");
     db.Open();
     int accounts = 0, keys = 0, channels = 0, bindings = 0;
@@ -39,9 +62,11 @@ try
         for (int i = 0; i < values.Length; i++) c.Parameters.AddWithValue("$" + i, values[i] ?? DBNull.Value);
         c.ExecuteNonQuery();
     }
-    void Each(string sql, Action<NpgsqlDataReader> process)
+    void Each(string sql, Action<DbDataReader> process)
     {
-        using var c = new NpgsqlCommand(sql, source, tx);
+        using var c = source.CreateCommand();
+        c.Transaction = tx;
+        c.CommandText = sql;
         using var r = c.ExecuteReader();
         while (r.Read()) process(r);
     }
@@ -57,7 +82,7 @@ try
     Run("PRAGMA foreign_keys=ON; CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, installed INTEGER NOT NULL, checksum TEXT)");
     var assembly = typeof(Plan).Assembly;
     int version = 0;
-    foreach (var name in assembly.GetManifestResourceNames().Order())
+    foreach (var name in assembly.GetManifestResourceNames().Where(n => n.EndsWith(".sql")).Order())
     {
         using var reader = new StreamReader(assembly.GetManifestResourceStream(name)!);
         string sql = reader.ReadToEnd().Replace("\r\n", "\n");
@@ -65,14 +90,14 @@ try
         Run("INSERT INTO schema_migrations VALUES($0,unixepoch(),$1)", ++version, Digest(sql));
     }
     Run("DELETE FROM users");
-    Run("INSERT INTO preferences VALUES('site',$0)", JsonSerializer.Serialize(SiteImport.Read(source, tx, warnings), JsonSerializerOptions.Web));
+    Run("INSERT INTO preferences VALUES('site',$0)", JsonSerializer.Serialize(SiteImport.Read(source, tx, warnings), MigrationJson.Default.Site));
     Run("INSERT INTO preferences VALUES('currency',$0)", plan.Currency);
     Each("SELECT count(*) FROM two_fas WHERE is_enabled AND deleted_at IS NULL", r => Require(r.GetInt64(0) == 0, "active two-factor authentication"));
     Each("SELECT count(*) FROM user_subscriptions WHERE status='active'", r => Require(r.GetInt64(0) == 0, "active subscriptions"));
     Each("SELECT value FROM options WHERE key='QuotaPerUnit'", r => Require(decimal.Parse(r.GetString(0), System.Globalization.CultureInfo.InvariantCulture) == plan.QuotaPerUnit, "quota scale"));
     var users = new Dictionary<long, long>();
     Each("""
-        SELECT id::bigint,username,password,role::int,status::int,quota::bigint,email,"group"
+        SELECT id,username,password,role,status,quota,email,"group"
         FROM users WHERE deleted_at IS NULL ORDER BY (role=100 AND status=1) DESC,id
         """, r =>
     {
@@ -96,7 +121,7 @@ try
     });
     Require(accounts > 0, "no users");
     Each("""
-        SELECT id::bigint,user_id::bigint,name,key,status::int,expired_time::bigint,unlimited_quota,remain_quota::bigint,
+        SELECT id,user_id,name,key,status,expired_time,unlimited_quota,remain_quota,
           model_limits_enabled,model_limits,allow_ips,"group" FROM tokens WHERE deleted_at IS NULL ORDER BY id
         """, r =>
     {
@@ -107,7 +132,7 @@ try
         if (restricted) warnings.Add($"restricted key {id} imported disabled");
         string key = r.GetString(3);
         Require(key.Length >= 12 && !key.Any(char.IsWhiteSpace), "invalid client key");
-        var models = r.GetBoolean(8) ? JsonSerializer.Serialize(r.GetString(9).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)) : null;
+        var models = r.GetBoolean(8) ? JsonSerializer.Serialize(r.GetString(9).Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), MigrationJson.Default.StringArray) : null;
         Run("""
                 INSERT INTO api_keys(id,user_id,name,prefix,digest,enabled,expires,budget,models,imported)
                 VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,1)
@@ -121,20 +146,20 @@ try
         Require(new long[] { p.Input, p.Output, p.Read, p.Write }.All(x => x is >= 0 and <= 1000000000), "price out of range");
         int id = modelIds.Count + 1;
         modelIds.Add(name, id);
-        Run("INSERT INTO models(id,name,input_price,output_price,rates) VALUES($0,$1,$2,$3,$4)", id, name, p.Input, p.Output, JsonSerializer.Serialize(p, JsonSerializerOptions.Web));
+        Run("INSERT INTO models(id,name,input_price,output_price,rates) VALUES($0,$1,$2,$3,$4)", id, name, p.Input, p.Output, JsonSerializer.Serialize(p, MigrationJson.Default.Price));
     }
     var endpoints = new Dictionary<string, long>();
     var mappings = new Dictionary<long, Dictionary<string, string>>();
     Each("""
-        SELECT id::bigint,name,base_url,key,status::int,model_mapping,
+        SELECT id,name,base_url,key,status,model_mapping,
         coalesce(header_override,'') NOT IN ('','{}') OR coalesce(param_override,'') NOT IN ('','{}'),
-        coalesce(nullif(channel_info::text,'')::jsonb->>'is_multi_key','false')='true' FROM channels ORDER BY id
+        channel_info FROM channels ORDER BY id
         """, r =>
     {
         long id = r.GetInt64(0);
         var entry = plan.Channels.GetValueOrDefault(id);
         if (entry == null) { Require(r.GetInt32(4) != 1, "unmapped enabled channel"); warnings.Add($"disabled channel {id} omitted"); return; }
-        Require(!r.GetBoolean(7) && !r.GetString(3).Any(char.IsControl), "multi-key channel");
+        Require(!Inspection.MultiKey(r.IsDBNull(7) ? null : r.GetString(7)) && !r.GetString(3).Any(char.IsControl), "multi-key channel");
         Require(entry.Protocols.Length > 0 && entry.Protocols.All(x => x is "chat" or "responses" or "messages" or "compact" or "ws"), "protocols");
         string url = (entry.BaseUrl ?? r.GetString(2).TrimEnd('/') + "/v1").TrimEnd('/');
         var uri = new Uri(url);
@@ -143,13 +168,13 @@ try
         if (endpoints.TryGetValue(url, out long other)) suggestions.Add($"Review channels {other} and {id} for merge. Check credentials, model mapping, pricing and headers.");
         else endpoints[url] = id;
         string mapping = r.IsDBNull(5) ? "" : r.GetString(5);
-        mappings[id] = string.IsNullOrWhiteSpace(mapping) ? new() : JsonSerializer.Deserialize<Dictionary<string, string>>(mapping) ?? new();
+        mappings[id] = string.IsNullOrWhiteSpace(mapping) ? new() : JsonSerializer.Deserialize(mapping, MigrationJson.Default.DictionaryStringString) ?? new();
         Run("INSERT INTO channels(id,name,base_url,secret,enabled,protocols,maintenance,retry) VALUES($0,$1,$2,$3,$4,$5,$6,$7)",
             id, r.GetString(1), url, r.GetString(3), r.GetInt32(4) == 1, string.Join(',', entry.Protocols.SelectMany(x => x switch { "chat" => new[] { x, "chat-stream" }, "responses" => new[] { x, "responses-stream" }, "messages" => new[] { x, "messages-stream", "count" }, _ => new[] { x } }).Distinct()), entry.Maintenance, entry.Retry);
         Link("channel", id, id); channels++;
     });
     Each("""
-        SELECT channel_id::bigint,model,coalesce(priority,0)::int,coalesce(weight,0)::int,"group",enabled FROM abilities ORDER BY channel_id,model
+        SELECT channel_id,model,coalesce(priority,0),coalesce(weight,0),"group",enabled FROM abilities ORDER BY channel_id,model
         """, r =>
     {
         var id = r.GetInt64(0);
@@ -198,7 +223,7 @@ try
             Require(!right.Read(), "unexpected " + table);
         }
     }
-    Console.WriteLine(JsonSerializer.Serialize(new { mode = args[1], accounts, keys, channels, bindings, totalMicroUnits = total, plan.Currency, warnings, suggestions }));
+    Console.WriteLine(JsonSerializer.Serialize(new Report(args[1], accounts, keys, channels, bindings, total, plan.Currency, warnings, suggestions), MigrationJson.Default.Report));
     return 0;
 }
 catch (Exception ex)
@@ -210,3 +235,17 @@ record Plan(long QuotaPerUnit, string Currency, Dictionary<string, Price> Prices
 record Price(long Input, long Output, long Read, long Write);
 record Route(string[] Protocols, string? BaseUrl = null, bool Maintenance = false, bool Retry = false);
 sealed class PlanError(string reason) : Exception(reason);
+
+record Report(string Mode, int Accounts, int Keys, int Channels, int Bindings, long TotalMicroUnits,
+    [property: JsonPropertyName("Currency")] string Currency, List<string> Warnings, List<string> Suggestions);
+record Analysis(string Source, Dictionary<string, long> Counts, List<string> Blockers, List<string> Warnings);
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, RespectRequiredConstructorParameters = true,
+    UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(Plan))]
+[JsonSerializable(typeof(Report))]
+[JsonSerializable(typeof(Analysis))]
+[JsonSerializable(typeof(Site))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+partial class MigrationJson : JsonSerializerContext;

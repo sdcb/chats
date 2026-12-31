@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <Version>2.0.0-alpha.3</Version>
+    <PublishAot>true</PublishAot>
+    <DefineConstants Condition="'$(_IsPublishing)'=='true' and '$(PublishAot)'=='true'">$(DefineConstants);STATIC_SQLITE</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Sdcb.SQLite.Static" Version="3.55.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLitePCLRaw.provider.sqlite3" Version="3.0.5" />
+    <PackageReference Include="SQLitePCLRaw.provider.winsqlite3" Version="3.0.5" />
+  </ItemGroup>
+  <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile">
+    <WriteLinesToFile File="$(IntermediateOutputPath)BuildInfo.g.cs" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="namespace Chats { static class BuildInfo { public const string Version = &quot;$(Version)&quot;%3B public static readonly string ToolHash = &quot;$(MigrationHash)&quot;%3B public const string Rid = &quot;$(RuntimeIdentifier)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)BuildInfo.g.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

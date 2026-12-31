@@ -6,18 +6,12 @@ using System.Security.Cryptography;
 using System.Text.Json;
 
 var startup = System.Diagnostics.Stopwatch.StartNew();
-#if STATIC_SQLITE
-SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
-#else
-if (OperatingSystem.IsLinux())
+if (args is ["migrate", ..])
 {
-    // Runtime packages include the versioned soname. The unversioned symlink is a development file.
-    NativeLibrary.SetDllImportResolver(typeof(SQLitePCL.SQLite3Provider_sqlite3).Assembly,
-        (name, _, _) => name == "sqlite3" ? NativeLibrary.Load("libsqlite3.so.0") : IntPtr.Zero);
+    Environment.ExitCode = await MigrationLauncher.Run(args[1..]);
+    return;
 }
-SQLitePCL.raw.SetProvider(OperatingSystem.IsWindows()
-    ? new SQLitePCL.SQLite3Provider_winsqlite3() : new SQLitePCL.SQLite3Provider_sqlite3());
-#endif
+SqliteRuntime.Initialize();
 var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true)
     .AddEnvironmentVariables("CHATS_")
     .AddCommandLine(args, new Dictionary<string, string> { ["--log-format"] = "log_format" }).Build();

@@ -1,4 +1,4 @@
-# 2.0.0-alpha.2
+# 2.0.0-alpha.3
 
 | Milestone | Implemented |
 |---|---|
@@ -16,7 +16,7 @@
 | P0.12 | Maintenance, bounded HTTP failover, protocol circuits and health checks |
 | P0.13 | Shared pools, queue bounds, fair admission, user caps and RPM |
 | P0.14 | Key budgets and model restrictions, currency, missing usage policy and evidence |
-| P0.15 | [PostgreSQL New API import](new-api.md), dry runs and verification |
+| P0.15 | [SQLite and PostgreSQL New API import](new-api.md), dry runs and verification |
 | P0.16 | Operator and CLI protocol probes, attempt history and queue monitoring |
 | P0.17 | Latency statistics, filtered logs, scheduled paired snapshots and diagnostic retention |
 | P0.18 | Protocol families, channel defaults and model-specific capability rules, one development baseline per database |

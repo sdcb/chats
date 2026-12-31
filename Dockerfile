@@ -2,7 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.404-noble AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /repo
 COPY global.json .
-COPY src/Chats/Chats.csproj src/Chats/
+COPY src/Chats/Runtime.props src/Chats/Chats.csproj src/Chats/
 RUN dotnet restore src/Chats -r linux-x64 -s https://api.nuget.org/v3/index.json
 
 FROM ubuntu:24.04 AS runtime
