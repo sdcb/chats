@@ -6,7 +6,7 @@ COPY src/Chats/Chats.csproj src/Chats/
 RUN dotnet restore src/Chats -r linux-x64 -s https://api.nuget.org/v3/index.json
 
 FROM ubuntu:24.04 AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends libsqlite3-0 ca-certificates libstdc++6 zlib1g && rm -rf /var/lib/apt/lists/* && install -d -o 1654 -g 1654 /data
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates libstdc++6 zlib1g && rm -rf /var/lib/apt/lists/* && install -d -o 1654 -g 1654 /data
 FROM node:24-alpine AS web
 WORKDIR /web
 COPY src/web/package*.json .

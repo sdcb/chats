@@ -5,7 +5,7 @@ namespace Chats;
 
 static class Operations
 {
-    public const string Version = "2.0.0-alpha.1";
+    public const string Version = "2.0.0-alpha.2";
     public static void Run(string[] args, string path)
     {
         try

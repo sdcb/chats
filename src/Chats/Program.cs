@@ -4,6 +4,9 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 
+#if STATIC_SQLITE
+SQLitePCL.raw.SetProvider(new SQLitePCL.SQLite3Provider_sqlite3());
+#else
 if (OperatingSystem.IsLinux())
 {
     // Runtime packages include the versioned soname. The unversioned symlink is a development file.
@@ -12,7 +15,10 @@ if (OperatingSystem.IsLinux())
 }
 SQLitePCL.raw.SetProvider(OperatingSystem.IsWindows()
     ? new SQLitePCL.SQLite3Provider_winsqlite3() : new SQLitePCL.SQLite3Provider_sqlite3());
-string folder = Path.GetFullPath(Environment.GetEnvironmentVariable("CHATS_DATA") ?? "data");
+#endif
+var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true)
+    .AddEnvironmentVariables("CHATS_").AddCommandLine(args).Build();
+string folder = Path.GetFullPath(config["data"] ?? "data");
 string path = Path.Combine(folder, "chats.db");
 if (args is ["serve", ..]) args = args[1..];
 else if (args.Length > 0 && args[0] != "--urls" && !args[0].StartsWith("--urls=", StringComparison.Ordinal))
@@ -22,6 +28,8 @@ else if (args.Length > 0 && args[0] != "--urls" && !args[0].StartsWith("--urls="
 }
 Operations.EnsureFolder(folder);
 var builder = WebApplication.CreateSlimBuilder(args);
+builder.Logging.ClearProviders().AddJsonConsole();
+if (config["urls"] is string urls) builder.WebHost.UseUrls(urls);
 builder.WebHost.ConfigureKestrel(options =>
 {
     options.AddServerHeader = false;
