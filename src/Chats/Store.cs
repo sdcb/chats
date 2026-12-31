@@ -69,24 +69,15 @@ sealed partial class Store : IDisposable
         Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.digest=$p0 AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
             r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key)).FirstOrDefault();
 
-    const string Routes = """
-        FROM models m JOIN channel_models b ON b.model_id=m.id JOIN channels c ON c.id=b.channel_id
-        WHERE m.enabled AND c.enabled
-        """;
-    public ModelList Models(long user) => new(Read("SELECT DISTINCT m.name " + Routes + " ORDER BY m.name", r => new ModelItem(r.GetString(0))));
-    public Destination? Resolve(string name) =>
-        Read("SELECT c.name,c.base_url,c.secret,b.upstream,m.input_price,m.output_price " + Routes +
-             " AND m.name=$p0 ORDER BY b.priority DESC,c.id LIMIT 1",
-            r => new Destination(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.GetInt64(5)), name).FirstOrDefault();
-
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public Overview Snapshot(long before = 0) => new(
-        Read("SELECT id,name,base_url,enabled,secret<>'' FROM channels ORDER BY id",
-            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4))),
-        Read("SELECT id,name,input_price,output_price,enabled FROM models ORDER BY id",
-            r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4))),
-        Read("SELECT model_id,channel_id,upstream,priority FROM channel_models ORDER BY priority DESC,channel_id",
-            r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3))),
+        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry FROM channels ORDER BY id",
+            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4),r.GetString(5),r.GetInt32(6),r.GetBoolean(7))),
+        Read("SELECT id,name,input_price,output_price,enabled,rates,context,display FROM models ORDER BY id",
+            r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4),Rates.Parse(Str(r,5)),r.GetInt32(6),Str(r,7),
+                Read("SELECT user_id FROM grants WHERE model_id=$p0",g=>g.GetInt64(0),r.GetInt64(0)))),
+        Read("SELECT model_id,channel_id,upstream,priority,weight,protocols,rates FROM channel_models ORDER BY priority DESC,channel_id",
+            r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3),r.GetInt32(4),r.GetString(5),Rates.Parse(Str(r,6)))),
         Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id",AccountRow),
         Keys(),
         Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
@@ -123,7 +114,7 @@ sealed partial class Store : IDisposable
             (resource=="keys" && x.UserId!=actor.UserId) ||
             (resource=="revoke" && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1",actor.UserId,x.Id)!=1)))
             throw new UnauthorizedAccessException();
-        var result=Apply(resource,x);
+        var result=Configure(resource,x,Apply(resource,x));
         Audit(actor.UserId,resource,result.Id);
         return result;
     });

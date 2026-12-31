@@ -3,6 +3,7 @@ import { Check, ChevronRight, Link2, Pencil, Plus, Unlink, X } from 'lucide-reac
 import {
   money,
   time,
+  type Rates,
   type Account,
   type Binding,
   type Channel,
@@ -65,7 +66,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               <td>
                 <strong>{c.name}</strong>
               </td>
-              <td>{c.baseUrl}</td>
+              <td>{c.baseUrl}<p>{c.protocols}</p></td>
               <td>{c.hasSecret ? '••••••••' : '—'}</td>
               <td>{badge(c.enabled)}</td>
               <td>{editBtn(c)}</td>
@@ -80,8 +81,8 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
       <>
         <p className="subtitle">
           {t(
-            '客户端使用模型名。网关选择优先级最高的可用渠道，同优先级优先选择先创建的渠道。',
-            'Clients use the public name. The highest enabled priority wins, then the oldest channel.',
+            '客户端使用模型名。网关选择优先级最高的可用渠道，同优先级按权重选择。',
+            'Clients use the public name. The highest enabled priority wins, then weighted selection.',
           )}
         </p>
         {s.models.map((m) => (
@@ -115,7 +116,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
                     <tr key={b.channelId}>
                       <td>{c.name}</td>
                       <td>{b.upstream}</td>
-                      <td>{b.priority}</td>
+                      <td>{b.priority} · ×{b.weight}</td>
                       <td>{badge(c.enabled)}</td>
                       <td>
                         <div className="row">
@@ -262,8 +263,14 @@ export function Editor({
     const data = new FormData(e.currentTarget)
     const n = (key: string) => Number(data.get(key))
     const amount = (key: string) => Math.round(n(key) * 1e6)
+    const rates: Rates = {}
+    for(const [field, value] of data.entries()) if(field.startsWith('price-') && value!=='')
+      rates[field.slice(6) as keyof Rates]=Math.round(Number(value)*1e6)
     try {
       await save(r, {
+        protocols:data.getAll('protocol').join(','),timeout:n('timeout')||120,retry:data.has('retry'),
+        grants:data.getAll('grant').map(Number),display:data.get('display'),context:n('context'),
+        weight:n('weight')||1,rates:Object.keys(rates).length?rates:null,
         id: x.id || 0,
         name: data.get('name'),
         enabled: r === 'keys' || data.has('enabled'),
@@ -414,6 +421,38 @@ export function Editor({
             'user',
             s.users.filter((u) => u.enabled),
           )}
+        {['channels','bindings'].includes(r) && <fieldset>
+          <legend>{t('原生协议','Native protocols')}</legend>
+          {['chat','responses','messages'].map(proto=><label className="check" key={proto}>
+            <input type="checkbox" name="protocol" value={proto} defaultChecked={(x.protocols??(r==='channels'?'chat':'')).split(',').includes(proto)}/>{proto}
+          </label>)}
+          {r==='bindings' && <p>{t('留空继承渠道','Leave empty to inherit channel protocols')}</p>}
+        </fieldset>}
+        {r==='channels' && <>
+          <label>{t('首字及空闲超时（秒）','First byte and idle timeout (s)')}<input type="number" min={1} max={1800} name="timeout" defaultValue={x.timeout??120}/></label>
+          <label className="check"><input type="checkbox" name="retry" defaultChecked={x.retry}/>{t('允许对 429 / 503 或连接失败切换一次','Allow one failover on 429, 503 or connect failure')}</label>
+        </>}
+        {r==='bindings' && <label>{t('同优先级权重','Weight within priority')}<input name="weight" type="number" min="1" max="10000" defaultValue={x.weight??1}/></label>}
+        {r==='models' && <>
+          <label>{t('显示名','Display name')}<input name="display" defaultValue={x.display??''}/></label>
+          <label>{t('上下文长度（0 未知）','Context tokens (0 unknown)')}<input type="number" name="context" min={0} defaultValue={x.context??0}/></label>
+          <details><summary>{t('用户白名单（空为全员）','Allowed users (empty allows all)')}</summary>
+            {s.users.map(u=><label className="check" key={u.id}><input name="grant" type="checkbox" value={u.id} defaultChecked={x.grants?.includes(u.id)}/>{u.name}</label>)}
+          </details>
+        </>}
+        {['models','bindings'].includes(r) && <details>
+          <summary>{t('定价、成本与预扣','Pricing, expenses and holds')}</summary>
+          <p>{t('美元 / 百万 Token。绑定填写任意价格后替换模型扩展价格。','USD per million tokens. Setting any binding rate replaces extended model rates.')}</p>
+          <div className="pair">{(Object.entries({
+            ...(r==='bindings'?{input:t('输入','Input'),output:t('输出','Output')}:{}),
+            read:t('缓存读','Cache read'),write:t('缓存写','Cache write'),fee:t('每次费用 USD','USD per call'),hold:t('预扣 USD','Hold USD'),
+            expenseInput:t('输入成本','Input cost'),expenseOutput:t('输出成本','Output cost'),
+            expenseRead:t('缓存读成本','Read cost'),expenseWrite:t('缓存写成本','Write cost'),expenseFee:t('单次成本 USD','Cost per call USD')
+          }) as [keyof Rates,string][]).map(([field,label])=>{
+            const value=x.rates?.[field]
+            return <label key={field}>{label}<input type="number" min="0" max="1000" step="0.000001" name={'price-'+field} defaultValue={value==null?'':value/1e6}/></label>
+          })}</div>
+        </details>}
         {r === 'credit' && (
           <label>
             {x.name} · {t('调账金额（美元，负数为扣款）', 'Amount in USD, negative to deduct')}

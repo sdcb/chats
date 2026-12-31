@@ -93,6 +93,7 @@ app.Use(async (ctx, next) =>
     }
 });
 
+app.UseRouting();
 Access.Map(app,path,adminDigest);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {

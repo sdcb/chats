@@ -1,6 +1,7 @@
-export type Channel = { id: number; name: string; baseUrl: string; enabled: boolean; hasSecret: boolean }
-export type Model = { id: number; name: string; inputPrice: number; outputPrice: number; enabled: boolean }
-export type Binding = { modelId: number; channelId: number; upstream: string; priority: number }
+export type Rates = Partial<Record<'input'|'output'|'read'|'write'|'fee'|'hold'|'expenseInput'|'expenseOutput'|'expenseRead'|'expenseWrite'|'expenseFee',number|null>>
+export type Channel = { protocols:string; timeout:number; retry:boolean; id: number; name: string; baseUrl: string; enabled: boolean; hasSecret: boolean }
+export type Model = { rates?:Rates; context?:number; display?:string; grants?:number[]; id: number; name: string; inputPrice: number; outputPrice: number; enabled: boolean }
+export type Binding = { weight:number; protocols:string; rates?:Rates; modelId: number; channelId: number; upstream: string; priority: number }
 export type Account = { id: number; name: string; enabled: boolean; unlimited: boolean; balance: number; admin:boolean; email?:string }
 export type Key = { id: number; name: string; userId: number; prefix: string; expires?:number; enabled: boolean }
 export type Hour = {

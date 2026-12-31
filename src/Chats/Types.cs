@@ -2,9 +2,9 @@ using System.Text.Json.Serialization;
 
 namespace Chats;
 
-record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret);
-record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled);
-record Binding(long ModelId, long ChannelId, string Upstream, int Priority);
+record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret,string Protocols,int Timeout,bool Retry);
+record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled,Rates? Rates=null,int Context=0,string? Display=null,long[]? Grants=null);
+record Binding(long ModelId, long ChannelId, string Upstream, int Priority,int Weight,string Protocols,Rates? Rates);
 record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled,bool Admin=false,string? Email=null);
 record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled,long? Expires=null);
 record Hour(long HourStart, long Requests, long Errors, long Input, long Output, long Cost, long DurationMs);
@@ -15,7 +15,8 @@ record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[
     Hour[] Hours, Entry[] Logs, Movement[] Ledger) { public Profile? Me {get;init;} }
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
-    long UserId, bool Unlimited, long Amount,string? Password,string? Email,bool Admin,long? Expires);
+    long UserId, bool Unlimited, long Amount,string? Password,string? Email,bool Admin,long? Expires,
+    string? Protocols,int? Timeout,bool Retry,int? Weight,Rates? Rates,int Context,string? Display,long[]? Grants);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record Failure(Problem Error);
@@ -23,7 +24,6 @@ record Health(string Status, string Version, bool Embedded);
 record ModelItem(string Id, string Object = "model", long Created = 0, string Owned_by = "chats");
 record ModelList(ModelItem[] Data, string Object = "list");
 record Identity(long UserId, long? KeyId, bool CanSpend,bool Admin=false);
-record Destination(string Channel, string BaseUrl, string Secret, string Upstream, long InputPrice, long OutputPrice);
 sealed class Meter
 {
     public long? Input, Output, Ttft;
@@ -32,6 +32,7 @@ sealed class Meter
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(Rates))]
 [JsonSerializable(typeof(Login))]
 [JsonSerializable(typeof(Report))]
 [JsonSerializable(typeof(Overview))]

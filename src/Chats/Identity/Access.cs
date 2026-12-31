@@ -93,7 +93,7 @@ static class Access
         {
             var route=ctx.Request.Path;
             bool gateway=route.StartsWithSegments("/v1");
-            if(!gateway && !route.StartsWithSegments("/api")) { await next(ctx); return; }
+            if(ctx.GetEndpoint() is not RouteEndpoint { Order: < int.MaxValue } || (!gateway && !route.StartsWithSegments("/api"))) { await next(ctx); return; }
             var key=Key(ctx);
             bool login=route.Equals("/api/login");
             Identity? caller;

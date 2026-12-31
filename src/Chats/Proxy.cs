@@ -21,7 +21,7 @@ static class Proxy
         }
         string name = model.GetString()!;
         Destination? route;
-        using (var db = new Store(path)) route = db.Resolve(name);
+        using (var db = new Store(path)) route = db.Resolve(name,caller.UserId,"chat").FirstOrDefault();
         if (route == null) { await WebError.Send(ctx, 404, "No enabled route for this model."); return; }
 
         var meter = new Meter { Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True };
