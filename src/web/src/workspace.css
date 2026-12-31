@@ -128,6 +128,26 @@ nav small {
   padding: 12px;
   overflow: auto;
 }
+aside .brand small {
+  display: none;
+}
+.personal .stats {
+  margin-bottom: 0;
+}
+.personal .stats .panel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.personal .key-filters input,
+.personal .key-filters select,
+.personal .row select {
+  width: auto;
+  max-width: 100%;
+}
+.personal .key-filters input {
+  width: min(220px, 100%);
+}
 .personal .stats b {
   font-size: clamp(16px, 1.65vw, 24px);
   overflow-wrap: anywhere;

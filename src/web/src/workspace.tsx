@@ -279,6 +279,21 @@ function UsageTable({ rows, t, global }: { rows: Usage[]; t: Translate; global: 
                           + {money(r.price.fee)} {t('每次', 'per call')}
                         </p>
                       )}
+                      {r.price &&
+                        r.input != null &&
+                        r.output != null &&
+                        r.state === 'settled' &&
+                        r.protocol !== 'count' && (
+                          <p>
+                            {t('按费率估算', 'Rate estimate')} ({num(r.input - r.cached - r.written)} ×{' '}
+                            {money(r.price.input)} + {num(r.cached)} × {money(r.price.read)} +{' '}
+                            {num(r.written)} × {money(r.price.write)} + {num(r.output)} ×{' '}
+                            {money(r.price.output)}) / 1,000,000 + {money(r.price.fee)}
+                            {' · '}
+                            {t('实际入账（含尾差或人工调整）', 'Settled with rounding or adjustments')}{' '}
+                            {money(r.cost)}
+                          </p>
+                        )}
                       {r.source && (
                         <p>
                           {t(
@@ -445,7 +460,7 @@ function Overview({ s, t, scope, go }: { scope: string; go: (p: 'playground' | '
         ].map(([label, value]) => (
           <section className="panel" key={label}>
             <small>{label}</small>
-            <b>{value}</b>
+            <b title={value}>{value}</b>
           </section>
         ))}
       </div>

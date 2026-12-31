@@ -103,7 +103,7 @@ export function Keys({
           <code>{base}</code>
           <CopyValue value={base} t={t} />
         </div>
-        <div className="row">
+        <div className="row key-filters">
           <input
             type="search"
             aria-label={t('搜索密钥', 'Find keys')}
