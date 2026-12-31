@@ -1058,3 +1058,11 @@ label.check {
     animation: none !important;
   }
 }
+
+.monitor {display:grid;grid-template-columns:minmax(0,1fr);gap:18px}
+.monitor form {flex-wrap:wrap;align-items:end;gap:15px;margin-bottom:18px}
+.monitor form label {max-width:100%}
+.monitor form input[type=number] {width:110px}
+fieldset {margin-top:16px;border:1px solid var(--border);border-radius:12px}
+summary {cursor:pointer;padding:12px 0;color:var(--brand)}
+.dialog {max-height:90dvh;overflow:auto}

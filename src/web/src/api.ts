@@ -25,6 +25,7 @@ export type Entry = {
   input: number | null
   output: number | null
   cost: number
+  request:string;protocol:string;cached:number;expense:number;retries:number;state:string
   stream: boolean
 }
 export type Movement = {

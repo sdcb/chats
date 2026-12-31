@@ -90,7 +90,24 @@ def check(g, mock):
     assert g.overview()['users'][1]['balance']==51
     with contextlib.closing(sqlite3.connect(g.root/'data'/'gateway.db')) as db:
         assert db.execute('select sum(cost) from daily').fetchone()==(49,)
-        assert db.execute('select sum(retries) from requests').fetchone()==(5,)
+        assert db.execute('select sum(retries) from requests').fetchone()==(3,)
+    g.change('credit',userId=user,amount=500)
+    for mode in ('shadow','enforce'):
+        g.change('policy',scope='model',target=model,capacity=1,mode=mode,fair=True)
+        mock.busy.clear()
+        mock.release.clear()
+        with ThreadPoolExecutor() as pool:
+            first=pool.submit(call,pause=True)
+            assert mock.busy.wait(4)
+            try:
+                assert len(g.call('/api/monitor',g.admin)['active'])==1
+                _,h=g.call('/v1/responses',key,req,429 if mode=='enforce' else 200,True)
+                if mode=='enforce': assert h['Retry-After']=='1'
+                assert g.call('/api/monitor',g.admin)['decisions'][0]['mode']==mode
+            finally:
+                mock.release.set()
+            first.result()
+    print('PASS admission shadow / enforce and Retry-After')
     print('PASS native protocols, cache pricing, grants, failover, holds and idempotent settlement')
 
 

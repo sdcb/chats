@@ -128,6 +128,11 @@ app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
     using var db = new Store(path);
     await ctx.Response.WriteAsJsonAsync(db.Models(Access.Current(ctx)!.UserId), Wire.Default.ModelList);
 }));
+app.MapGet("/api/monitor",new RequestDelegate(async ctx=>{
+    if(!Access.Current(ctx)!.Admin) {await WebError.Send(ctx,403,"Forbidden.");return;}
+    using var db=new Store(path);
+    await ctx.Response.WriteAsJsonAsync(db.Monitor(),Wire.Default.Dashboard);
+}));
 app.MapGet("/api/receipts/{id}",new RequestDelegate(async ctx=>{
     using var db=new Store(path);
     var receipt=db.GetReceipt(Access.Current(ctx)!.UserId,ctx.Request.RouteValues["id"]!.ToString()!);

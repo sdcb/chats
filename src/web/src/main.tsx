@@ -34,6 +34,7 @@ import {
 import { available, elapsed, manage, money, num, overview, request, time, type State, type Translate } from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
+import {Monitor} from './monitor'
 import './style.css'
 
 const icons = {
@@ -46,6 +47,7 @@ const icons = {
   logs: ScrollText,
   ledger: Wallet,
   account: KeyRound,
+  monitor: Activity,
 }
 type Page = keyof typeof icons
 const pages = Object.keys(icons) as Page[]
@@ -240,7 +242,7 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                 'TTFT',
                 t('耗时', 'Duration'),
                 t('输入 / 输出', 'In / Out'),
-                t('费用', 'Cost'),
+                t('费用', 'Cost'),...(!short?['API','ID',t('缓存','Cached'),'tok/s',t('成本','Expense'),t('重试','Retries'),t('结算','Settlement')]:[]),
               ].map((c) => (
                 <th key={c}>{c}</th>
               ))}
@@ -265,6 +267,9 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                   {num(l.input)} / {num(l.output)}
                 </td>
                 <td>{money(l.cost)}</td>
+                {!short&&<><td>{l.protocol}</td><td><code>{l.request}</code></td><td>{l.cached}</td>
+                <td>{l.output && l.durationMs>(l.ttftMs??0)?(l.output*1000/(l.durationMs-(l.ttftMs??0))).toFixed(1):'—'}</td>
+                <td>{money(l.expense)}</td><td>{l.retries}</td><td>{l.state}</td></>}
               </tr>
             ))}
           </tbody>
@@ -305,6 +310,7 @@ function App() {
     keys: t('API 密钥', 'API keys'),
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
+    monitor:t('监控与并发','Concurrency'),
     account:t('我的账户','My account'),
     ledger: t('账户流水', 'Ledger'),
   }
@@ -650,7 +656,8 @@ function App() {
             <label>{t('新密码（至少 12 个字符）','New password (12+ characters)')}<input type="password" name="password" autoComplete="new-password" minLength={12} required/></label>
             <button className="primary">{t('修改密码并重新登录','Change password and sign out')}</button>
           </form>}
-          {!['logs', 'overview', 'playground','account'].includes(page) && (
+          {page==='monitor'&&s.me.admin&&<Monitor s={s} t={t}/>}
+          {!['logs', 'overview', 'playground','account','monitor'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />
           )}
         </main>

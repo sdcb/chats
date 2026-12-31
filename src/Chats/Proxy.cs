@@ -30,6 +30,7 @@ static class Proxy
         Destination[] routes;
         using(var db=new Store(path)) routes=db.Resolve(name,caller.UserId,protocol);
         if(routes.Length==0) {await WebError.Send(ctx,404,"No enabled route for this model and protocol.");return;}
+        routes=Admission.PreferHealthy(routes);
         var meter=new Meter { Request=id,Protocol=count?"count":protocol,Stream=root.TryGetProperty("stream",out var flag) && flag.ValueKind==JsonValueKind.True };
         var route=routes[0];
         bool reserved=false;
@@ -42,6 +43,13 @@ static class Proxy
             {
                 using(var db=new Store(path))
                 {
+                    if(!Admission.Enter(db,caller,routes[i],meter))
+                    {
+                        status=429;
+                        ctx.Response.Headers.RetryAfter="1";
+                        await WebError.Send(ctx,429,"Concurrency limit reached.");
+                        return;
+                    }
                     if(!db.Reserve(caller,name,routes[i],meter))
                     {
                         status=402;
@@ -66,6 +74,7 @@ static class Proxy
                 {
                     using var db=new Store(path);
                     db.Attempt(meter,route,502,watch.ElapsedMilliseconds);
+                    Admission.Observe(route.ChannelId,502);
                     meter.Retries++;
                     continue;
                 }
@@ -73,7 +82,7 @@ static class Proxy
                 {
                     status=(int)response.StatusCode;
                     using(var db=new Store(path)) db.Attempt(meter,route,status,watch.ElapsedMilliseconds);
-                    if(retry && status is 429 or 503) {meter.Retries++;continue;}
+                    if(retry && status is 429 or 503) {Admission.Observe(route.ChannelId,status);meter.Retries++;continue;}
                     await Relay(ctx,response,route,watch,meter,idle);
                     return;
                 }
@@ -89,8 +98,13 @@ static class Proxy
         }
         finally
         {
-            using var db=new Store(path);
-            if(reserved) db.Record(caller,name,route,status,watch.ElapsedMilliseconds,meter);
+            Admission.Exit(id);
+            if(reserved)
+            {
+                if(status!=402) Admission.Observe(route.ChannelId,status);
+                using var db=new Store(path);
+                db.Record(caller,name,route,status,watch.ElapsedMilliseconds,meter);
+            }
         }
     }
 

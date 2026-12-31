@@ -83,10 +83,10 @@ sealed partial class Store : IDisposable
         Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
             r => new Hour(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)), Now / 3600 * 3600 - 23 * 3600),
         Read("""
-            SELECT l.id,l.created,u.name,l.model,l.channel,l.status,l.duration_ms,l.ttft_ms,l.input,l.output,l.cost,l.stream
-            FROM usage_logs l JOIN users u ON u.id=l.user_id WHERE l.id<$p0 ORDER BY l.id DESC LIMIT 50
+            SELECT l.id,l.created,u.name,l.model,l.channel,l.status,l.duration_ms,l.ttft_ms,l.input,l.output,l.cost,l.stream,r.request,r.protocol,r.cached,r.expense,r.retries,r.queue_ms,r.state
+            FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id WHERE l.id<$p0 ORDER BY l.id DESC LIMIT 50
             """, r => new Entry(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt32(5),
-                r.GetInt64(6), Optional(r, 7), Optional(r, 8), Optional(r, 9), r.GetInt64(10), r.GetBoolean(11)), before > 0 ? before : long.MaxValue),
+                r.GetInt64(6), Optional(r, 7), Optional(r, 8), Optional(r, 9), r.GetInt64(10), r.GetBoolean(11),Str(r,12),Str(r,13),Optional(r,14)??0,Optional(r,15)??0,Optional(r,16)??0,Optional(r,17)??0,Str(r,18)), before > 0 ? before : long.MaxValue),
         Read("SELECT l.created,u.name,l.delta,l.balance,l.reason,l.usage_id FROM ledger l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 50",
             r => new Movement(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), Optional(r, 5))));
 
@@ -123,6 +123,7 @@ sealed partial class Store : IDisposable
     {
         switch (resource)
         {
+            case "policy": return SetPolicy(x);
             case "channels":
                 if (!Uri.TryCreate(x.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
                     || uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" || x.Secret?.Any(char.IsControl) == true)
