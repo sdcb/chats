@@ -51,7 +51,7 @@ public class TransportTests
         await http.Start();
         await g.Start();
         var user = g.Add("users", ("name", "tester"), ("unlimited", true));
-        var key = g.Manage("keys", Obj(("name", "session"), ("userId", user), ("allowedModels", new JsonArray("Alpha")))).Text("key");
+        var key = g.AsOwner(user, "keys", Obj(("name", "session"), ("userId", user), ("allowedModels", new JsonArray("Alpha")))).Text("key");
         var model = g.Add("models", ("name", "Alpha"), ("inputPrice", 1000000), ("outputPrice", 2000000));
         long Channel(Upstream server, string protocols)
         {
@@ -144,7 +144,7 @@ public class TransportTests
         string backup = Path.Combine(g.Root, "backup");
         g.Cli("db", "snapshot", backup);
         Assert.Equal(new[] { "chats.db", "gateway.db" }, Directory.GetFiles(backup, "*.db", SearchOption.AllDirectories).Select(Path.GetFileName).Order());
-        var limited = g.Manage("keys", Obj(("userId", user), ("name", "quota"), ("budget", 61))).Text("key");
+        var limited = g.AsOwner(user, "keys", Obj(("userId", user), ("name", "quota"), ("budget", 61))).Text("key");
         g.Raw(path, limited, body);
         g.Raw(path, limited, body, 402);
         Policy(1);

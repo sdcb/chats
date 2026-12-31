@@ -85,14 +85,19 @@ sealed partial class Store
     {
         var me = ProfileFor(caller.UserId)!;
         var list = Models(caller.UserId).Data;
-        if (caller.Admin) return Snapshot(before, query["user"].ToString(), query["model"].ToString(), query["channel"].ToString()) with { Me = me, Available = list };
+        if (caller.Admin) return Snapshot(before, query["user"].ToString(), query["model"].ToString(), query["channel"].ToString(), query["scope"] == "all") with { Me = me, Available = list, Keys = Keys(caller.UserId) };
         return new Overview([], list.Select((m, i) => new Model(i + 1, m.Id, 0, 0, true)).ToArray(), [],
             Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users WHERE id=$p0", AccountRow, caller.UserId),
             Keys(caller.UserId), [], [], [])
         { Me = me, Available = list };
     }
-    public KeyInfo[] Keys(long? user = null) => Read("SELECT id,user_id,name,prefix,enabled,expires,budget,models FROM api_keys WHERE $p0 IS NULL OR user_id=$p0 ORDER BY id DESC",
-        r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), Optional(r, 5), Optional(r, 6), Str(r, 7)), user);
+    KeyInfo[] Keys(long user) => Read("""
+        SELECT k.id,k.user_id,k.name,k.prefix,k.enabled,k.expires,k.budget,k.models,k.suffix,k.created,k.protected_key IS NOT NULL,k.restricted,
+               coalesce(a.spent,0),a.latest FROM api_keys k LEFT JOIN
+               (SELECT token,sum(cost) spent,max(latest) latest FROM activity WHERE owner=$p0 GROUP BY token) a ON k.id=a.token
+        WHERE k.user_id=$p0 AND deleted IS NULL ORDER BY k.id DESC
+        """, r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), Optional(r, 5), Optional(r, 6), Str(r, 7),
+            Str(r, 8), Optional(r, 9), r.GetBoolean(10), r.GetBoolean(11), r.GetInt64(12), Optional(r, 13)), user);
     static Account AccountRow(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetBoolean(3), r.GetBoolean(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetString(6));
 }
 

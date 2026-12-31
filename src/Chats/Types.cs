@@ -6,7 +6,7 @@ record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecre
 record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled, Rates? Rates = null, int Context = 0, string? Display = null, long[]? Grants = null);
 record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates);
 record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, bool Admin = false, string? Email = null);
-record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires, long? Budget, string? Models);
+record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires, long? Budget, string? Models, string? Suffix, long? Created, bool Copyable, bool Restricted, long Spent, long? LastUsed);
 record Hour(long HourStart, long Requests, long Errors, long Input, long Output, long Cost, long DurationMs);
 record Entry(long Id, long Created, string User, string Model, string Channel, int Status, long DurationMs,
     long? TtftMs, long? Input, long? Output, long Cost, bool Stream, string? Request, string? Protocol, long Cached, long Expense, long Retries, long QueueMs, string? State, string? Evidence);
@@ -17,7 +17,7 @@ record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
     long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
-    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath, string[]? CapabilityList, long? Revision, ModelReview[]? Reviews);
+    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath, string[]? CapabilityList, long? Revision, ModelReview[]? Reviews, long? PreviousBudget);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record AnthropicFailure(string Type, Problem Error);
@@ -75,6 +75,10 @@ sealed class Meter
 [JsonSerializable(typeof(Rates))]
 [JsonSerializable(typeof(Login))]
 [JsonSerializable(typeof(Report))]
+[JsonSerializable(typeof(Product[]))]
+[JsonSerializable(typeof(UsageRow[]))]
+[JsonSerializable(typeof(Bill[]))]
+[JsonSerializable(typeof(Summary[]))]
 [JsonSerializable(typeof(Overview))]
 [JsonSerializable(typeof(Change))]
 [JsonSerializable(typeof(Result))]

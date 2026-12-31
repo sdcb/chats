@@ -3,7 +3,6 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { Check, ChevronRight, Link2, Pencil, Plus, Unlink, X } from 'lucide-react'
 import {
   money,
-  time,
   type Rates,
   type Account,
   type Binding,
@@ -167,40 +166,6 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
         )}
       </>
     )
-  if (page === 'keys')
-    return (
-      <>
-        <p className="subtitle">
-          {t('客户端 Base URL', 'Client base URL')} &nbsp;<code>{location.origin}/v1</code>
-        </p>
-        {table(
-          [name, user, t('密钥前缀', 'Prefix'), status, op],
-          s.keys.map((k) => (
-            <tr key={k.id}>
-              <td>{k.name}</td>
-              <td>{s.users.find((u) => u.id === k.userId)?.name}</td>
-              <td>
-                <code>{k.prefix}…</code>
-                {k.budget != null && (
-                  <small>
-                    {t('剩余额度', 'Remaining')} {money(k.budget)}
-                  </small>
-                )}
-                {k.models && <small>{k.models}</small>}
-                {k.expires && <small>{time(k.expires)}</small>}
-              </td>
-              <td>{badge(k.enabled)}</td>
-              <td>
-                {k.enabled && (
-                  <button onClick={() => edit({ resource: 'revoke', item: k })}>{t('撤销', 'Revoke')}</button>
-                )}
-              </td>
-            </tr>
-          )),
-          t('为客户端创建独立的密钥。', 'Create a dedicated key for your client.'),
-        )}
-      </>
-    )
   if (page === 'users')
     return (
       <>
@@ -230,29 +195,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
         )}
       </>
     )
-  return (
-    <>
-      <p className="subtitle">
-        {t(
-          '最近 50 笔变动。按上游返回的用量计费，缺少用量的请求不扣款。',
-          'Last 50 entries. Requests without reported usage are not charged.',
-        )}
-      </p>
-      {table(
-        [t('时间', 'Time'), user, t('事由', 'Reason'), t('变动', 'Amount'), t('结余', 'Balance')],
-        s.ledger.map((l, i) => (
-          <tr key={i}>
-            <td>{time(l.created)}</td>
-            <td>{l.user}</td>
-            <td>{l.usageId ? t('请求', 'Request') + ' #' + l.usageId : t('手工调账', 'Adjustment')}</td>
-            <td>{money(l.delta)}</td>
-            <td>{money(l.balance)}</td>
-          </tr>
-        )),
-        t('暂无变动。', 'No entries yet.'),
-      )}
-    </>
-  )
+  return null
 }
 
 export function Editor({
@@ -354,6 +297,7 @@ export function Editor({
           retry: data.has('retry'),
           maintenance: data.has('maintenance'),
           healthPath: data.get('healthPath'),
+          previousBudget: r === 'keys' ? x.budget : undefined,
           budget: data.get('budget') ? amount('budget') : null,
           allowedModels: data.has('allow') ? data.getAll('allow') : null,
           grants: data.getAll('grant').map(Number),
@@ -374,7 +318,7 @@ export function Editor({
           inputPrice: amount('in'),
           outputPrice: amount('out'),
           amount: amount('amount'),
-          userId: r === 'credit' ? x.id : n('user'),
+          userId: r === 'credit' ? x.id : s.me.id,
           modelId: x.modelId || n('model'),
           channelId: x.channelId || n('channel'),
           priority: n('priority'),
@@ -611,11 +555,28 @@ export function Editor({
               <>
                 <label>
                   {t('有效期至（可选）', 'Expires (optional)')}
-                  <input type="datetime-local" name="expires" />
+                  <input
+                    type="datetime-local"
+                    name="expires"
+                    defaultValue={
+                      x.expires
+                        ? new Date(x.expires * 1000 - new Date(x.expires * 1000).getTimezoneOffset() * 60000)
+                            .toISOString()
+                            .slice(0, 19)
+                        : ''
+                    }
+                    step="1"
+                  />
                 </label>
                 <label>
                   {t('密钥额度（留空不限）', 'Key budget (blank for unlimited)')}
-                  <input name="budget" type="number" min="0" step="0.000001" />
+                  <input
+                    name="budget"
+                    defaultValue={x.budget == null ? '' : x.budget / 1e6}
+                    type="number"
+                    min="0"
+                    step="0.000001"
+                  />
                 </label>
                 <fieldset>
                   <legend>
@@ -624,21 +585,22 @@ export function Editor({
                       'Allowed models (none selected inherits user access)',
                     )}
                   </legend>
-                  {s.models.map((m) => (
-                    <label className="check" key={m.id}>
-                      <input type="checkbox" name="allow" value={m.name} />
-                      {m.name}
+                  {[
+                    ...new Set<string>([...s.available.map((m) => m.id), ...JSON.parse(x.models || '[]')]),
+                  ].map((model) => (
+                    <label className="check" key={model}>
+                      <input
+                        type="checkbox"
+                        name="allow"
+                        value={model}
+                        defaultChecked={JSON.parse(x.models || '[]').includes(model)}
+                      />
+                      {model}
                     </label>
                   ))}
                 </fieldset>
               </>
             )}
-            {r === 'keys' &&
-              selector(
-                t('用户', 'User'),
-                'user',
-                s.users.filter((u) => u.enabled),
-              )}
             {['channels', 'bindings'].includes(r) && (
               <ProtocolFields
                 value={x.protocols ?? (r === 'channels' ? 'chat,chat-stream' : '')}

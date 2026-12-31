@@ -11,28 +11,29 @@ static class MigrationLauncher
 
     public static async Task<int> Run(string[] args)
     {
-        if (args is [] or ["-h" or "--help"] or ["new-api", "--help"])
+        if (args is ["-h" or "--help"] or ["new-api", "--help" or "-h"] or ["--offline", "--help"])
         {
-            Console.WriteLine("""
-                chats migrate [--offline] new-api [--sqlite FILE] ACTION
-                  --analyze                Check schema, counts and common blockers
-                  --generate-plan FILE     Write a new draft for manual review
-                  --dry-run DIR PLAN       Rehearse without writing the destination
-                  --apply DIR PLAN         Create a new gateway database
-                  --verify DIR PLAN        Compare before first startup
-                  --site                   Export homepage JSON
-                PostgreSQL reads CHATS_NEW_API_PG. Use a read-only source copy.
-                Set CHATS_MIGRATE_PATH to the matching local executable for offline use.
-                """);
+            Console.WriteLine(MigrateCommand.Help);
             return 0;
         }
-        bool offline = args is ["--offline", ..];
-        if (offline) args = args[1..];
-        if (args is not (["new-api", ..] or ["--version"])) return 2;
+        bool version = args is ["--version"] or ["--offline", "--version"];
+        MigrateCommand? options;
+        try { options = version ? null : MigrateCommand.Parse(args); }
+        catch (ArgumentException e)
+        {
+            Console.Error.WriteLine(e.Message + " See 'chats migrate --help'.");
+            return 2;
+        }
         try
         {
-            string path = await Resolve(offline);
+            string path = await Resolve(options?.Offline ?? args.Length == 2);
             var info = new ProcessStartInfo(path) { UseShellExecute = false };
+            if (version) args = ["--version"];
+            else if (options!.DirectoryPath == null && string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CHATS_DATA")))
+            {
+                var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true).Build();
+                if (config["data"] is string folder) info.Environment["CHATS_DATA"] = folder;
+            }
             foreach (string arg in args) info.ArgumentList.Add(arg);
             using var process = Process.Start(info) ?? throw new IOException();
             await process.WaitForExitAsync();

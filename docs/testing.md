@@ -11,7 +11,7 @@ After the publish step, `dotnet test` at the repository root and Visual Studio T
 
 ## Explicit tests
 
-The default suite includes SQLite migration. Three tests need additional tools or a separate build. Run these commands after the Release test build above. The PostgreSQL rehearsal starts a temporary PostgreSQL 16 container bound to loopback and removes it after the run. Browser screenshots go to `artifacts/screenshots`.
+The default suite includes SQLite migration. Explicit cases cover a million synthetic usage rows, additional tools and a separate build. Run these commands after the Release test build above. The PostgreSQL rehearsal starts a temporary PostgreSQL 16 container bound to loopback and removes it after the run. Browser screenshots go to `artifacts/screenshots`.
 
 ~~~sh
 dotnet test --project tests/Chats.Tests.csproj -c Release --no-build --explicit only --filter-method MigrationTests.PostgreSQL
@@ -33,7 +33,8 @@ To run every case with the prerequisites installed use `dotnet test --project te
 | CapabilityTests | Discovery, separate model scopes, dry probe, override, conflict, throttle, binding eligibility and credential rotation |
 | TransportTests | Two WS turns, cancellation, shared HTTP queue, overflow, timeout, RPM, gzip, zstd, compact, key budget, diagnostics, maintenance and circuit isolation |
 | StartupTests.MaintenanceAndSnapshotRotation | Scheduled HTTP health check, pruning and paired snapshot rotation on restart |
-| MigrationTests | Disposable SQLite and PostgreSQL 16, read-only snapshot, MFA and IP restriction rejection, dry run, import, verification, login and balance checks |
+| MigrationTests | Disposable SQLite and PostgreSQL 16, interactive and unattended import, cancellation, replacement and backup, active instance refusal, restricted identities and keys, homepage, pricing, login and balances |
+| WorkspaceTests | One million synthetic rows, cursor page, request lookup, personal and global summaries and rebuild |
 | HistoryTests | Bootstrap retirement, session revocation, ordinary user permissions, cross-account isolation, two sessions, immutable replies, branch selection, online backup and clean restore, checksum rejection |
 | StartupTests | Text and JSON startup, configuration precedence, compatible file layouts, committed WAL, name collisions and obsolete schema refusal |
 | StartupTests.StaleReservation | Baseline schema, simulated stale reservation and synthetic recovery row |

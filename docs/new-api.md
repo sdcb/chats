@@ -1,64 +1,49 @@
-# New API → Chats v2
+# Import New API into Chats
 
 [中文指南](new-api.zh.md)
 
-Use an isolated SQLite backup or read-only PostgreSQL copy. The destination is a fresh SQLite gateway database. MySQL, usage history and incremental synchronization are outside this release. Keep source, plans, staging directories and backups private.
+Run `chats migrate` from your working directory. The optional `new-api` subcommand selects the same wizard.
 
-Run `chats migrate --help` offline. Release binaries fetch the matching NativeAOT tool from the same GitHub tag, verify its embedded SHA256 before execution and cache it under `~/.chats/tools`. For disconnected systems set `CHATS_MIGRATE_PATH` to the absolute path of the matching release tool or place it next to Chats as `chats-migrate` (`.exe` on Windows). On Unix grant the tool owner execute permission. Use `chats migrate --offline new-api ...` to prohibit downloads. Unpaired development and Docker builds require an explicitly trusted path and check only the version. Use the official paired CLI for migration.
+1. Press Enter for PostgreSQL and paste an Npgsql connection string such as `Host=localhost;Port=5432;Database=newapi;Username=newapi;Password=...`. Input is hidden in a terminal. Choose 2 for a consistent SQLite backup file. MySQL is unsupported.
+2. Review the destination, counts, opening balance and warnings. Type `y` to import or press Enter to cancel. The tool checks SQLite integrity, foreign keys and imported rows before installing the result.
+3. Run the printed start command. Sign in with the original administrator account. Review balances, prices, channel capabilities and public content before routing traffic.
 
-## Inspect a copy
+The source snapshot is read-only. Rehearse with a copy and a fresh directory. For cutover, pause source writes and wait for outstanding requests to settle. Later changes will not be synchronized.
 
-~~~sh
-chats migrate new-api --sqlite backup.db --analyze
-chats migrate new-api --sqlite backup.db --generate-plan plan.json
-~~~
+## Automation
 
-Create the SQLite backup with the SQLite backup API or .backup, including all committed WAL changes. For PostgreSQL omit `--sqlite backup.db` throughout and set `CHATS_NEW_API_PG` in a protected environment. Never pass a connection string on the command line.
-
-Analysis checks required columns, counts and common blockers. A nonzero exit signals a failure or a blocker. Generation refuses to overwrite a file and may still write a draft for schema-compatible sources with blockers. Review the report. Fill in missing quota scale, currency, protocols and every -1 price. Routes default to maintenance. Review upstream URLs before enabling. Source ratios and group discounts do not uniquely determine the target prices. Dry-run also validates actual data, password formats and monetary precision.
-
-## Plan
-
-Save a local plan.json. The channel keys are source IDs. The default base URL appends /v1, so supply baseUrl explicitly when the source already includes it. Enter prices as integer millionths of a currency unit per million tokens. Specify all four prices even if zero. Confirm quotaPerUnit against the source. The importer rejects fractional micro-units and checks an explicit QuotaPerUnit option when present.
-
-~~~json
-{
-  "quotaPerUnit": 500000,
-  "currency": "$",
-  "prices": {
-    "example": {"input": 1000000, "output": 4000000, "read": 20000, "write": 1000000}
-  },
-  "channels": {
-    "1": {"protocols": ["chat", "responses", "ws", "compact", "messages"], "retry": false},
-    "2": {"protocols": ["messages"], "maintenance": true, "baseUrl": "https://example.invalid/v1"}
-  }
-}
-~~~
+Inject `CHATS_NEW_API_PG` through the process environment for PostgreSQL. For SQLite, use the following example.
 
 ~~~sh
-chats migrate new-api --sqlite backup.db --dry-run ./candidate plan.json
-chats migrate new-api --sqlite backup.db --apply ./candidate plan.json
-chats migrate new-api --sqlite backup.db --verify ./candidate plan.json
+export CHATS_NEW_API_SQLITE=/backups/new-api.db
+export CHATS_DATA=./imported
+export CHATS_MIGRATE_NON_INTERACTIVE=1
+chats migrate
 ~~~
 
-Each command opens a separate read-only snapshot. Freeze writes and drain in-flight billing for a final import. Apply requires a nonexistent destination. It stages a fresh database, verifies it against the in-memory import, then renames the directory. Verify compares the mapped rows against a fresh snapshot, ignoring opening ledger timestamps. Run it **before** starting Chats, changing settings or logging in. Investigate differences and abandoned staging directories privately. Never rerun into an existing instance.
+Setting only a source still prompts for confirmation. Choose one source variable. An explicit `--sqlite FILE` overrides both. Keep the source outside the destination. Destination precedence is `--data DIR`, `CHATS_DATA`, data in the working directory's chats.json, then ./data.
 
-## Mapping and review
+`--non-interactive` also enables unattended mode. Success writes a JSON report to stdout. Prompts and diagnostics go to stderr. Exit codes are 0 for success, 1 for cancellation or failure and 2 for argument errors. Clear temporary variables after use.
 
-- The first active root becomes owner 1. Other IDs are mapped in imports. Supported roles are 1, 10 and 100. Review administrator access. Sign in with the existing username and password. Supported bcrypt and Argon2id hashes (Argon2id v19, m=19456, t=2, p=1, 16-byte salt and 32-byte output) are upgraded to PBKDF2 on successful login with a password of at least 12 characters. Rotate shorter passwords.
-- Client keys are stored as digests. Imported tokens accept the usual sk- prefix and a bare token. Verify expiry, enabled state, model restrictions, remaining key and user quotas and opening ledger totals. Deleted users and tokens are omitted. Orphan tokens are reported and skipped.
-- Only the default group is supported. Active two-factor authentication, active subscriptions, unsupported hashes, multi-key channels and unsupported token restrictions block this import. With an explicit top-level "quarantineRestrictedKeys": true, keys carrying IP or non-default group restrictions are retained disabled and reported by ID. Recreate equivalent controls before issuing replacement keys. This option never enables restricted keys. Review all warnings. Channels with header or parameter overrides require maintenance mode. Reproduce those requirements separately before enabling. Inspect custom proxy settings, pricing, discounts, protocol compatibility and rate policies manually.
-- Enabled abilities retain source model mappings, priority and positive weights. Zero weights become 1. Disabled bindings are omitted. Identical endpoints generate suggestions only. Verify credentials, price, mappings and protocols before combining channels. A shared pool can cover distinct channels.
-- The opening balance replaces historical replay. Keep the original system for historical usage, invoices, audit, identity integrations and rollback. Recreate pool rules before routing traffic. Test a rollback on copies. After accepting new writes, reconcile deltas before changing the traffic owner again.
+## Replacement and recovery
+
+Each import creates an independent instance. Stop the existing instance first. Interactive replacement requires typing `OVERWRITE`. Unattended replacement requires `--overwrite` or `CHATS_MIGRATE_OVERWRITE=1`. Unrecognized directories and symbolic links are rejected.
+
+After staging and verification the entire previous directory moves to a sibling named `<directory>.backup-<timestamp>-<suffix>`, including conversations, logs, keys and snapshots. Protect both directories as sensitive data. To restore, stop Chats, preserve the new directory and point the previous executable at the backup. Reconcile any intervening writes.
+
+## What transfers
+
+- Accounts, supported bcrypt and Argon2id hashes, opening balances and API keys. One usable root is required. Users with MFA, active subscriptions, non-default groups, unknown roles or unsupported hashes are disabled. Unsupported IP or group restrictions disable keys. Orphaned and malformed keys are skipped.
+- QuotaPerUnit defaults to 500000 per USD. Balances must be exactly representable in micro-USD. When logs are available, the wizard streams usage and error rows (types 2 and 5) in batches. It preserves source IDs, tokens, recognized cache metadata and original charges. Deleted keys retain historical references only. Request counts, tokens, costs, charge links and account balances are reconciled.
+- Successful top-ups with explicit credit quotas, redemptions and consumption feed the historical ledger. An opening adjustment reconciles these events to the current balance without charging again. Historical running balances marked ≈ are estimates. Raw HTTP statuses, error bodies, ambiguous credits and separate logging databases are excluded.
+- Back up workspace.key or the external CHATS_MASTER_KEY after import. See [recovery instructions](operations.md#storage-backup-and-rollback).
+- Channels, active default-group bindings, upstream aliases, priorities and weights. Fixed fees, token ratios and single linear tier expressions are supported. Models with uncertain prices are disabled. Check cache prices and group multipliers.
+- Types 1, 62 and 63 start with Chat Completions and streaming. Type 14 starts with Messages, streaming and token counting. Unknown types, multiple keys and request overrides require review in maintenance mode. Probe Responses, WebSocket and other capabilities before enabling them.
 
 ## Homepage
 
-Full imports include SystemName, ServerAddress, HomePageContent and Footer. To review just the public fields from a local copy, set CHATS_NEW_API_PG as above and run this command in PowerShell 7.
+Brand, public address, homepage and footer are imported automatically. HTML is converted to Markdown where possible. Review links and public content since layout and interactive elements are omitted.
 
-~~~powershell
-chats migrate new-api --site | Set-Content -Encoding utf8 homepage.json
-~~~
+## Offline use
 
-In Site settings choose Load JSON. Review the preview and select Publish. Keep this file private until you review the text and links. Check the base URL, especially when moving to a new domain. Missing fields fall back to Chats defaults.
-
-The converter preserves Markdown and extracts the first HTML heading, introduction, section text and HTTP(S) links where possible. It drops scripts, forms, styles and embedded pages. It does not fetch external pages. Long text is trimmed to field limits. Full migration verifies the imported preferences, so verify before editing the site.
+`chats migrate --help` works without downloading anything. Release builds fetch the paired tool on demand and verify SHA256. For offline use, place the matching tool beside Chats as `chats-migrate` (Windows `chats-migrate.exe`) or set `CHATS_MIGRATE_PATH` to its absolute path. Run `chats migrate --offline`.

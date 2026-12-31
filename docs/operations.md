@@ -12,7 +12,7 @@ If another process owns the address, Chats writes one error to stderr and exits 
 
 The first start generates `admin.key` unless you supply a random `CHATS_ADMIN_KEY` (24–256 non-whitespace characters). Until Admin sets a password the setup secret also permits bootstrap administration over HTTP Bearer. Keep the listener private during setup. Changing the file does not reset a password.
 
-Use TLS at the ingress, enforce Secure cookies there if TLS terminates outside Kestrel, disable proxy buffering and suppress request body and credential logging. Trust only operators to configure upstreams. Restrict network egress and protect the entire data directory and backups, which contain plaintext upstream secrets, history, keys in digest form and session state.
+Use TLS at the ingress, enforce Secure cookies there if TLS terminates outside Kestrel, disable proxy buffering and suppress request body and credential logging. Trust only operators to configure upstreams. Restrict network egress and protect the entire data directory and backups, which contain plaintext upstream secrets, history, encrypted client keys and session state.
 
 The Dockerfile targets Linux x64. Mount persistent local storage writable by UID 1654.
 
@@ -49,7 +49,9 @@ Review pending and missingUsage separately even if healthy is true. Reconciliati
 
 ## Storage, backup and rollback
 
-`gateway.db` holds identity, routing, accounting and operations. `chats.db` holds conversations and messages. The development baseline replaces earlier alpha schemas. Start with an empty directory. Keep prior files and their corresponding binary together. Legacy filename recovery only applies to a compatible schema. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. During development, edit the single baseline per database and test with fresh data. Freeze baselines and add incremental upgrades once deployed.
+`gateway.db` holds identity, routing, accounting and operations. `chats.db` holds conversations and messages. The development baseline replaces earlier alpha schemas. Start with an empty directory. Keep prior files and their corresponding binary together. Legacy filename recovery only applies to a compatible schema. Gateway timestamps use Unix seconds and conversation timestamps use milliseconds. Migrations use embedded numbered SQL, checksums, transactions and WAL. Gateway schema 2 upgrades compatible schema 1 files. Preserve the original directory before upgrading. Run `chats db rebuild-stats` during maintenance to regenerate usage aggregates from the ledger-linked request rows. This holds a write transaction.
+
+Keep `workspace.key` with the instance or provide the same `CHATS_MASTER_KEY` (32 random bytes encoded as Base64) at import, startup and recovery. The gateway checks its fingerprint at startup. Paired snapshots include the file when present. Protect the entire snapshot as carefully as active credentials. For an external master key, store a separate secure backup. Individual database backups omit the key. Restore it before starting Chats. Never replace the master key in place.
 
 ~~~sh
 chats db status
@@ -61,7 +63,7 @@ chats db backup history-snapshot.db --chats
 
 The history backup flag `--chats` also accepts the earlier alias `--playground`. Status, schema and integrity-check target the gateway. The backup command uses SQLite online backup, validates a temporary copy and refuses to overwrite a destination. Each database has its own snapshot time. Quiesce writes for a coordinated pair. Keep the setup key separately if still active.
 
-Before an upgrade, preserve both snapshots and the old executable. Restore into a new empty directory with the service stopped. Rename the pair to gateway.db and chats.db. Never copy live WAL sidecars into a restore. Set CHATS_DATA, run `chats db migrate` followed by `chats doctor`, then verify login, a known conversation, ledger and pending items before switching traffic. To roll back, start the previous binary with its matching pre-upgrade snapshots. Account for any intervening writes. No automatic downgrade is provided.
+Before an upgrade, preserve both snapshots and the old executable. Restore into a new empty directory with the service stopped. Rename the pair to gateway.db and chats.db. Restore workspace.key or the external master key. Never copy live WAL sidecars into a restore. Set CHATS_DATA, run `chats db migrate` followed by `chats doctor`, then verify login, a known conversation, ledger and pending items before switching traffic. To roll back, start the previous binary with its matching pre-upgrade snapshots. Account for any intervening writes. No automatic downgrade is provided.
 
 ## Shared capacity
 

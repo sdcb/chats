@@ -33,7 +33,7 @@ static class Operations
                         chats [serve] [--urls http://127.0.0.1:5000] [--log-format text|json]
                         chats doctor
                         chats migrate --help
-                        chats db migrate
+                        chats db migrate | rebuild-stats
                         chats db backup <new-file.db> [--chats]
                         chats db status | schema | integrity-check
                         chats probe channel <id> [--protocol <name>|--suite full]
@@ -76,6 +76,10 @@ static class Operations
                     if (files.History != Store.Playground(path) || files.History == path) throw new InvalidDataException("Migrate file names first.");
                     CreatePair(path, Path.GetFullPath(root), 0);
                     break;
+                case ["db", "rebuild-stats"]:
+                    using (var gateway = new Store(path)) gateway.RebuildStats();
+                    Console.WriteLine("Rebuilt usage aggregates.");
+                    break;
                 case ["db", "migrate"]:
                     EnsureFolder(Path.GetDirectoryName(path)!);
                     Store.Initialize(path);
@@ -114,7 +118,7 @@ static class Operations
                     break;
                 case ["db", "backup", var destination]:
                     Backup(path, Path.GetFullPath(destination));
-                    Console.WriteLine("Verified SQLite backup created. Keep admin.key separately.");
+                    Console.WriteLine("Verified SQLite backup created. Preserve workspace.key or CHATS_MASTER_KEY separately alongside admin.key.");
                     break;
                 default:
                     Console.Error.WriteLine("Unknown command. Run chats --help.");
@@ -150,13 +154,15 @@ static class Operations
         EnsureFolder(stage);
         Backup(path, Path.Combine(stage, "gateway.db"));
         Backup(Store.Playground(path), Path.Combine(stage, "chats.db"), true);
+        var master = Path.Combine(Path.GetDirectoryName(path)!, KeyVault.FileName);
+        if (File.Exists(master)) File.Copy(master, Path.Combine(stage, KeyVault.FileName));
         Directory.Move(stage, Path.Combine(root, name));
         if (keep == 0) return;
         foreach (var dir in new DirectoryInfo(root).EnumerateDirectories("chats-*").Where(x => x.Name != name && x.Name.Length == 54 &&
             !x.Attributes.HasFlag(FileAttributes.ReparsePoint) && Guid.TryParseExact(x.Name[^32..], "N", out _)).OrderByDescending(x => x.LastWriteTimeUtc).Skip(keep - 1))
         {
             var files = dir.GetFiles();
-            if (files.Length != 2 || files.Any(f => f.Name is not ("gateway.db" or "chats.db")) || dir.GetDirectories().Length != 0) continue;
+            if (files.Length is not (2 or 3) || files.Any(f => f.Name is not ("gateway.db" or "chats.db" or KeyVault.FileName)) || dir.GetDirectories().Length != 0) continue;
             foreach (var file in files) file.Delete();
             dir.Delete();
         }

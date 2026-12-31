@@ -6,7 +6,7 @@ ASP.NET Core Minimal APIs run under .NET 10 NativeAOT. Wire types use System.Tex
 
 The first owner can use a setup secret until they set a password. Passwords use salted PBKDF2-SHA256 (600,000 iterations). Sessions last seven days, use HttpOnly SameSite=Strict cookies and are revoked on password change. Cookie writes and login require JSON and `X-Chats: 1`. Login is limited to 20 attempts per minute per connection IP. Behind a reverse proxy callers may share a limit.
 
-Client keys are random 192-bit secrets stored as digests with a display prefix. They authorize inference only. Enabled users see their own keys, history and receipts. Administrators manage trusted destinations and prices. Management responses omit upstream credentials. The server keeps upstream secrets in retrievable form in the gateway database.
+Client keys are random 192-bit secrets authenticated by digest. A separate AES-256-GCM copy of each new or imported key binds the owner and digest as associated data. Only the owner can manage or retrieve a key, including on administrator accounts. Deleted rows retain accounting links and lose the encrypted copy. Existing digest-only keys continue to work but cannot be recovered. They authorize inference only. Enabled users see their own keys, history and receipts. Administrators manage trusted destinations and prices. Management responses omit upstream credentials. The server keeps upstream secrets in retrievable form in the gateway database.
 
 ## Request path
 
@@ -45,5 +45,7 @@ React sends native inference requests using the current session. The separate `/
 The browser renders text, GFM and selected highlighted code languages. Inspect keeps the first 262,144 response characters in memory. History and usage logs have separate lifetimes. The request ID links a message to a receipt. Deleting a conversation leaves accounting intact.
 
 ## Diagnostic isolation
+
+Hourly usage aggregates are maintained transactionally by owner, key, model, channel and protocol. Personal queries enforce the caller ID in SQL. Only administrator requests with explicit global scope can select a different user. Log and ledger pagination use descending (created, id) cursors.
 
 The gateway database owns reservations, settlements, billing usage, audit and current health state. Conversation trees live in chats.db. Runtime events, new upstream attempts and scheduler decisions use an independent SQLite writer in logs.db. A bounded in-memory window bridges the delay between admission and persistence for the live monitor and attempt lookup. Legacy gateway rows remain readable. Each response.create WebSocket turn has its own request ID. Attempt duration measures cumulative elapsed time up to the upstream response or failure. Inference duration covers the whole turn. Diagnostic loss cannot undo a ledger entry.

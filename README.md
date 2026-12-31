@@ -8,11 +8,11 @@ This branch is independent of [Chats 1.x](https://github.com/sdcb/chats/tree/mai
 
 Use `chats logs -f` or the administrator’s [Runtime logs](docs/operations.md#runtime-logs) page to trace requests. Billing and audit records remain independent of diagnostic retention.
 
-The public homepage at / shows your brand, API base URL and Markdown guide. Sign in and open **Site settings** to preview changes, choose a site-wide accent and publish. The main icon stays fixed. [Import an existing homepage](docs/new-api.md#homepage).
+The public homepage at / shows your brand, API base URL and Markdown guide. Sign in and open **Site settings** to preview changes, choose a site-wide accent and publish. The main icon stays fixed. [New API imports include the homepage](docs/new-api.md#homepage).
 
-One channel can serve HTTP, SSE and Responses WebSockets. Discover models and [probe capabilities](docs/architecture.md#protocols-and-capabilities) before saving a channel. Watch individual checks finish, stop a batch or retry one operation. [Rehearse a New API import](docs/new-api.md) or start with an empty directory.
+One channel can serve HTTP, SSE and Responses WebSockets. Discover models and [probe capabilities](docs/architecture.md#protocols-and-capabilities) before saving a channel. Watch individual checks finish, stop a batch or retry one operation. [Run the New API wizard](docs/new-api.md) with `chats migrate` or start with an empty directory.
 
-**Development schema reset.** Use a fresh data directory for this build. Preserve older alpha databases with their original binary. See [capability routing](docs/architecture.md#protocols-and-capabilities).
+**Personal workspace (v2 branch).** Overview, usage logs, statistics and ledger open on your own data. Administrators can explicitly select all users. The model catalog shows effective protocol capabilities, available price variants and client examples. Back up your data and the [workspace encryption key](docs/operations.md#storage-backup-and-rollback) before changing builds. The alpha.3 release predates these changes.
 
 ## First run
 
@@ -28,7 +28,7 @@ Server logs default to text. Use `chats serve --log-format json` for structured 
 2. Add a trusted **channel**. Include the version prefix in its base URL, such as `https://api.openai.com/v1`. Select the native protocols the upstream supports.
 3. Add a public **model**, for example `coding`. Bind it to the channel with the upstream model ID. An empty user allowlist permits every enabled account.
 4. Try **Playground**. Editing a prompt or regenerating an answer creates a branch. Use Inspect to compare the request with the raw response and copy a cURL example.
-5. Create a separate API key per client. Copy it once. Credit prepaid users before sending paid traffic.
+5. Create a separate API key per client. Manage, copy, disable or delete your own keys from **API keys**. Credit prepaid users before sending paid traffic.
 
 ~~~sh
 curl http://127.0.0.1:5000/v1/chat/completions \

@@ -62,9 +62,10 @@ sealed partial class Store
                 + (decimal)written * price.ExpenseWrite + (decimal)output * price.ExpenseOutput) / 1000000) + price.ExpenseFee;
         }
         Run("""
-            INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,ttft_ms,input,output,cost,stream)
-            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11)
-            """, now, owner.UserId, owner.KeyId, model, route.Channel, status, elapsed, meter.Ttft, meter.Input == null ? null : input, meter.Output, charge, meter.Stream);
+            INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,ttft_ms,input,output,cost,stream,reference,kind,hits,writes,saved)
+            VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11,$p12,$p13,$p14,$p15,$p16)
+            """, now, owner.UserId, owner.KeyId, model, route.Channel, status, elapsed, meter.Ttft, meter.Input == null ? null : input, meter.Output, charge, meter.Stream,
+            meter.Request, meter.Protocol, cached, written, billable && !missing ? (long)((decimal)cached * (route.InputPrice - (price.Read ?? route.InputPrice)) / 1000000m) : null);
         long usage = Number("SELECT last_insert_rowid()");
         Run("""
             UPDATE requests SET usage_id=$p0,state=$p1,cached=$p2,written=$p3,expense=$p4,retries=$p5,queue_ms=$p6
@@ -111,8 +112,8 @@ sealed partial class Store
         if (usage == 0)
         {
             Run("""
-                INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,cost,stream)
-                SELECT created,user_id,key_id,model,channel,599,0,0,0 FROM requests WHERE request=$p0
+                INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,cost,stream,reference,kind)
+                SELECT created,user_id,key_id,model,channel,599,0,0,0,request,protocol FROM requests WHERE request=$p0
                 """, request);
             usage = Number("SELECT last_insert_rowid()");
             Run("UPDATE requests SET usage_id=$p0 WHERE request=$p1", usage, request);

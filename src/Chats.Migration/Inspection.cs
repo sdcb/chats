@@ -13,11 +13,11 @@ static class Inspection
         return multi.ToString() is not ("False" or "false" or "0");
     }
 
-    public static int Run(DbConnection source, DbTransaction tx, string? output)
+    public static HashSet<string> CheckSchema(DbConnection source, DbTransaction tx)
     {
-        var counts = new Dictionary<string, long>();
+        var columnsFound = new HashSet<string>();
         var blockers = new List<string>();
-        var warnings = new List<string>();
+
         void Query(string sql, Action<DbDataReader> read)
         {
             using var cmd = source.CreateCommand();
@@ -26,15 +26,17 @@ static class Inspection
             using var reader = cmd.ExecuteReader();
             while (reader.Read()) read(reader);
         }
-        void Check(string table, string columns)
+        void Check(string table, string columns, bool optional = false)
         {
             var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Query(source is SqliteConnection
                 ? $"SELECT name FROM pragma_table_info('{table}')"
                 : $"SELECT attname FROM pg_attribute WHERE attrelid=to_regclass('{table}') AND attnum>0 AND NOT attisdropped",
                 r => names.Add(r.GetString(0)));
+            foreach (string name in names) columnsFound.Add(table + "." + name);
+            if (optional && names.Count == 0) return;
             if (names.Count == 0) blockers.Add($"Missing table {table}");
-            else foreach (var col in columns.Split(' '))
+            else foreach (var col in columns.Split(' ', StringSplitOptions.RemoveEmptyEntries))
                 if (!names.Contains(col)) blockers.Add($"Missing column {table}.{col}");
         }
         Check("users", "id username password role status quota email group deleted_at");
@@ -44,51 +46,22 @@ static class Inspection
         Check("options", "key value");
         Check("two_fas", "is_enabled deleted_at");
         Check("user_subscriptions", "status");
-        void Count(string key, string from, string? reason = null)
-        {
-            Query($"SELECT count(*) FROM {from}", r => counts[key] = r.GetInt64(0));
-            if (reason != null && counts[key] > 0) blockers.Add(reason);
-        }
-        var plan = new Plan(0, "", new(), new());
-        if (blockers.Count == 0)
-        {
-            Count("users", "users WHERE deleted_at IS NULL");
-            Count("keys", "tokens WHERE deleted_at IS NULL");
-            Count("channels", "channels");
-            Count("owners", "users WHERE deleted_at IS NULL AND role=100 AND status=1");
-            if (counts["owners"] == 0) blockers.Add("No active owner");
-            Count("twoFactor", "two_fas WHERE is_enabled AND deleted_at IS NULL", "Active two-factor authentication");
-            Count("subscriptions", "user_subscriptions WHERE status='active'", "Active subscriptions");
-            Count("unsupportedUsers", """users WHERE deleted_at IS NULL AND (role NOT IN (1,10,100) OR "group" NOT IN ('','default'))""", "Unsupported user roles or groups");
-            Count("restrictedKeys", """tokens WHERE deleted_at IS NULL AND (trim(allow_ips)<>'' OR "group" NOT IN ('','default'))""", "Restricted keys require explicit quarantine");
-            Count("otherGroups", """abilities WHERE "group"<>'default'""", "Unsupported route groups");
-            Query("SELECT value FROM options WHERE key='QuotaPerUnit'", r =>
-            {
-                if (long.TryParse(r.GetString(0), out var n) && n > 0) plan = plan with { QuotaPerUnit = n };
-            });
-            if (plan.QuotaPerUnit == 0) warnings.Add("Set quotaPerUnit from source settings.");
-            Query("SELECT id,channel_info,header_override,param_override FROM channels WHERE status=1 ORDER BY id", r =>
-            {
-                long id = r.GetInt64(0);
-                if (MultiKey(r[1].ToString())) blockers.Add($"Multi-key channel {id}");
-                if (r[2].ToString() is not ("" or "{}") || r[3].ToString() is not ("" or "{}"))
-                    warnings.Add($"Channel {id} has overrides. Keep in maintenance.");
-                plan.Channels[id] = new Route([], Maintenance: true);
-            });
-            Query("SELECT DISTINCT model FROM abilities WHERE enabled AND channel_id IN (SELECT id FROM channels WHERE status=1) ORDER BY model",
-                r => plan.Prices[r.GetString(0)] = new Price(-1, -1, -1, -1));
-            counts["models"] = plan.Prices.Count;
-            if (plan.Prices.Count == 0) blockers.Add("No enabled routes");
-            warnings.Add("Review currency, all prices, protocols, maintenance and base URLs. Run --dry-run before import.");
-            if (output != null)
-            {
-                using var file = new FileStream(output, FileMode.CreateNew, FileAccess.Write);
-                using var writer = new Utf8JsonWriter(file, new() { Indented = true });
-                JsonSerializer.Serialize(writer, plan, MigrationJson.Default.Plan);
-            }
-        }
-        Console.WriteLine(JsonSerializer.Serialize(new Analysis(source is SqliteConnection ? "sqlite" : "postgresql",
-            counts, blockers, warnings), MigrationJson.Default.Analysis));
-        return blockers.Count == 0 ? 0 : 1;
+        Check("logs", "id user_id created_at type model_name quota prompt_tokens completion_tokens use_time is_stream channel_id token_id", true);
+        Check("top_ups", "", true);
+        Check("redemptions", "", true);
+        if (blockers.Count > 0) throw new ImportError(string.Join(". ", blockers));
+        return columnsFound;
+    }
+
+    public static bool SupportedPassword(string hash)
+    {
+        if (hash.Length == 60 && hash[..4] is "$2a$" or "$2b$" or "$2y$" &&
+            int.TryParse(hash.AsSpan(4, 2), out int cost) && cost is >= 4 and <= 14 && hash[6] == '$')
+            return hash[7..].All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '/');
+        if (!hash.StartsWith("$argon2id$v=19$m=19456,t=2,p=1$", StringComparison.Ordinal)) return false;
+        var parts = hash.Split('$');
+        return parts.Length == 6 && parts[4].Length == 22 && parts[5].Length == 43 &&
+            Convert.TryFromBase64String(parts[4] + "==", stackalloc byte[16], out int salt) && salt == 16 &&
+            Convert.TryFromBase64String(parts[5] + "=", stackalloc byte[32], out int bytes) && bytes == 32;
     }
 }

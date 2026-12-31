@@ -11,7 +11,7 @@ public class GatewayTests
         var other = g.Add("users", ("name", "Other"), ("unlimited", true));
         var key = g.Key(user);
         var denied = g.Key(other);
-        g.Manage("keys", Obj(("userId", user), ("name", "Old"), ("expires", 1)), 400);
+        g.AsOwner(user, "keys", Obj(("userId", user), ("name", "Old"), ("expires", 1)), 400);
         void Credit(int amount) => g.Manage("credit", Obj(("userId", user), ("amount", amount)));
         Credit(100);
         var prices = Obj(("name", "Pro"), ("inputPrice", 1000000), ("outputPrice", 2000000));

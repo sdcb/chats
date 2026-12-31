@@ -57,10 +57,27 @@ public class HistoryTests
         a.Call("manage/credit", Obj(("userId", user), ("amount", 1)), 403);
         a.Call("manage/keys", Obj(("name", "key"), ("userId", 1)), 403);
         var key = a.Call("manage/keys", Obj(("name", "key"), ("userId", user)));
-        c.Call("manage/revoke", Obj(("id", key["id"])), 403);
+        var mine = Obj(("id", key["id"]));
+        foreach (var action in new[] { "revoke", "delete-key", "copy-key", "key-status", "keys" })
+        {
+            c.Call("manage/" + action, mine, 403);
+            admin.Call("manage/" + action, mine.With(("userId", user)), 403);
+        }
+        admin.Call("manage/keys", Obj(("userId", user), ("name", "foreign")), 403);
+        Assert.Empty(admin.Call("overview").Items("keys"));
+        Assert.Equal(key.Text("key"), a.Call("manage/copy-key", mine).Text("key"));
+        a.Call("manage/keys", mine.With(("userId", user), ("name", "edited"), ("budget", 400)));
+        Assert.Equal("edited", a.Call("overview")["keys"]![0]!.Text("name"));
+        a.Call("manage/key-status", mine.With(("enabled", false)));
+        g.Raw("/v1/models", key.Text("key"), status: 401);
+        a.Call("manage/key-status", mine.With(("enabled", true)));
         g.Raw("/v1/models", key.Text("key"));
         a.Call("manage/revoke", Obj(("id", key["id"])));
         g.Raw("/v1/models", key.Text("key"), status: 401);
+        a.Call("manage/delete-key", mine);
+        Assert.Empty(a.Call("overview").Items("keys"));
+        a.Call("manage/key-status", mine.With(("enabled", true)), 403);
+        Assert.Equal(0L, Sql(g.Db, "SELECT count(*) FROM api_keys WHERE protected_key IS NOT NULL"));
         var thread = a.Call("conversations", Obj(("title", "First"), ("settings", Obj(("model", "test")))));
         var path = "conversations/" + thread.Text("id");
         Assert.Equal(thread.Text("id"), b.Call("conversations")[0]!.Text("id"));
@@ -108,6 +125,7 @@ public class HistoryTests
         using var restored = new Gateway();
         Directory.CreateDirectory(restored.Data);
         File.Copy(Path.Combine(g.Root, "gw.db"), restored.Db);
+        File.Copy(Path.Combine(g.Data, "workspace.key"), Path.Combine(restored.Data, "workspace.key"));
         var backup = Path.Combine(g.Root, "play.db");
         var legacy = Path.Combine(restored.Data, "playground.db");
         File.Copy(backup, legacy);

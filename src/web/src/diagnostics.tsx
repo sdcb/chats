@@ -48,8 +48,11 @@ const initial = {
   since: '',
 }
 export function Diagnostics({ t }: { t: Translate }) {
-  const [draft, edit] = useState(initial),
-    [query, set] = useState(initial),
+  const [draft, edit] = useState(() => ({
+      ...initial,
+      'request-id': new URLSearchParams(location.search).get('request-id') ?? '',
+    })),
+    [query, set] = useState(draft),
     [report, show] = useState<Report>(),
     [live, follow] = useState(false),
     [error, fail] = useState(''),

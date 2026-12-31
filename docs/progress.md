@@ -16,7 +16,7 @@
 | P0.12 | Maintenance, bounded HTTP failover, protocol circuits and health checks |
 | P0.13 | Shared pools, queue bounds, fair admission, user caps and RPM |
 | P0.14 | Key budgets and model restrictions, currency, missing usage policy and evidence |
-| P0.15 | [SQLite and PostgreSQL New API import](new-api.md), dry runs and verification |
+| P0.15 | [SQLite and PostgreSQL New API import](new-api.md), interactive and unattended modes, automatic verification |
 | P0.16 | Operator and CLI protocol probes, attempt history and queue monitoring |
 | P0.17 | Latency statistics, filtered logs, scheduled paired snapshots and diagnostic retention |
 | P0.18 | Protocol families, channel defaults and model-specific capability rules, one development baseline per database |
@@ -33,9 +33,13 @@
 | P0.29 | Separate protocol and status colors |
 | P0.30 | System, light and dark appearance, seven accents and density preferences |
 
+## Personal workspace
+
+The v2 branch includes owner-only key management, a model catalog, personal and administrator views for spend, logs, rollups and ledger entries, CSV export and New API history reconciliation. See [migration](new-api.md) and [backup requirements](operations.md#storage-backup-and-rollback).
+
 ## Site identity
 
-Administrators can preview and publish a branded homepage and a shared accent. Visitors retain theme mode, language and density preferences. The New API importer supports both full migration and standalone site export.
+Administrators can preview and publish a branded homepage and a shared accent. Visitors retain theme mode, language and density preferences. The New API importer automatically includes site settings.
 
 [Verification](testing.md) · [Operating limits](operations.md) · [Next steps](roadmap.md)
 

@@ -81,13 +81,27 @@ sealed partial class Store : IDisposable
         finally { transaction = null; }
     }
 
+    static KeyVault vault = null!;
+    public void OpenVault(string folder) => Atomic(() =>
+    {
+        var stored = Read("SELECT value FROM preferences WHERE name='vault'", r => r.GetString(0)).SingleOrDefault();
+        vault = new KeyVault(folder, stored != null);
+        if (stored != null && stored != vault.Fingerprint) throw new InvalidDataException("Mismatched workspace.key or CHATS_MASTER_KEY.");
+        if (stored == null)
+        {
+            if (!File.Exists(Path.Combine(folder, KeyVault.FileName))) vault.Save(folder);
+            Run("INSERT INTO preferences VALUES('vault',$p0)", vault.Fingerprint);
+        }
+        return true;
+    });
+
     public Identity? Authenticate(string key) =>
         Read("SELECT u.id,k.id,u.unlimited OR u.balance>0,u.name FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
             r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2), false, r.GetString(3)), Hash(key), key.StartsWith("sk-", StringComparison.Ordinal) ? null : Hash("sk-" + key)).SingleOrDefault();
 
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
-    public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "") => new(
+    public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "", bool activity = true) => new(
         Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url,capability_revision FROM channels ORDER BY id",
             r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9), r.GetInt64(10),
  Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)))),
@@ -97,15 +111,15 @@ sealed partial class Store : IDisposable
         Read("SELECT model_id,channel_id,upstream,priority,weight,protocols,rates FROM channel_models ORDER BY priority DESC,channel_id",
             r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), Rates.Parse(Str(r, 6)))),
         Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id", AccountRow),
-        Keys(),
-        Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
+        [],
+        !activity ? [] : Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
             r => new Hour(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)), Now / 3600 * 3600 - 23 * 3600),
-        Read("""
+        !activity ? [] : Read("""
             SELECT l.id,l.created,u.name,l.model,l.channel,l.status,l.duration_ms,l.ttft_ms,l.input,l.output,l.cost,l.stream,r.request,r.protocol,r.cached,r.expense,r.retries,r.queue_ms,r.state,r.evidence
             FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id WHERE l.id<$p0 AND ($p1='' OR u.name=$p1) AND ($p2='' OR l.model=$p2) AND ($p3='' OR l.channel=$p3) ORDER BY l.id DESC LIMIT 50
             """, r => new Entry(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt32(5),
                 r.GetInt64(6), Optional(r, 7), Optional(r, 8), Optional(r, 9), r.GetInt64(10), r.GetBoolean(11), Str(r, 12), Str(r, 13), Optional(r, 14) ?? 0, Optional(r, 15) ?? 0, Optional(r, 16) ?? 0, Optional(r, 17) ?? 0, Str(r, 18), Str(r, 19)), before > 0 ? before : long.MaxValue, user, model, channel),
-        Read("SELECT l.created,u.name,l.delta,l.balance,l.reason,l.usage_id FROM ledger l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 50",
+        !activity ? [] : Read("SELECT l.created,u.name,l.delta,l.balance,l.reason,l.usage_id FROM ledger l JOIN users u ON u.id=l.user_id ORDER BY l.id DESC LIMIT 50",
             r => new Movement(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), Optional(r, 5))));
 
     static string Text(string? value)
@@ -128,10 +142,13 @@ sealed partial class Store : IDisposable
 
     public Result Change(string resource, Change x, Identity actor) => Atomic(() =>
     {
-        if (!actor.Admin && (resource is not ("keys" or "revoke") ||
-            (resource == "keys" && x.UserId != actor.UserId) ||
-            (resource == "revoke" && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1", actor.UserId, x.Id) != 1)))
-            throw new UnauthorizedAccessException();
+        if (resource is "keys" or "revoke" or "key-status" or "delete-key" or "copy-key")
+        {
+            if (resource == "keys" && x.UserId != actor.UserId) throw new UnauthorizedAccessException();
+            if ((resource != "keys" || x.Id != 0) && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1 AND deleted IS NULL", actor.UserId, x.Id) != 1)
+                throw new UnauthorizedAccessException();
+        }
+        else if (!actor.Admin) throw new UnauthorizedAccessException();
         if (resource == "channels" && (x.Revision != null || x.Reviews != null) &&
            (x.Id == 0 ? 0 : Revision(x.Id)) != x.Revision) throw new ArgumentException("Channel changed. Reopen the editor.");
         var result = Configure(resource, x, Apply(resource, x));
@@ -195,14 +212,29 @@ sealed partial class Store : IDisposable
                 Post(x.UserId, x.Amount, null, "adjustment");
                 return new Result(x.UserId);
             case "keys":
-                string key = NewKey();
                 if (x.Expires <= Now) throw new ArgumentException("Expiry must be in the future.");
                 if (x.Budget < 0 || x.AllowedModels?.Any(m => string.IsNullOrWhiteSpace(m)) == true) throw new ArgumentException("Invalid key restrictions.");
-                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires,budget,models) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires, x.Budget,
-                    x.AllowedModels == null ? null : System.Text.Json.JsonSerializer.Serialize(x.AllowedModels, Wire.Default.StringArray));
+                var models = x.AllowedModels == null ? null : System.Text.Json.JsonSerializer.Serialize(x.AllowedModels, Wire.Default.StringArray);
+                if (x.Id != 0)
+                {
+                    if (Run("UPDATE api_keys SET name=$p0,expires=$p1,budget=$p2,models=$p3 WHERE id=$p4 AND budget IS $p5", Text(x.Name), x.Expires, x.Budget, models, x.Id, x.PreviousBudget) != 1)
+                        throw new ArgumentException("Key budget changed. Refresh before editing.");
+                    return new Result(x.Id);
+                }
+                string key = NewKey();
+                Run("INSERT INTO api_keys(user_id,name,prefix,digest,expires,budget,models,protected_key,suffix,created) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,unixepoch())", x.UserId, Text(x.Name), key[..15], Hash(key), x.Expires, x.Budget,
+                    models, vault.Protect(key, x.UserId, Hash(key)), key[^4..]);
                 return new Result(Number("SELECT last_insert_rowid()"), key);
+            case "copy-key":
+                return Read("SELECT protected_key,user_id,digest FROM api_keys WHERE id=$p0 AND protected_key IS NOT NULL", r =>
+                    new Result(x.Id, vault.Reveal(r.GetString(0), r.GetInt64(1), r.GetString(2))), x.Id).SingleOrDefault() ?? throw new KeyNotFoundException();
+            case "delete-key":
+                Run("UPDATE api_keys SET enabled=0,deleted=unixepoch(),protected_key=NULL WHERE id=$p0", x.Id);
+                return new Result(x.Id);
+            case "key-status":
             case "revoke":
-                Run("UPDATE api_keys SET enabled=0 WHERE id=$p0", x.Id);
+                if (Run("UPDATE api_keys SET enabled=$p0 WHERE id=$p1 AND (NOT restricted OR NOT $p0)", resource == "key-status" && x.Enabled, x.Id) != 1)
+                    throw new ArgumentException("Restricted key. Create a new key with supported limits.");
                 return new Result(x.Id);
             default: throw new ArgumentException("Unknown operation.");
         }

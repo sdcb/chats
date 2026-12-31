@@ -34,6 +34,8 @@ if (format is not ("text" or "json"))
 }
 RuntimeOptions.Configure(config);
 Operations.EnsureFolder(folder);
+// Keep a shared lease while serving so offline migration can detect running Unix instances too.
+using var instanceLease = File.Open(Path.Combine(folder, ".chats.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.ClearProviders();
 builder.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(o => o.QueueFullMode = Microsoft.Extensions.Logging.Console.ConsoleLoggerQueueFullMode.DropWrite);
@@ -68,6 +70,7 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 await using var app = builder.Build();
 
 Store.Initialize(path);
+using (var gateway = new Store(path)) gateway.OpenVault(folder);
 if (config["currency:symbol"] == null)
 {
     using var settingsStore = new Store(path);
@@ -135,6 +138,7 @@ app.MapGet("/v1/responses", new RequestDelegate(ctx => ResponsesSocket.Run(ctx, 
 Access.Map(app, path, adminDigest);
 HistoryApi.Map(app, path);
 SiteApi.Map(app, path);
+Workspace.Map(app, path);
 journal.Map(app);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {

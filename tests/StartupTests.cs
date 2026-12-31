@@ -108,9 +108,9 @@ public class StartupTests
         Assert.NotEqual(0, g.Run("db", "migrate").ExitCode);
         Assert.Equal(File.ReadAllBytes(old), File.ReadAllBytes(chats));
         File.Delete(old);
-        Sql(g.Db, "insert into schema_migrations values(2,0,'obsolete')");
+        Sql(g.Db, "insert into schema_migrations values(3,0,'obsolete')");
         Assert.NotEqual(0, g.Run("db", "migrate").ExitCode);
-        Assert.Equal("obsolete", Sql(g.Db, "select checksum from schema_migrations where version=2"));
+        Assert.Equal("obsolete", Sql(g.Db, "select checksum from schema_migrations where version=3"));
     }
 
     [Fact]
@@ -120,7 +120,7 @@ public class StartupTests
         await g.Start();
         g.Add("users", ("name", "Existing"));
         g.Stop();
-        Assert.Equal(1L, Sql(g.Db, "select count(*) from schema_migrations"));
+        Assert.Equal(2L, Sql(g.Db, "select count(*) from schema_migrations"));
         Sql(g.Db, "INSERT INTO requests(request,user_id,created,protocol,state,reserved,pricing,model,channel) VALUES('lost',2,0,'chat','active',50,'{}','model','channel')");
         g.Cli("db", "migrate");
         Assert.Equal("lost", g.Command("billing", "pending")[0]!.Text("request"));

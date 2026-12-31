@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using static Fixtures.Helpers;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -48,9 +49,16 @@ public sealed class Gateway : IDisposable
         }
         client.BaseAddress = new Uri(Url);
     }
-    public Child Launch(params string[] args)
+    public Child Launch(params string[] args) => LaunchCore(false, args);
+    public Output Interactive(string input, params string[] args)
     {
-        var info = new ProcessStartInfo(Exe) { WorkingDirectory = Root };
+        using var child = LaunchCore(true, args);
+        child.Input(input);
+        return child.Finish();
+    }
+    Child LaunchCore(bool redirect, string[] args)
+    {
+        var info = new ProcessStartInfo(Exe) { WorkingDirectory = Root, RedirectStandardInput = redirect };
         foreach (string key in info.Environment.Keys.Where(k => k.StartsWith("CHATS_", StringComparison.OrdinalIgnoreCase)).ToList())
             info.Environment.Remove(key);
         info.Environment["CHATS_DATA"] = Data;
@@ -144,8 +152,28 @@ public sealed class Gateway : IDisposable
         fields.TryAdd("enabled", true);
         return Call("/api/manage/" + resource, Admin, fields, status);
     }
-    public long Add(string resource, params (string, JsonNode?)[] fields) => Manage(resource, Helpers.Obj(fields)).Number("id");
-    public string Key(long user, string name = "Test") => Manage("keys", Helpers.Obj(("userId", user), ("name", name))).Text("key");
-    public JsonNode Overview() => Call("/api/overview", Admin);
+    readonly Dictionary<long, (string Name, string Password)> accounts = new();
+    public long Add(string resource, params (string, JsonNode?)[] fields)
+    {
+        var body = Helpers.Obj(fields);
+        if (resource == "users") body.TryAdd("password", Guid.NewGuid().ToString("N"));
+        var id = Manage(resource, body).Number("id");
+        if (resource == "users") accounts[id] = (body.Text("name"), body.Text("password"));
+        return id;
+    }
+    public JsonNode AsOwner(long user, string resource, JsonObject body, int status = 200)
+    {
+        var account = accounts[user];
+        using var login = Request("/api/login", body: Helpers.Obj(("name", account.Name), ("password", account.Password)));
+        login.Headers.Add("X-Chats", "1");
+        using var response = Send(login, 204);
+        using var request = Request("/api/manage/" + resource, body: body);
+        request.Headers.Add("Cookie", response.Headers.GetValues("Set-Cookie").First().Split(';')[0]);
+        request.Headers.Add("X-Chats", "1");
+        using var result = Send(request, status);
+        return JsonNode.Parse(Read(result))!;
+    }
+    public string Key(long user, string name = "Test") => AsOwner(user, "keys", Helpers.Obj(("userId", user), ("name", name))).Text("key");
+    public JsonNode Overview() => Call("/api/overview?scope=all", Admin);
     public JsonNode Monitor() => Call("/api/monitor", Admin);
 }

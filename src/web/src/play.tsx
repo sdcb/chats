@@ -39,13 +39,14 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
         ?.protocols.filter((p) => ['chat', 'responses', 'messages'].includes(p)) ?? []
     return options.includes(protocol) ? protocol : (options[0] ?? 'chat')
   }
+  const choice = models.find((m) => m.name === new URLSearchParams(location.search).get('model'))
   const initial: Settings = {
-    model: models[0]?.name || '',
+    model: choice?.name || models[0]?.name || '',
     system: '',
     stream: true,
     temperature: 0.7,
     max: 4096,
-    protocol: compatible(models[0]?.name, 'chat'),
+    protocol: compatible(choice?.name || models[0]?.name, 'chat'),
   }
   const [requested, configure] = useState(initial),
     canStream = state.available.some(
@@ -106,7 +107,8 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
     }
   }
   useEffect(() => {
-    void reload(localStorage[key] ?? null)
+    void reload(choice ? null : (localStorage[key] ?? null))
+    if (choice) window.history.replaceState({}, '', location.pathname)
     return () => {
       ticket.current++
       abort.current?.abort()

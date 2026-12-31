@@ -63,6 +63,12 @@ export type Key = {
   userId: number
   budget?: number
   models?: string
+  suffix?: string
+  created?: number
+  copyable: boolean
+  restricted: boolean
+  spent: number
+  lastUsed?: number
   prefix: string
   expires?: number
   enabled: boolean

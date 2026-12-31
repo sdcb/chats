@@ -9,6 +9,8 @@
     <AssemblyName>chats-migrate</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Chats/KeyVault.cs" Link="KeyVault.cs" />
+    <Compile Include="../Chats/MigrateCommand.cs" Link="MigrateCommand.cs" />
     <Compile Include="../Chats/Site.cs" Link="Site.cs" />
     <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
     <PackageReference Include="Npgsql" Version="10.0.3" />

@@ -6,13 +6,11 @@ import {
   ListCollapse,
   Activity,
   ArrowRight,
-  ArrowUpRight,
   Boxes,
   ChartNoAxesCombined,
   Check,
   ChevronRight,
   CircleHelp,
-  Coins,
   Copy,
   Eye,
   EyeOff,
@@ -32,21 +30,11 @@ import {
   UsersRound,
   Wallet,
   X,
-  Zap,
 } from 'lucide-react'
-import {
-  available,
-  elapsed,
-  manage,
-  money,
-  num,
-  overview,
-  request,
-  time,
-  type State,
-  type Translate,
-} from './api'
+import { available, manage, money, overview, request, type State, type Translate } from './api'
 import { Resources, Editor, type Edit } from './resources'
+import { Workspace, Catalog } from './workspace'
+import { Keys } from './keys'
 import { Playground } from './play'
 import { Diagnostics } from './diagnostics'
 import { Appearance } from './appearance'
@@ -58,16 +46,18 @@ import './site.css'
 const icons = {
   overview: ChartNoAxesCombined,
   playground: MessageSquareText,
-  channels: Network,
-  models: Boxes,
+  catalog: Boxes,
   keys: KeyRound,
-  users: UsersRound,
   logs: ScrollText,
+  stats: Activity,
   ledger: Wallet,
-  account: KeyRound,
+  channels: Network,
+  models: Layers3,
+  users: UsersRound,
   monitor: Activity,
   diagnostics: Terminal,
   site: Settings,
+  account: KeyRound,
 }
 type Page = keyof typeof icons
 const pages = Object.keys(icons) as Page[]
@@ -85,7 +75,7 @@ function Login({
 }: {
   t: Translate
   site: typeof initialSite
-  login: (key: string, before: number, name: string) => void
+  login: (key: string, name: string) => void
   tools: ReactNode
   error: string
   busy: boolean
@@ -118,7 +108,7 @@ function Login({
           onSubmit={(e: FormEvent<HTMLFormElement>) => {
             e.preventDefault()
             const data = new FormData(e.currentTarget)
-            login(String(data.get('key')), 0, String(data.get('name')))
+            login(String(data.get('key')), String(data.get('name')))
           }}
         >
           <div className="icon big">
@@ -137,7 +127,6 @@ function Login({
                 name="key"
                 type={show ? 'text' : 'password'}
                 required
-
                 autoComplete="current-password"
               />
               <button
@@ -176,190 +165,7 @@ function Login({
   )
 }
 
-function Traffic({ s, t }: { s: State; t: Translate }) {
-  const end = Math.floor(Date.now() / 3600000) * 3600
-  const rows = Array.from({ length: 24 }, (_, i) => {
-    const n = end - (23 - i) * 3600
-    return {
-      label: new Date(n * 1000).getHours().toString().padStart(2, '0') + ':00',
-      ...s.hours.find((h) => h.hourStart === n),
-    }
-  })
-  const max = Math.max(4, ...rows.map((h) => h.requests || 0))
-  const ceiling = Math.ceil(max / 4) * 4
-  return (
-    <section className="panel chart">
-      <div className="row between">
-        <h3>{t('请求趋势', 'Request volume')}</h3>
-        <span className="legend">
-          <i />
-          {t('成功', 'Success')}
-          <i />
-          {t('错误', 'Error')}
-        </span>
-      </div>
-      <div className="plot">
-        {[4, 3, 2, 1, 0].map((n) => (
-          <div className="gridline" key={n} style={{ bottom: n * 25 + '%' }}>
-            <span>{num((n * ceiling) / 4)}</span>
-          </div>
-        ))}
-        {rows.map((h, i) => (
-          <div key={i} className="bar" tabIndex={0} aria-label={h.label + ' ' + (h.requests || 0)}>
-            <div className="hover">
-              {h.label} · {h.requests || 0} {t('次请求', 'requests')} / {h.errors || 0} {t('错误', 'errors')}
-            </div>
-            <b style={{ height: (100 * (h.errors || 0)) / ceiling + '%' }} />
-            <em style={{ height: (100 * ((h.requests || 0) - (h.errors || 0))) / ceiling + '%' }} />
-            {(i % 4 === 0 || i === 23) && <small>{h.label}</small>}
-          </div>
-        ))}
-        {max === 4 && !rows.some((h) => h.requests) && (
-          <span className="nodat">{t('过去 24 小时暂无请求', 'No requests in the past 24 hours')}</span>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean }) {
-  return (
-    <>
-      <div className="mobileLogs">
-        {s.logs.slice(0, short ? 5 : 50).map((l) => (
-          <article key={l.id}>
-            <div className="row between">
-              <strong>{l.model}</strong>
-              <span className={l.status >= 400 ? 'badge red' : 'badge healthy'}>{l.status}</span>
-            </div>
-            <p>
-              {l.channel} · {l.user} · {time(l.created)}
-            </p>
-            <div className="row between">
-              <span>
-                TTFT {elapsed(l.ttftMs)} · {elapsed(l.durationMs)}
-              </span>
-              <span>{money(l.cost)}</span>
-            </div>
-            <small>
-              {t('输入 / 输出', 'In / out')} {num(l.input)} / {num(l.output)}
-            </small>
-          </article>
-        ))}
-      </div>
-      <div className="tablewrap logtable">
-        <table>
-          <thead>
-            <tr>
-              {[
-                t('时间', 'Time'),
-                t('模型', 'Model'),
-                t('渠道', 'Channel'),
-                t('用户', 'User'),
-                t('状态', 'Status'),
-                'TTFT',
-                t('耗时', 'Duration'),
-                t('输入 / 输出', 'In / Out'),
-                t('费用', 'Cost'),
-                ...(!short
-                  ? [
-                      'API',
-                      'ID',
-                      t('缓存', 'Cached'),
-                      'tok/s',
-                      t('成本', 'Expense'),
-                      t('排队', 'Queued'),
-                      t('重试', 'Retries'),
-                      t('结算', 'Settlement'),
-                    ]
-                  : []),
-              ].map((c) => (
-                <th key={c}>{c}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {s.logs.slice(0, short ? 5 : 50).map((l) => (
-              <tr key={l.id}>
-                <td>{time(l.created)}</td>
-                <td>
-                  <strong>{l.model}</strong>
-                  {l.stream && <Zap className="tiny" />}
-                </td>
-                <td>{l.channel}</td>
-                <td>{l.user}</td>
-                <td>
-                  <span className={l.status >= 400 ? 'badge red' : 'badge healthy'}>{l.status}</span>
-                </td>
-                <td>{elapsed(l.ttftMs)}</td>
-                <td>{elapsed(l.durationMs)}</td>
-                <td>
-                  {num(l.input)} / {num(l.output)}
-                </td>
-                <td className="amount">{money(l.cost)}</td>
-                {!short && (
-                  <>
-                    <td>{l.protocol}</td>
-                    <td>
-                      <code>{l.request}</code>
-                    </td>
-                    <td>{l.cached}</td>
-                    <td>
-                      {l.output && l.durationMs > (l.ttftMs ?? 0)
-                        ? ((l.output * 1000) / (l.durationMs - (l.ttftMs ?? 0))).toFixed(1)
-                        : '—'}
-                    </td>
-                    <td>{money(l.expense)}</td>
-                    <td>{elapsed(l.queueMs)}</td>
-                    <td>
-                      {l.request ? (
-                        <button
-                          onClick={async () => {
-                            try {
-                              const events: {
-                                number: number
-                                channel: string
-                                status: number
-                                elapsed: number
-                              }[] = await (await request('attempts/' + l.request)).json()
-                              alert(
-                                events
-                                  .map((a) => [a.number, a.channel, a.status, elapsed(a.elapsed)].join(' · '))
-                                  .join('\n') || t('无记录', 'No attempts'),
-                              )
-                            } catch (e) {
-                              alert((e as Error).message)
-                            }
-                          }}
-                        >
-                          {l.retries}
-                        </button>
-                      ) : (
-                        l.retries
-                      )}
-                    </td>
-                    <td>
-                      {l.state} <small>{l.evidence}</small>
-                    </td>
-                  </>
-                )}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {!s.logs.length && (
-          <div className="empty">
-            <ScrollText />
-            {t(
-              '发起一次模型请求后，用量会显示在这里。',
-              'Usage appears here after your first model request.',
-            )}
-          </div>
-        )}
-      </div>
-    </>
-  )
-}
+const personal = ['overview', 'playground', 'catalog', 'keys', 'logs', 'stats', 'ledger', 'account']
 function App() {
   const [site, publish] = useState(initialSite),
     [siteLoaded, loaded] = useState(false),
@@ -412,10 +218,10 @@ function App() {
   const [edit, editor] = useState<Edit | null>(null),
     [token, setToken] = useState(''),
     [copied, copy] = useState(false)
-  const [cursors, historyStack] = useState<number[]>([0])
-  const serial = useRef(0),
-    filters = useRef('')
+  const serial = useRef(0)
   const labels = {
+    catalog: t('模型广场', 'Model catalog'),
+    stats: t('用量统计', 'Usage statistics'),
     site: t('站点设置', 'Site settings'),
     overview: t('概览', 'Overview'),
     playground: 'Playground',
@@ -427,7 +233,7 @@ function App() {
     diagnostics: t('运行日志', 'Runtime logs'),
     monitor: t('监控与并发', 'Concurrency'),
     account: t('我的账户', 'My account'),
-    ledger: t('账户流水', 'Ledger'),
+    ledger: t('账单明细', 'Ledger'),
   }
   function logout() {
     void request('logout', {}).catch(() => {})
@@ -442,9 +248,8 @@ function App() {
     editor(null)
     fail('')
     setBusy(false)
-    historyStack([0])
   }
-  async function refresh(key?: string, before = 0, name?: string) {
+  async function refresh(key?: string, name?: string) {
     const id = ++serial.current
     setBusy(true)
     fail('')
@@ -453,9 +258,9 @@ function App() {
         await request('login', { name, password: key })
         sessionStorage.signed = '1'
       }
-      const state = await overview(before, current() === 'logs' ? filters.current : '')
+      const state = await overview()
       if (id !== serial.current) return
-      if (!state.me.admin && !['playground', 'keys', 'account'].includes(current())) setPage('playground')
+      if (!state.me.admin && !personal.includes(current())) setPage('playground')
       set(state)
     } catch (e) {
       if (id === serial.current) fail((e as Error).message)
@@ -471,7 +276,7 @@ function App() {
     const pop = () => {
       showHome(location.pathname === '/')
       setPage(current())
-      historyStack([0])
+
       if (sessionStorage.signed) refresh()
     }
     window.addEventListener('expired', expired)
@@ -505,12 +310,12 @@ function App() {
     document.documentElement.lang = lang
     document.title = home ? site.brand : (s ? labels[page] : t('登录', 'Sign in')) + ' · ' + site.brand
   }, [lang, dark, mode, page, site.brand, home, s])
-  function go(p: Page) {
-    history.pushState({}, '', '/' + p)
+  function go(p: Page, query = '') {
+    history.pushState({}, '', '/' + p + query)
     setPage(p)
     open(false)
     fail('')
-    historyStack([0])
+
     refresh()
     window.scrollTo(0, 0)
   }
@@ -543,16 +348,7 @@ function App() {
   if (home && !siteLoaded) return null
   if (home) return <Home site={site} tools={tools} t={t} signed={!!s || !!sessionStorage.signed} />
   if (!s) return <Login site={site} t={t} login={refresh} tools={tools} error={error} busy={busy} />
-  const sum = (f: 'requests' | 'input' | 'output' | 'errors' | 'cost' | 'durationMs') =>
-    s.hours.reduce((a, h) => a + h[f], 0)
-  const count = sum('requests'),
-    ready = available(s)
-  const stats = [
-    [t('总请求数', 'Requests'), num(count), Activity],
-    [t('消耗 Token', 'Tokens'), num(sum('input') + sum('output')), Layers3],
-    [t('成功率', 'Success rate'), count ? ((1 - sum('errors') / count) * 100).toFixed(1) + '%' : '—', Check],
-    [t('总费用', 'Total cost'), money(sum('cost')), Coins],
-  ] as const
+  const ready = available(s)
   async function save(resource: string, body: unknown, bind?: string) {
     const result = await manage(resource, body)
     editor(null)
@@ -563,9 +359,6 @@ function App() {
     await refresh()
     if (bind) editor({ resource: 'bindings', item: { channelId: result.id, upstream: bind } })
   }
-  const missing = s.logs.filter(
-    (l) => l.status >= 200 && l.status < 300 && (l.input === null || l.output === null),
-  ).length
   const next = !s.channels.some((c) => c.enabled)
     ? 'channels'
     : !s.models.some((m) => m.enabled)
@@ -598,20 +391,15 @@ function App() {
         </div>
         <nav>
           {pages
-            .filter((p) => s.me.admin || ['keys', 'playground', 'account'].includes(p))
+            .filter((p) => s.me.admin || personal.includes(p))
             .map((p, i) => {
               const Icon = icons[p]
               return (
                 <div key={p}>
-                  {[0, 2, 6].includes(i) && (
-                    <small>
-                      {i === 0
-                        ? t('工作区', 'Workspace')
-                        : i === 2
-                          ? t('网关管理', 'Gateway')
-                          : t('用量与计费', 'Usage & billing')}
-                    </small>
-                  )}
+                  {p === 'overview' && <small>{t('工作区', 'Workspace')}</small>}
+                  {p === 'logs' && <small>{t('用量与计费', 'Usage & billing')}</small>}
+                  {p === 'channels' && <small>{t('网关管理', 'Gateway')}</small>}
+                  {p === 'diagnostics' && <small>{t('系统管理', 'System')}</small>}
                   <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
                     <Icon />
                     <span>{labels[p]}</span>
@@ -621,7 +409,7 @@ function App() {
             })}
         </nav>
         <div className="account">
-          <b>A</b>
+          <b>{s.me.name.slice(0, 1).toUpperCase()}</b>
           <div>
             {s.me.name}
             <small className="amount">{money(s.me.balance)}</small>
@@ -655,13 +443,12 @@ function App() {
           <div className="row between heading">
             <h1>{labels[page]}</h1>
             <div className="row">
-              {page === 'overview' && <span className="muted">{t('近 24 小时', 'Last 24 hours')}</span>}
               {page !== 'diagnostics' && (
                 <button
                   className="square"
                   title={t('刷新', 'Refresh')}
                   disabled={busy}
-                  onClick={() => refresh(undefined, cursors.at(-1))}
+                  onClick={() => refresh()}
                 >
                   <RefreshCw className={busy ? 'spin' : ''} />
                 </button>
@@ -681,7 +468,7 @@ function App() {
           )}
           {page === 'overview' && (
             <>
-              {next && (
+              {s.me.admin && next && (
                 <section className="start">
                   <div>
                     <h3>{t('接入第一个模型', 'Connect your first model')}</h3>
@@ -705,135 +492,22 @@ function App() {
                   </button>
                 </section>
               )}
-              <div className="stats">
-                {stats.map(([label, n, Icon]) => (
-                  <div className="panel" key={label}>
-                    <div className="row between">
-                      <span>{label}</span>
-                      <Icon />
-                    </div>
-                    <b>{n}</b>
-                  </div>
-                ))}
-              </div>
-              <div className="middle">
-                <Traffic s={s} t={t} />
-                <section className="panel routes">
-                  <div className="row between">
-                    <h3>{t('可用模型', 'Routable models')}</h3>
-                    <button className="bare" title={labels.models} onClick={() => go('models')}>
-                      <ArrowUpRight />
-                    </button>
-                  </div>
-                  {ready.slice(0, 4).map((m) => (
-                    <div className="route" key={m.id}>
-                      <span className="icon">
-                        <Boxes />
-                      </span>
-                      <div>
-                        <strong>{m.name}</strong>
-                        <small>
-                          {
-                            s.channels.find(
-                              (c) =>
-                                c.id ===
-                                s.bindings.find(
-                                  (b) =>
-                                    b.modelId === m.id &&
-                                    s.channels.some((a) => a.enabled && a.id === b.channelId),
-                                )?.channelId,
-                            )?.name
-                          }
-                        </small>
-                      </div>
-                      <i />
-                    </div>
-                  ))}
-                  {!ready.length && (
-                    <div className="empty">
-                      <Boxes />
-                      {t('还没有绑定可用渠道的模型', 'No active routes yet')}
-                    </div>
-                  )}
-                  <button className="wide" onClick={() => go('playground')}>
-                    <MessageSquareText />
-                    {t('打开 Playground', 'Open Playground')}
-                  </button>
-                </section>
-              </div>
-              <section className="panel">
-                <div className="row between padded">
-                  <h3>{t('最近请求', 'Recent requests')}</h3>
-                  <button className="bare" onClick={() => go('logs')}>
-                    {t('查看全部', 'View all')}
-                    <ChevronRight />
-                  </button>
-                </div>
-                <Logs s={s} t={t} short />
-              </section>
             </>
           )}
-          {page === 'logs' && missing > 0 && (
-            <div className="notice">
-              <CircleHelp />
-              {t(
-                '本页有 ' +
-                  missing +
-                  ' 个成功请求未取得完整用量，未扣费。流式请求可尝试设置 stream_options.include_usage。',
-                missing +
-                  ' successful requests on this page lack complete usage and were not charged. Try stream_options.include_usage for streaming.',
-              )}
-            </div>
+          {['overview', 'logs', 'ledger', 'stats'].includes(page) && (
+            <Workspace key={page + s.me.id} s={s} t={t} page={page} go={go} />
           )}
-          {page === 'logs' && (
-            <section className="panel">
-              <form
-                className="row padded"
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  filters.current = new URLSearchParams(
-                    new FormData(e.currentTarget) as unknown as Record<string, string>,
-                  ).toString()
-                  historyStack([0])
-                  refresh()
-                }}
-              >
-                {(['user', 'model', 'channel'] as const).map((field, i) => (
-                  <label key={field}>
-                    {[t('用户', 'User'), t('模型', 'Model'), t('渠道', 'Channel')][i]}
-                    <select name={field} defaultValue={new URLSearchParams(filters.current).get(field) ?? ''}>
-                      <option value="">{t('全部', 'All')}</option>
-                      {[s.users, s.models, s.channels][i].map((x) => (
-                        <option key={x.id}>{x.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-                <button className="primary">{t('筛选', 'Filter')}</button>
-              </form>
-              <Logs s={s} t={t} />
-              <div className="row padded">
-                <button
-                  disabled={cursors.length === 1}
-                  onClick={() => {
-                    historyStack(cursors.slice(0, -1))
-                    refresh(undefined, cursors.at(-2))
-                  }}
-                >
-                  {t('上一页', 'Previous')}
-                </button>
-                <button
-                  disabled={s.logs.length < 50}
-                  onClick={() => {
-                    const id = s.logs.at(-1)!.id
-                    historyStack([...cursors, id])
-                    refresh(undefined, id)
-                  }}
-                >
-                  {t('下一页', 'Next')}
-                </button>
-              </div>
-            </section>
+          {page === 'keys' && (
+            <Keys
+              s={s}
+              t={t}
+              edit={(item) => editor({ resource: 'keys', item })}
+              logs={(id) => go('logs', '?key=' + id)}
+              refresh={() => refresh()}
+            />
+          )}
+          {page === 'catalog' && (
+            <Catalog s={s} t={t} play={(name) => go('playground', '?model=' + encodeURIComponent(name))} />
           )}
           {page === 'playground' && <Playground state={s} t={t} setup={() => go('models')} />}
           {page === 'account' && (
@@ -873,9 +547,9 @@ function App() {
           )}
           {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publish} t={t} />}
           {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
-          {!['diagnostics', 'site', 'logs', 'overview', 'playground', 'account', 'monitor'].includes(
-            page,
-          ) && <Resources page={page} s={s} t={t} edit={editor} save={save} />}
+          {s.me.admin && ['users', 'channels', 'models'].includes(page) && (
+            <Resources page={page} s={s} t={t} edit={editor} save={save} />
+          )}
         </main>
       </div>
       {edit && <Editor edit={edit} s={s} t={t} close={() => editor(null)} save={save} />}
@@ -883,7 +557,12 @@ function App() {
         <div className="shade">
           <div className="dialog" role="dialog">
             <h2>{t('保存 API 密钥', 'Save your API key')}</h2>
-            <p>{t('此密钥只显示一次。', 'This key will only be shown once.')}</p>
+            <p>
+              {t(
+                '请妥善保存，也可在个人密钥页再次复制。',
+                'Store securely. You can copy it again from API keys.',
+              )}
+            </p>
             <code className="secret">{token}</code>
             <div className="row between">
               <button

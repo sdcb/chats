@@ -61,6 +61,12 @@ public class BrowserTests
         await Nav("Usage logs");
         await Expect(Find("tbody tr")).ToHaveCountAsync(1);
         await Expect(Find("tbody")).ToContainTextAsync("$0.000023");
+        await Button("All").ClickAsync();
+        await Find(".usage-row button").First.ClickAsync();
+        await Expect(Find(".usage-detail a")).ToBeVisibleAsync();
+        await Find(".usage-detail a").ClickAsync();
+        await Expect(Find(".diagnostics tbody tr").First).ToBeVisibleAsync();
+        await Nav("Overview");
         await Nav("Runtime logs");
         await Button("Follow").ClickAsync();
         var row = Find(".diagnostics tbody tr").Filter(new() { HasText = "POST /v1/chat/completions" }).First;
@@ -203,7 +209,7 @@ public class BrowserTests
             await Title(title);
             await Expect(palette).ToContainTextAsync(title);
         }
-        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账户流水", "使用日志", "运行日志", "概览" })
+        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账单明细", "用量统计", "模型广场", "使用日志", "运行日志", "概览" })
         {
             await Find("header .mobile").ClickAsync();
             await Nav(name);
@@ -233,6 +239,26 @@ public class BrowserTests
         await Expect(Find("nav button[title=站点设置],nav button[title=运行日志]")).ToHaveCountAsync(0);
         await Expect(Find("article")).ToHaveCountAsync(0);
         await Submit("Hi", "你好");
+        await Nav("API 密钥");
+        await Expect(Find(".personal tbody tr")).ToHaveCountAsync(0);
+        await Button("新建").ClickAsync();
+        await Find("dialog input[name=name]").FillAsync("Workspace");
+        await Find("dialog .primary").ClickAsync();
+        await Button("完成").ClickAsync();
+        await Button("禁用").ClickAsync();
+        await Button("启用").ClickAsync();
+        await Title("编辑");
+        await Find("dialog input[name=name]").FillAsync("Personal");
+        await Find("dialog .primary").ClickAsync();
+        await Expect(Find(".personal tbody")).ToContainTextAsync("Personal");
+        await Shot("personal-keys");
+        await Nav("使用日志");
+        await Expect(Find(".usage-row")).ToHaveCountAsync(1);
+        await Expect(Find(".personal")).Not.ToContainTextAsync("private-channel");
+        await Nav("用量统计");
+        await Expect(Find(".personal tbody tr")).ToHaveCountAsync(2);
+        await Nav("模型广场");
+        await Expect(Find(".personal h3").First).ToBeVisibleAsync();
         Assert.Empty(errors);
     }
 }

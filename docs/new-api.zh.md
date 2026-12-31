@@ -1,22 +1,48 @@
-# 从 New API 迁入 Chats v2
+# 从 New API 迁移到 Chats
 
-先使用隔离副本演练。SQLite 用 .backup 或备份 API 生成一致性副本，避免遗漏 WAL 中已提交的写入。PostgreSQL 使用只读账号，通过受保护的环境变量 `CHATS_NEW_API_PG` 提供连接串，下面所有命令都去掉 `--sqlite backup.db`。不要把连接串放在命令行中。
+在希望存放数据的工作目录打开终端，运行一条命令。
 
-```sh
-chats migrate new-api --sqlite backup.db --analyze
-chats migrate new-api --sqlite backup.db --generate-plan plan.json
-```
+~~~powershell
+.\chats migrate
+~~~
 
-分析检查必需表、列、数据量及常见阻塞项。退出码非零表示存在阻塞或执行失败。结构完整时，即使有业务阻塞也可能写出草稿，已有文件不会被覆盖。请核对配额换算、币种、渠道地址、协议、维护状态和模型价格。每项价格按每百万 token 对应的百万分之一货币单位填写。负值占位必须替换。请参考[示例方案](new-api.md#plan)。源站折扣及倍率需要人工复核。
+1. 按回车选择 PostgreSQL，粘贴 Npgsql 连接字符串，例如 `Host=127.0.0.1;Port=5432;Database=newapi;Username=newapi;Password=...`。终端隐藏输入。也可以选 2，输入 SQLite 一致性备份文件的路径。暂不支持 MySQL。
+2. 核对目标目录、导入数量、期初余额和警告。输入 `y` 导入，直接回车取消。向导会自动核对 SQLite 完整性、外键和导入记录。
+3. 按成功提示启动 Chats。用原管理员账号登录，核对首页、余额、定价、渠道状态和协议能力，再接入流量。
 
-```sh
-chats migrate new-api --sqlite backup.db --dry-run ./candidate plan.json
-chats migrate new-api --sqlite backup.db --apply ./candidate plan.json
-chats migrate new-api --sqlite backup.db --verify ./candidate plan.json
-```
+源库以只读快照方式访问。建议先用副本和新目录试迁移。正式切换前先暂停 New API 写入并等待在途请求结算，快照后的变化不会增量同步。
 
-正式迁移前暂停写入并等待结算完成，从最终快照重新演练。目标目录必须不存在。在首次启动、登录或修改配置前完成核对。保护好源库、方案、临时目录及目标库。核对余额、权限、密钥、模型映射和渠道后再接入流量。新账本使用期初余额，历史消费与发票仍在原系统。保留原系统用于回滚，切换后产生的新账务需要另行对账。
+## 自动化
 
-仅支持默认分组。启用中的双因素认证、订阅、多密钥渠道等会阻塞迁移。受限密钥默认阻塞，明确配置 `quarantineRestrictedKeys` 后仅以禁用状态导入。带请求覆盖的渠道必须维护。首个启用的 root 成为所有者。登录后旧密码哈希可能升级。具体限制见[映射说明](new-api.md#mapping-and-review)。
+预先通过运行环境注入 `CHATS_NEW_API_PG`，或者像下面这样指定 SQLite 文件。不要把连接字符串写进命令行参数或版本库。
 
-发布版首次运行会从同一 GitHub Tag 下载迁移器，每次执行前校验内置 SHA256，缓存于 `~/.chats/tools`。离线时将对应平台的工具绝对路径写入 `CHATS_MIGRATE_PATH`，或改名为 `chats-migrate` 放到主程序旁边，Windows 保留 .exe，Unix 需授予执行权限。使用 `chats migrate --offline new-api ...` 可禁止下载。未配对的开发构建及 Docker 镜像仅允许显式指定可信工具，并仅检查版本号。建议使用发布版 CLI 执行迁移。
+~~~powershell
+$env:CHATS_NEW_API_SQLITE = 'D:\backups\new-api.db'
+$env:CHATS_DATA = '.\imported'
+$env:CHATS_MIGRATE_NON_INTERACTIVE = '1'
+.\chats migrate
+~~~
+
+只设来源仍会询问确认。选择一种来源，两个来源变量同时设置会报错。显式 `--sqlite FILE` 优先。目标目录依次取 `--data DIR`、`CHATS_DATA`、工作目录 chats.json 中的 data、当前目录下的 data。源文件应放在目标目录之外。
+
+`--non-interactive` 与上述无人值守变量等效。成功时标准输出为 JSON，提示和错误写入标准错误。退出码 0 表示成功，1 表示取消或失败，2 表示参数错误。使用后清除临时环境变量。
+
+## 覆盖和恢复
+
+迁移会创建独立实例，不合并两个数据库。已有实例必须先停止，交互模式要求输入 `OVERWRITE`。无人值守默认拒绝覆盖，需显式传入 `--overwrite` 或设置 `CHATS_MIGRATE_OVERWRITE=1`。无法识别的目录和符号链接会被拒绝。
+
+工具先在同级临时目录写入并验证，再将整个原目录移至同级的 `<目录名>.backup-时间-随机串`，包括原有聊天、日志、密钥和快照。请保护这些目录中的凭据。恢复时停止服务，保留新目录，用原版本指向备份目录启动，注意核对切换后的新增数据。
+
+## 导入范围
+
+- 账号、支持的 bcrypt 和 Argon2id 密码、余额和密钥。必须存在可用的 root。涉及 MFA、有效订阅、非默认组、未知角色或不兼容密码的用户停用。无法等价执行的 IP 或分组限制会使密钥停用，孤立或格式无效的密钥跳过。
+- 余额按 QuotaPerUnit 换算为微美元，缺省为每美元 500000 配额。无法精确换算的余额会中止导入。若有 logs 表，向导会分批导入消费和错误记录（类型 2、5）、请求 ID、Token、可识别的缓存读写及原始费用。保留无密钥请求，已删除密钥仅保留历史关联。导入不再次扣费。
+- 账本导入有明确配额的成功充值、兑换和消费。根据当前余额与已知流水差额写入期初调整。标有 ≈ 的旧结余为推算值。原始 HTTP 状态、错误正文、无法确认金额的操作和独立日志库不在导入范围内。核对请求数、Token、费用、每个账户的余额与账本后才安装。
+- 新建和导入的密钥使用实例主密钥加密，首次导入后请备份 workspace.key 或外部 CHATS_MASTER_KEY。
+- 渠道、默认组启用的模型绑定、上游映射、优先级和权重。识别按次价格、Token 倍率和单层线性 tier 表达式，无法可靠定价的模型停用。请复核缓存价格和分组倍率。
+- 协议按渠道类型保守推断。类型 1、62、63 启用 Chat Completions 和流式输出，14 启用 Messages、流式输出和计数。其他类型、多密钥或请求覆盖等需人工检查，渠道进入维护状态。请探测并确认 Responses、WebSocket 等能力。
+- 自动导入品牌、公开地址、首页和页脚。HTML 会尽量转换成 Markdown，布局和交互元素会丢失。上线前请核对公开内容和链接。
+
+## 离线运行
+
+`chats migrate --help` 无需下载。正式发行版首次运行会按需下载配套工具并校验 SHA256。离线时将匹配的工具改名为 `chats-migrate.exe`（Unix 为 `chats-migrate`）放在主程序旁，或将 `CHATS_MIGRATE_PATH` 指向工具绝对路径，运行 `chats migrate --offline`。

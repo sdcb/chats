@@ -42,7 +42,7 @@ public class SmokeTests
         g.Manage("channels", channel, 409);
         var model = g.Add("models", ("name", "Coding"), ("inputPrice", 1000000), ("outputPrice", 2000000));
         var user = g.Add("users", ("name", "Developer"));
-        var token = g.Manage("keys", Obj(("name", "Test"), ("userId", user)));
+        var token = g.AsOwner(user, "keys", Obj(("name", "Test"), ("userId", user)));
         string key = token.Text("key");
         var overview = g.Overview().ToJsonString();
         Assert.False(overview.Contains(key) || overview.Contains(Secret));
@@ -107,7 +107,7 @@ public class SmokeTests
         Assert.Contains(state.Items("logs"), row => row!.Number("status") == 499);
         g.Manage("channels", channel.With(("id", cid), ("enabled", false)));
         g.Raw(chat, key, req, 404);
-        g.Manage("revoke", Obj(("id", token["id"])));
+        g.AsOwner(user, "revoke", Obj(("id", token["id"])));
         g.Raw("/v1/models", key, status: 401);
         var admin = g.Admin;
         var report = g.Command("doctor");
@@ -125,7 +125,7 @@ public class SmokeTests
         Assert.True(admin == g.Admin);
         Assert.Equal(30, g.Overview().Items("logs").Count);
         g.Stop();
-        Assert.Equal(1L, Sql(g.Db, "select count(*) from schema_migrations"));
+        Assert.Equal(2L, Sql(g.Db, "select count(*) from schema_migrations"));
         Assert.Equal("ok", Sql(g.Db, "pragma integrity_check"));
         Assert.Null(Sql(g.Db, "pragma foreign_key_check"));
         var other = Directory.CreateDirectory(Path.Combine(g.Root, "other")).FullName;
