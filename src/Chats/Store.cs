@@ -4,7 +4,7 @@ using System.Text;
 
 namespace Chats;
 
-sealed class Store : IDisposable
+sealed partial class Store : IDisposable
 {
     readonly SqliteConnection db;
     SqliteTransaction? transaction;
@@ -65,31 +65,6 @@ sealed class Store : IDisposable
         finally { transaction = null; }
     }
 
-    public void Migrate()
-    {
-        // A v1 database must go through a dedicated importer, never an in-place migration.
-        if (Number("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='schema_migrations'") == 0
-            && Number("SELECT count(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'") != 0)
-            throw new InvalidDataException("Unrecognized database. Choose a fresh CHATS_DATA directory.");
-        Run("PRAGMA journal_mode=WAL;");
-        Atomic(() =>
-        {
-            Run("CREATE TABLE IF NOT EXISTS schema_migrations(version INTEGER PRIMARY KEY, installed INTEGER NOT NULL)");
-            var version = Number("SELECT coalesce(max(version),0) FROM schema_migrations");
-            if (version > 1) throw new InvalidOperationException("Database is newer than this binary.");
-            if (version < 1)
-            {
-                using var source = typeof(Store).Assembly.GetManifestResourceStream("Chats.Migrations.001.sql")
-                    ?? throw new InvalidOperationException("Missing migration.");
-                using var reader = new StreamReader(source);
-                Run(reader.ReadToEnd());
-                Run("INSERT INTO schema_migrations VALUES(1,$p0)", Now);
-            }
-            return true;
-        });
-    }
-
-    public bool Healthy() => Number("SELECT coalesce(max(version),0) FROM schema_migrations") == 1;
     public Identity? Authenticate(string key) =>
         Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE k.digest=$p0 AND k.enabled AND u.enabled",
             r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key)).FirstOrDefault();
@@ -165,7 +140,7 @@ sealed class Store : IDisposable
                     Text(x.Name), x.InputPrice, x.OutputPrice, x.Enabled));
             case "bindings":
                 Run("""
-                    INSERT INTO channel_models VALUES($p0,$p1,$p2,$p3)
+                    INSERT INTO channel_models(model_id,channel_id,upstream,priority) VALUES($p0,$p1,$p2,$p3)
                     ON CONFLICT(model_id,channel_id) DO UPDATE SET upstream=excluded.upstream,priority=excluded.priority
                     """, x.ModelId, x.ChannelId, Text(x.Upstream), x.Priority);
                 return new Result(x.ModelId);

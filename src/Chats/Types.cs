@@ -31,6 +31,7 @@ sealed class Meter
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(Report))]
 [JsonSerializable(typeof(Overview))]
 [JsonSerializable(typeof(Change))]

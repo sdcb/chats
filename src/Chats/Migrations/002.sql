@@ -1,0 +1,32 @@
+ALTER TABLE users ADD COLUMN password TEXT;
+ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN remainder INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN email TEXT;
+UPDATE users SET admin=1 WHERE id=1;
+ALTER TABLE api_keys ADD COLUMN expires INTEGER;
+CREATE TABLE sessions(digest TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users,expires INTEGER NOT NULL);
+CREATE INDEX session_user ON sessions(user_id);
+CREATE TABLE audit(id INTEGER PRIMARY KEY,created INTEGER NOT NULL,actor INTEGER NOT NULL,action TEXT NOT NULL,target INTEGER NOT NULL);
+ALTER TABLE channels ADD COLUMN protocols TEXT NOT NULL DEFAULT 'chat';
+ALTER TABLE channels ADD COLUMN timeout INTEGER NOT NULL DEFAULT 120;
+ALTER TABLE channels ADD COLUMN retry INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE channel_models ADD COLUMN weight INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE channel_models ADD COLUMN protocols TEXT NOT NULL DEFAULT '';
+ALTER TABLE channel_models ADD COLUMN rates TEXT;
+ALTER TABLE models ADD COLUMN rates TEXT;
+ALTER TABLE models ADD COLUMN context INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE models ADD COLUMN display TEXT;
+CREATE TABLE grants(model_id INTEGER NOT NULL REFERENCES models,user_id INTEGER NOT NULL REFERENCES users,PRIMARY KEY(model_id,user_id));
+CREATE TABLE policies(scope TEXT NOT NULL,target INTEGER NOT NULL,capacity INTEGER NOT NULL,mode TEXT NOT NULL,fair INTEGER NOT NULL,PRIMARY KEY(scope,target));
+CREATE TABLE decisions(id INTEGER PRIMARY KEY,created INTEGER NOT NULL,request TEXT NOT NULL,user_id INTEGER NOT NULL,scope TEXT NOT NULL,target INTEGER NOT NULL,mode TEXT NOT NULL,active INTEGER NOT NULL,capacity INTEGER NOT NULL);
+CREATE INDEX decision_time ON decisions(created);
+CREATE TABLE requests(
+ request TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users, created INTEGER NOT NULL, protocol TEXT NOT NULL,
+ state TEXT NOT NULL, reserved INTEGER NOT NULL, pricing TEXT NOT NULL, usage_id INTEGER UNIQUE REFERENCES usage_logs,
+ cached INTEGER NOT NULL DEFAULT 0,written INTEGER NOT NULL DEFAULT 0,expense INTEGER NOT NULL DEFAULT 0,
+ retries INTEGER NOT NULL DEFAULT 0,queue_ms INTEGER NOT NULL DEFAULT 0, model TEXT NOT NULL,channel TEXT NOT NULL,key_id INTEGER);
+CREATE INDEX pending ON requests(user_id,state);
+CREATE INDEX request_time ON requests(created);
+CREATE TABLE attempts(request TEXT NOT NULL REFERENCES requests,attempt INTEGER NOT NULL,channel TEXT NOT NULL,status INTEGER NOT NULL,elapsed INTEGER NOT NULL,PRIMARY KEY(request,attempt));
+CREATE TABLE daily AS SELECT hour/86400*86400 AS day,sum(requests) AS requests,sum(errors) AS errors,sum(input) AS input,sum(output) AS output,sum(cost) AS cost,sum(duration_ms) AS duration_ms FROM hourly GROUP BY 1;
+CREATE UNIQUE INDEX daily_day ON daily(day);

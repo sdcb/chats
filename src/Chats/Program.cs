@@ -19,7 +19,8 @@ SQLitePCL.raw.SetProvider(OperatingSystem.IsWindows()
 var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true)
     .AddEnvironmentVariables("CHATS_").AddCommandLine(args).Build();
 string folder = Path.GetFullPath(config["data"] ?? "data");
-string path = Path.Combine(folder, "chats.db");
+string legacy = Path.Combine(folder, "chats.db");
+string path = File.Exists(legacy) ? legacy : Path.Combine(folder,"gateway.db");
 if (args is ["serve", ..]) args = args[1..];
 else if (args.Length > 0 && args[0] != "--urls" && !args[0].StartsWith("--urls=", StringComparison.Ordinal))
 {
@@ -40,7 +41,7 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 var app = builder.Build();
 
-using (var store = new Store(path)) store.Migrate();
+Store.Initialize(path);
 
 var admin = Environment.GetEnvironmentVariable("CHATS_ADMIN_KEY");
 if (admin is null)
