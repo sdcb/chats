@@ -21,6 +21,9 @@ def verify(page, gateway, mock, screenshots):
         page.locator('.start button').click()
         for name,value in fields.items():
             page.locator('dialog input[name='+name+']').fill(value)
+        if 'url' in fields:
+            for protocol in ['responses','messages']:
+                page.locator(f'dialog input[value={protocol}]').check()
         page.locator('dialog .primary').click()
         expect(page.locator('dialog')).to_have_count(0)
 
@@ -36,6 +39,7 @@ def verify(page, gateway, mock, screenshots):
     page.locator('.composer textarea').press('Enter')
     expect(page.locator('article.assistant p')).to_have_text('你好')
     expect(page.locator('.composer textarea')).to_be_enabled()
+    assert page.locator('.composer').evaluate('e=>e.getBoundingClientRect().bottom<=innerHeight')
     page.screenshot(path=str(screenshots/'playground.png'))
     page.locator('nav').get_by_text('Usage logs').click()
     expect(page.locator('tbody tr')).to_have_count(1)
@@ -62,6 +66,23 @@ def verify(page, gateway, mock, screenshots):
     page.set_viewport_size({'width':390,'height':844})
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     page.set_viewport_size({'width':1360,'height':860})
+    page.get_by_title('New chat').click()
+    page.get_by_title('Options').click()
+    page.locator('.options select').select_option('responses')
+    page.locator('.composer textarea').fill('Responses')
+    page.locator('.composer textarea').press('Enter')
+    expect(page.locator('article.assistant p')).to_have_text('Responded')
+    expect(page.locator('.composer textarea')).to_be_enabled()
+    assert mock.requests[-1][2]['input'][0]['content']=='Responses'
+    page.locator('.options select').select_option('messages')
+    page.locator('.options input[type=checkbox]').uncheck()
+    page.locator('.composer textarea').fill('Messages')
+    page.locator('.composer textarea').press('Enter')
+    expect(page.locator('article.assistant p').last).to_have_text('Message')
+    expect(page.locator('.composer textarea')).to_be_enabled()
+    assert len(mock.requests[-1][2]['messages'])==3
+    page.get_by_title('Inspect').click()
+    expect(page.locator('.inspect')).to_contain_text('/v1/messages')
     page.locator('nav').get_by_text('Overview').click()
     page.locator('header button').last.click()
     page.get_by_text('中文').click()

@@ -768,8 +768,17 @@ label.check {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.workspace main:has(> .play) {
+  display: flex;
+  flex-direction: column;
+  height: calc(100dvh - 64px);
+  padding-bottom: 18px;
+}
+.workspace main:has(> .play) > :not(.play) {
+  flex-shrink: 0;
+}
 .play {
-  height: calc(100dvh - 190px);
+  flex: 1;
   min-height: 480px;
   display: flex;
   flex-direction: column;
@@ -987,9 +996,6 @@ label.check {
   }
   .messages {
     padding: 15px;
-  }
-  .play {
-    height: calc(100dvh - 170px);
   }
   .composer {
     margin: 12px;

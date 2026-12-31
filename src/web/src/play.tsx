@@ -125,6 +125,7 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
     let next = node
     while (byParent.has(next.id)) next = byParent.get(next.id)!
     try {
+      working(true)
       const conversation = await api<Conversation>('/' + id, { head: next.id }, 'PATCH')
       set({ ...thread, conversation })
       edit(null)
@@ -134,10 +135,16 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
       if (next.request) void receipt(next.request)
     } catch (e) {
       report(e)
+    } finally {
+      working(false)
     }
   }
   async function send(retry?: Message) {
     if (active || !s.model || (!retry && !draft.trim())) return
+    if (!models.some((m) => m.name === s.model))
+      return fail(t('请选择可用模型', 'Select an available model'))
+    if (!Number.isInteger(s.max) || s.max < 1 || s.temperature < 0 || s.temperature > 2)
+      return fail(t('请检查温度和输出上限', 'Check temperature and max tokens'))
     const ctrl = new AbortController()
     abort.current = ctrl
     working(true)

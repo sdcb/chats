@@ -41,6 +41,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type', 'text/event-stream' if body.get('stream') else 'application/json')
         self.end_headers()
+        if self.path=='/v1/responses':
+            self.wfile.write(b'data: {"type":"response.output_text.delta","delta":"Responded"}\n\ndata: {"type":"response.completed","response":{"usage":{"input_tokens":10,"output_tokens":4}}}\n\n')
+            return
+        if self.path=='/v1/messages':
+            self.wfile.write(b'{"content":[{"type":"text","text":"Message"}],"usage":{"input_tokens":10,"output_tokens":5}}')
+            return
         if mode == 'cancel':
             try:
                 for _ in range(200):
