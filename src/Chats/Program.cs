@@ -82,6 +82,7 @@ app.Use(async (ctx, next) =>
         var (status, message) = ex switch
         {
             BadHttpRequestException bad => (bad.StatusCode, "Invalid request or payload too large."),
+            KeyNotFoundException => (404,"Not found."),
             UnauthorizedAccessException => (403,"Forbidden."),
             JsonException => (400, "Malformed JSON."),
             ArgumentException arg => (400, arg.Message),
@@ -95,6 +96,7 @@ app.Use(async (ctx, next) =>
 
 app.UseRouting();
 Access.Map(app,path,adminDigest);
+HistoryApi.Map(app,path);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);

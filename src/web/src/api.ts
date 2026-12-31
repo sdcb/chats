@@ -66,9 +66,10 @@ export async function request(
   path: string,
   body?: unknown,
   signal?: AbortSignal,
+  method?:string,
 ) {
   const response = await fetch(path.startsWith('/') ? path : '/api/' + path, {
-    method: body ? 'POST' : 'GET',
+    method: method??(body ? 'POST' : 'GET'),
     headers: { 'X-Chats': '1', 'Content-Type': 'application/json' },
     body: body ? JSON.stringify(body) : undefined,
     signal,

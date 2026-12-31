@@ -1066,3 +1066,18 @@ label.check {
 fieldset {margin-top:16px;border:1px solid var(--border);border-radius:12px}
 summary {cursor:pointer;padding:12px 0;color:var(--brand)}
 .dialog {max-height:90dvh;overflow:auto}
+
+.threadbar,.threadbar .row,.options .row,.message-actions {flex-wrap:wrap}
+.threadbar .row {min-width:0;max-width:100%;gap:6px}
+.threadbar select {max-width:min(240px,46vw)}
+.play .options {margin:0;border:0;border-radius:0;overflow:auto;max-height:45%;flex-shrink:0}
+.options label {flex:1;min-width:95px}
+.options select {max-width:100%}
+.play .inspect {max-height:45%;overflow:auto}
+.play pre {padding:12px;background:#101b25;color:#eee;border-radius:10px;overflow:auto;font-size:13px}
+.messages article {flex-shrink:0;overflow-wrap:anywhere;line-height:1.6}
+.messages article.assistant p {white-space:normal}
+.messages article table {display:block;overflow:auto}
+.message-actions {display:flex;align-items:center;gap:5px;margin-top:6px;color:var(--muted)}
+.message-actions button {padding:5px}
+@media(max-width:640px){.threadbar{padding:10px}.messages article{max-width:100%}.play{min-height:530px}.play .options{max-height:35%}}

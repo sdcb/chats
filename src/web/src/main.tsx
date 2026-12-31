@@ -355,6 +355,12 @@ function App() {
     window.addEventListener('expired', expired)
     window.addEventListener('popstate', pop)
     if (sessionStorage.signed) refresh()
+    else {
+      const start=serial.current
+      fetch('/api/overview').then(async res=>{
+        if(res.ok&&start===serial.current){sessionStorage.signed='1';await refresh()}
+      }).catch(()=>{})
+    }
     return () => {
       window.removeEventListener('expired', expired)
       window.removeEventListener('popstate', pop)
