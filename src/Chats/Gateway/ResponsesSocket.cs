@@ -74,11 +74,12 @@ static class ResponsesSocket
                 using (var db = new Store(path)) who = db.Authenticate(key);
                 if (who == null) { await Error(401); break; }
                 var meter = new Meter { Protocol = "ws", Request = Guid.NewGuid().ToString("N"), Stream = true };
+                ctx.Items["turn"] = true;
                 using var turn = new Turn(path, who, name, meter);
                 var routes = Capabilities.NeedsCompaction(nested ? response : obj) ? turn.Routes("ws", "compact-v2") : turn.Routes("ws");
                 var route = routes.FirstOrDefault(r => pinned == null || (name == model && pinned.ChannelId == r.ChannelId &&
                     pinned.BaseUrl == r.BaseUrl && pinned.Upstream == r.Upstream && pinned.Secret == r.Secret));
-                if (route == null) { await Error(turn.Status == 503 ? 503 : 404); break; }
+                if (route == null) { turn.Status = turn.Status == 503 ? 503 : 404; await Error(turn.Status); break; }
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(life.Token);
                 deadline.CancelAfter(TimeSpan.FromMinutes(30));
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);

@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, type FormEvent, type ReactNode } from 'rea
 import { createRoot } from 'react-dom/client'
 import {
   Settings,
+  Terminal,
   ListCollapse,
   Activity,
   ArrowRight,
@@ -47,6 +48,7 @@ import {
 } from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
+import { Diagnostics } from './diagnostics'
 import { Appearance } from './appearance'
 import { Monitor } from './monitor'
 import { Home, SiteEditor, initialSite, Brand, colors } from './site'
@@ -64,6 +66,7 @@ const icons = {
   ledger: Wallet,
   account: KeyRound,
   monitor: Activity,
+  diagnostics: Terminal,
   site: Settings,
 }
 type Page = keyof typeof icons
@@ -421,6 +424,7 @@ function App() {
     keys: t('API 密钥', 'API keys'),
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
+    diagnostics: t('运行日志', 'Runtime logs'),
     monitor: t('监控与并发', 'Concurrency'),
     account: t('我的账户', 'My account'),
     ledger: t('账户流水', 'Ledger'),
@@ -652,14 +656,16 @@ function App() {
             <h1>{labels[page]}</h1>
             <div className="row">
               {page === 'overview' && <span className="muted">{t('近 24 小时', 'Last 24 hours')}</span>}
-              <button
-                className="square"
-                title={t('刷新', 'Refresh')}
-                disabled={busy}
-                onClick={() => refresh(undefined, cursors.at(-1))}
-              >
-                <RefreshCw className={busy ? 'spin' : ''} />
-              </button>
+              {page !== 'diagnostics' && (
+                <button
+                  className="square"
+                  title={t('刷新', 'Refresh')}
+                  disabled={busy}
+                  onClick={() => refresh(undefined, cursors.at(-1))}
+                >
+                  <RefreshCw className={busy ? 'spin' : ''} />
+                </button>
+              )}
               {['users', 'channels', 'models', 'keys'].includes(page) && (
                 <button className="primary" onClick={() => editor({ resource: page })}>
                   <Plus />
@@ -866,9 +872,10 @@ function App() {
             </p>
           )}
           {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publish} t={t} />}
-          {!['site', 'logs', 'overview', 'playground', 'account', 'monitor'].includes(page) && (
-            <Resources page={page} s={s} t={t} edit={editor} save={save} />
-          )}
+          {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
+          {!['diagnostics', 'site', 'logs', 'overview', 'playground', 'account', 'monitor'].includes(
+            page,
+          ) && <Resources page={page} s={s} t={t} edit={editor} save={save} />}
         </main>
       </div>
       {edit && <Editor edit={edit} s={s} t={t} close={() => editor(null)} save={save} />}

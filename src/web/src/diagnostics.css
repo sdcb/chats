@@ -1,0 +1,89 @@
+.diagnostics {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.diagnostics > * {
+  min-width: 0;
+}
+.diag-summary,
+.diag-details,
+.diagnostics form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--muted);
+}
+.diag-summary strong {
+  color: var(--ink);
+}
+.diag-summary .row {
+  margin-left: auto;
+  flex-wrap: wrap;
+}
+.diagnostics form {
+  gap: 6px;
+}
+.diagnostics .tablewrap {
+  max-height: 66vh;
+  overflow: auto;
+}
+.diagnostics tbody tr {
+  cursor: pointer;
+}
+.diagnostics .bare {
+  white-space: nowrap;
+}
+.diagnostics .bare[aria-expanded='true'],
+.diagnostics td:last-child button {
+  color: var(--brand);
+}
+.diag-details {
+  padding: 10px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.diag-info {
+  color: var(--ok);
+}
+.diag-warning {
+  color: var(--warn-ink);
+}
+.diag-error {
+  color: var(--red);
+}
+.diagnostics .tablewrap p {
+  padding: 20px;
+}
+.diagnostics button[aria-pressed='true'] {
+  color: var(--brand);
+  background: var(--tint);
+}
+
+.diagnostics form {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.diagnostics form input,
+.diagnostics form select,
+.diagnostics form input:last-of-type {
+  width: 100%;
+}
+.diagnostics form input:last-of-type {
+  grid-column: span 2;
+}
+@media (max-width: 1100px) {
+  .diagnostics form {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 650px) {
+  .diagnostics form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .diag-summary .row {
+    margin-left: 0;
+  }
+}

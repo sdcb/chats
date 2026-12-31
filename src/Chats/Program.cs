@@ -40,6 +40,7 @@ RuntimeOptions.Configure(config);
 Operations.EnsureFolder(folder);
 var builder = WebApplication.CreateSlimBuilder(args);
 builder.Logging.ClearProviders();
+builder.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(o => o.QueueFullMode = Microsoft.Extensions.Logging.Console.ConsoleLoggerQueueFullMode.DropWrite);
 if (format == "json") builder.Logging.AddJsonConsole();
 else builder.Logging.AddSimpleConsole(options =>
 {
@@ -102,6 +103,8 @@ using var client = new HttpClient(new SocketsHttpHandler
 })
 { Timeout = Timeout.InfiniteTimeSpan };
 
+await using var journal = new Journal(path, config, app.Logger);
+app.Use(Journal.AccessLog);
 app.Use(async (ctx, next) =>
 {
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -121,7 +124,7 @@ app.Use(async (ctx, next) =>
             SqliteException { SqliteErrorCode: 19 } => (409, "Duplicate name or invalid reference."),
             _ => (500, "Internal server error.")
         };
-        if (status == 500) app.Logger.LogError("Request failure: {Type}", ex.GetType().Name);
+        if (status == 500) Journal.SystemEvent("Request failure " + ex.GetType().Name, 500);
         await WebError.Send(ctx, status, message);
     }
 });
@@ -132,6 +135,7 @@ app.MapGet("/v1/responses", new RequestDelegate(ctx => ResponsesSocket.Run(ctx, 
 Access.Map(app, path, adminDigest);
 HistoryApi.Map(app, path);
 SiteApi.Map(app, path);
+journal.Map(app);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);
@@ -229,6 +233,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
     var runtime = System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported ? ".NET" : "NativeAOT";
     var frontend = ui.Embedded ? "Embedded" : "External";
     var sqlite = SQLitePCL.raw.sqlite3_libversion().utf8_to_string();
+    journal.Started();
     if (format == "text")
     {
         Console.WriteLine($"""
@@ -240,6 +245,7 @@ app.Lifetime.ApplicationStarted.Register(() =>
               Database     SQLite {sqlite}
               Gateway      {path}
               Chats        {Store.Playground(path)}
+              Logs         {Journal.FileName(path)}
               Frontend     {frontend}
             """);
         if (setupFile != null) Console.WriteLine($"  Admin key    {setupFile}");
@@ -249,10 +255,10 @@ app.Lifetime.ApplicationStarted.Register(() =>
     if (setupFile != null) app.Logger.LogInformation("Admin key file: {KeyFile}", setupFile);
     app.Logger.LogInformation("Chats {Version} | {Runtime} {Platform} | SQLite {SQLite} | Frontend: {Frontend}",
         Operations.Version, runtime, RuntimeInformation.RuntimeIdentifier, sqlite, frontend);
-    app.Logger.LogInformation("Gateway: {Gateway} | Chats: {Chats}", path, Store.Playground(path));
+    app.Logger.LogInformation("Gateway: {Gateway} | Chats: {Chats} | Logs: {Logs}", path, Store.Playground(path), Journal.FileName(path));
     app.Logger.LogInformation("Now listening on {Addresses} | Ready in {ElapsedMs} ms", addresses, startup.ElapsedMilliseconds);
 });
-using var service = new OperationsService(path, config, client, app.Logger);
+using var service = new OperationsService(path, config, client);
 await service.StartAsync(app.Lifetime.ApplicationStopping);
 try { await app.RunAsync(); }
 finally { await service.StopAsync(CancellationToken.None); }

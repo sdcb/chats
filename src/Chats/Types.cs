@@ -29,10 +29,12 @@ record ModelItem(string Id, string[] Capabilities, string Object = "model", long
     public string[] Protocols => Capabilities.Where(x => x is "chat" or "responses" or "messages").ToArray();
 }
 record ModelList(ModelItem[] Data, string Object = "list");
-record Identity(long UserId, long? KeyId, bool CanSpend, bool Admin = false);
+record Identity(long UserId, long? KeyId, bool CanSpend, bool Admin = false, string Name = "Admin");
 sealed class Meter
 {
-    public long? Input, Output, Ttft;
+    public long? Input, Output, Ttft, Charge, TotalInput;
+    public int Active;
+    public string ModelName = "";
     public bool Stream;
     public readonly HashSet<string> Counted = [];
     public required string Request, Protocol;
@@ -46,6 +48,10 @@ sealed class Meter
 [JsonSerializable(typeof(CapabilityRequest))]
 [JsonSerializable(typeof(DraftRequest))]
 [JsonSerializable(typeof(DraftEvent))]
+[JsonSerializable(typeof(LogRow))]
+[JsonSerializable(typeof(LogRow[]))]
+[JsonSerializable(typeof(LogReport))]
+[JsonSerializable(typeof(LogGroup[]))]
 [JsonSerializable(typeof(Probe[]))]
 [JsonSerializable(typeof(ProbeInput))]
 [JsonSerializable(typeof(Entry[]))]

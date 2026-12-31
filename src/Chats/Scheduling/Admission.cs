@@ -77,10 +77,6 @@ sealed partial class Store
 {
     public Policy[] Policies() => Read("SELECT scope,target,capacity,mode,fair FROM policies ORDER BY scope,target",
         r => new Policy(r.GetString(0), r.GetInt64(1), r.GetInt32(2), r.GetString(3), r.GetBoolean(4)));
-    public void Decision(Decision d) => Run("""
-        INSERT INTO decisions(created,request,user_id,scope,target,mode,active,capacity)
-        VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)
-        """, d.Created, d.Request, d.User, d.Scope, d.Target, d.Mode, d.Active, d.Capacity);
     Result SetPolicy(Change x)
     {
         if (x.Scope is not ("global" or "user" or "key" or "model" or "channel") || x.Mode is not ("off" or "shadow" or "enforce")
@@ -102,8 +98,8 @@ sealed partial class Store
     {
         var (active, health) = Admission.Snapshot();
         return new Dashboard(active, Policies(),
-            Read("SELECT created,request,user_id,scope,target,mode,active,capacity FROM decisions ORDER BY id DESC LIMIT 50",
-                r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7))),
+            Journal.Decisions().Concat(Read("SELECT created,request,user_id,scope,target,mode,active,capacity FROM decisions ORDER BY id DESC LIMIT 50",
+                r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7)))).Take(50).ToArray(),
             Ranks("u.name"), Ranks("l.model"), Ranks("l.channel"), health, PendingRequests(),
             Read("SELECT created,actor,action,target FROM audit ORDER BY id DESC LIMIT 50",
                 r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))), Pools(), Admission.Pending(), Probes(), Circuits.Snapshot(), Statistics());

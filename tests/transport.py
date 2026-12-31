@@ -101,7 +101,7 @@ def verify(g,ws,http):
     assert json.loads(cli('probe','channel',str(channels[0]),'--suite','full'))[0]['status']==200
     assert len(monitor()['probes'])==4
     assert json.loads(cli('stats'))['samples']>=1
-    entry=json.loads(cli('logs'))[0]
+    entry=json.loads(cli('logs','usage'))[0]
     assert json.loads(cli('logs',entry['request']))==g.call('/api/attempts/'+entry['request'],g.admin)
     assert not g.call('/api/overview?model=Unknown',g.admin)['logs']
     backup=g.root/'backup'

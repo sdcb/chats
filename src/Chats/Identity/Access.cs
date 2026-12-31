@@ -47,8 +47,8 @@ sealed partial class Store
         Read("SELECT id,name,admin,balance,email,password IS NOT NULL FROM users WHERE id=$p0 AND enabled",
             r => new Profile(r.GetInt64(0), r.GetString(1), r.GetBoolean(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetBoolean(5)), id).SingleOrDefault();
     public Identity? Cookie(string? cookie) => string.IsNullOrEmpty(cookie) ? null :
-        Read("SELECT u.id,u.unlimited OR u.balance>0,u.admin FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.digest=$p0 AND s.expires>$p1 AND u.enabled",
-            r => new Identity(r.GetInt64(0), null, r.GetBoolean(1), r.GetBoolean(2)), Hash(cookie), Now).SingleOrDefault();
+        Read("SELECT u.id,u.unlimited OR u.balance>0,u.admin,u.name FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.digest=$p0 AND s.expires>$p1 AND u.enabled",
+            r => new Identity(r.GetInt64(0), null, r.GetBoolean(1), r.GetBoolean(2), r.GetString(3)), Hash(cookie), Now).SingleOrDefault();
     public string? SignIn(Login login, bool bootstrap)
     {
         var row = Read("SELECT id,password FROM users WHERE name=$p0 AND enabled", r => (Id: r.GetInt64(0), Password: r.IsDBNull(1) ? null : r.GetString(1)), login.Name).SingleOrDefault();

@@ -10,22 +10,26 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
     public readonly Meter Usage = meter;
     public Destination? Route { get; private set; }
     public int Status = 502;
-    bool attempted, finished;
+    bool attempted, finished, reported;
+    Destination? candidate;
+    LogRow Row(string kind, string action, int status, Destination? via) => new(kind, action, status, Watch.ElapsedMilliseconds, Usage.Request, Journal.Clean(caller.Name), Usage.ModelName, Journal.Clean(via?.Channel), Usage.Protocol, Usage.Ttft, Usage.TotalInput ?? Usage.Input, Usage.Output, Usage.Cached, Usage.Charge, Usage.Retries, Usage.QueueMs, Active: Usage.Active, ChannelId: via?.ChannelId ?? 0);
 
     string[] requirements = [];
     public Destination[] Routes(params string[] required)
     {
         using var db = new Store(path);
-        if (!db.KeyAllows(caller, name)) return [];
+        if (!db.KeyAllows(caller, name)) { Status = 404; return []; }
         requirements = required;
         var candidates = db.Resolve(name, caller.UserId, required).ToArray();
         var ready = candidates.Where(r => Circuits.CanTry(r.ChannelId, Usage.Protocol)).ToArray();
-        if (candidates.Length > 0 && ready.Length == 0) Status = 503;
+        if (candidates.Length > 0) Usage.ModelName = Journal.Clean(name);
+        if (ready.Length == 0) Status = candidates.Length > 0 ? 503 : 404;
         return ready;
     }
 
     public async Task<bool> Begin(Destination route, CancellationToken ct)
     {
+        candidate = route; reported = false;
         attempted = false;
         if (!await Admission.EnterAsync(path, caller, route, Usage, ct)) { Status = 429; return false; }
         using var db = new Store(path);
@@ -42,8 +46,8 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
     public void Attempt(int status, bool retry = false)
     {
         Status = status;
-        using var db = new Store(path);
-        db.Attempt(Usage, Route!, status, Watch.ElapsedMilliseconds);
+        reported = true;
+        Journal.Emit(Row("attempt", retry ? "Retry" : "Upstream", status, Route));
         if (retry)
         {
             Circuits.Result(Route!.ChannelId, Usage.Protocol, status);
@@ -65,7 +69,18 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
             using var db = new Store(path);
             db.Record(caller, name, Route, Status, Watch.ElapsedMilliseconds, Usage);
         }
-        finally { Admission.Exit(Usage.Request); }
+        finally
+        {
+            Admission.Exit(Usage.Request);
+            if (attempted && !reported) Journal.Emit(Row("attempt", "Upstream failure", Status, Route));
+            Journal.Emit(Row("inference", Usage.Protocol == "ws" ? "WS /v1/responses" : "POST /v1/" + (Usage.Protocol switch
+            {
+                "chat" => "chat/completions",
+                "count" => "messages/count_tokens",
+                "compact" => "responses/compact",
+                _ => Usage.Protocol
+            }), Status, candidate));
+        }
     }
 
     public static string Model(JsonElement obj)

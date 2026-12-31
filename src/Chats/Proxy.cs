@@ -18,6 +18,7 @@ static class Proxy
         var root = doc.RootElement;
         string name = Turn.Model(root);
         meter.Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True;
+        ctx.Items["turn"] = true;
         using var turn = new Turn(path, caller, name, meter);
         var routes = turn.Routes(Capabilities.Required(meter.Protocol, root));
         if (routes.Length == 0) { await WebError.Send(ctx, turn.Status == 503 ? 503 : 404, "No enabled route for this model and protocol."); return; }

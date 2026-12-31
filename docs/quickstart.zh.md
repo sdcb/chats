@@ -54,3 +54,21 @@ Responses 的 WebSocket、Compact、Remote Compaction V2、HTTP 状态续接分�
 访问 / 查看公开首页，点击「登录」进入控制台。管理员可在「站点设置」编辑品牌名、标题、副标题、接入说明、Base URL、Markdown 正文和页脚，选择预设色或自定义颜色。预览后点击「发布」，所有访客刷新即可看到。主图标固定。主题模式、桌面密度和语言仍由每位用户自行选择。点击控制台左上角的品牌名可返回首页。
 
 Base URL 留空时显示访问者当前站点的地址。填写的地址仅供复制，不改变推理路由。请勿发布密钥或不宜公开的信息。正文支持 Markdown 链接、列表和代码块，不执行 HTML。旧版 New API 的首页可通过 [迁移工具](new-api.md#homepage) 单独导出，在站点设置中点击「导入 JSON」，核对地址、链接和格式后发布。
+
+## 运行日志
+
+服务启动后，控制台按请求显示方法、路由、状态、耗时和请求 ID。推理摘要还会显示用户名、模型和渠道。设置 chats.json 中的 logDetailed 为 true 可显示 Token、TTFT、TPS、费用、排队和重试。使用 `chats serve --log-format json` 可输出结构化日志。
+
+管理员打开「运行日志」即可筛选、实时跟踪、展开详情和导出本页。点击请求 ID 查看同一请求的排队、上游尝试和最终结果。控制台和日志库都不记录请求正文、密钥或查询字符串。
+
+~~~sh
+chats logs -f
+chats logs --since 30m --status 429
+chats logs --kind inference --slow 5s
+chats logs --request-id REQUEST_ID
+chats logs latency --group-by user --since 1h --json
+chats logs export --since 24h --format jsonl > events.jsonl
+chats logs usage
+~~~
+
+默认在 data/logs.db 异步保留 14 天的诊断数据，容量目标 2048 MiB。可通过 logRetentionDays、logMaxMiB 和 logQueueCapacity 修改。写入失败或队列满时会告警并统计丢弃数量。备份仍只包含 gateway.db 和 chats.db。用量、对账和管理审计请以 gateway.db 为准。

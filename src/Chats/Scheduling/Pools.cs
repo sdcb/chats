@@ -96,6 +96,7 @@ static partial class Admission
                         foreach (var p in pools)
                             if (p.Rpm > 0 && meter.Counted.Add(p.Name)) Rates[(p.Name, r.User)].Enqueue(now);
                         Active.Add(r.Request, r);
+                        meter.Active = Active.Count;
                         admitted = true;
                         break;
                     }
@@ -104,6 +105,7 @@ static partial class Admission
                         // A request waiting on one bottleneck must not block unrelated work in a free pool.
                         ticket = new(r, events.Where(e => e.Mode == "enforce" && e.Scope.StartsWith("pool:", StringComparison.Ordinal)).Select(e => e.Scope[5..]).ToArray(), now);
                         Queue.Add(ticket);
+                        Journal.Emit(new("queue", "Waiting", Request: r.Request, User: Journal.Clean(owner.Name), Model: meter.ModelName, Channel: Journal.Clean(route.Channel), Protocol: meter.Protocol, Active: Active.Count, ChannelId: route.ChannelId));
                     }
                     changed = pulse.Task;
                 }
@@ -121,8 +123,12 @@ static partial class Admission
             }
             if (events.Count > 0)
             {
-                using var db = new Store(path);
-                foreach (var e in events) db.Decision(ticket != null && e.Mode == "enforce" ? e with { Mode = admitted ? "queued" : "rejected" } : e);
+                foreach (var e in events)
+                {
+                    var decision = ticket != null && e.Mode == "enforce" ? e with { Mode = admitted ? "queued" : "rejected" } : e;
+                    var action = ct.IsCancellationRequested ? "Cancelled" : e.Mode == "shadow" ? "Shadow" : admitted ? "Admitted" : "Rejected";
+                    Journal.Emit(new("queue", action + " " + Journal.Clean(e.Scope), ct.IsCancellationRequested ? 499 : !admitted && e.Mode != "shadow" ? 429 : 0, timer.ElapsedMilliseconds, r.Request, Journal.Clean(owner.Name), meter.ModelName, Journal.Clean(route.Channel), meter.Protocol, Wait: meter.QueueMs, Decision: decision, Active: meter.Active, ChannelId: route.ChannelId));
+                }
             }
         }
     }

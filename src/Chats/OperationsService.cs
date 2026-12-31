@@ -20,8 +20,13 @@ sealed partial class Store
             data.Sum(x => x.retries), data.Sum(x => x.wait));
     }
 
-    public AttemptInfo[] Attempts(string id) => Read("SELECT attempt,channel,status,elapsed FROM attempts WHERE request=$p0 ORDER BY attempt",
+    public AttemptInfo[] Attempts(string id)
+    {
+        var found = Journal.AttemptsFor(Journal.FileName(db.DataSource), id);
+        if (found.Length > 0) return found;
+        return Read("SELECT attempt,channel,status,elapsed FROM attempts WHERE request=$p0 ORDER BY attempt",
         r => new AttemptInfo(r.GetInt64(0), r.GetString(1), r.GetInt32(2), r.GetInt64(3)), id);
+    }
 
     // Retain financial records and receipts even when transient diagnostics expire.
     public int Prune(int days) => Atomic(() =>
@@ -34,7 +39,7 @@ sealed partial class Store
     });
 }
 
-sealed class OperationsService(string path, IConfiguration config, HttpClient client, ILogger logger) : BackgroundService
+sealed class OperationsService(string path, IConfiguration config, HttpClient client) : BackgroundService
 {
     readonly int interval = Option(config, "healthIntervalSeconds", 30, 5, 3600);
     readonly int retention = Option(config, "diagnosticRetentionDays", 0, 1, 3650);
@@ -54,7 +59,7 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
         {
             try { await work(stop); }
             catch (Exception e) when (!stop.IsCancellationRequested)
-            { logger.LogError("Gateway maintenance failed: {ErrorType}", e.GetType().Name); }
+            { Journal.SystemEvent("Maintenance failed " + e.GetType().Name, 500); }
             for (int remaining = seconds; remaining > 0; remaining -= 86400)
                 await Task.Delay(TimeSpan.FromSeconds(Math.Min(86400, remaining)), stop);
         }
@@ -67,6 +72,7 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
         {
             var result = await Diagnostics.Check(target, "health", client, stop);
             db.ProbeResult(result);
+            if (result.Status >= 400) Journal.Emit(new("system", "Health probe failed", result.Status, result.Latency, ChannelId: target.Id));
             Circuits.Result(target.Id, "health", result.Status is >= 200 and < 300 ? 200 : 503, Math.Max(15, interval + 5));
         }
     }
@@ -74,14 +80,14 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
     Task Snapshot(CancellationToken stop)
     {
         Operations.CreatePair(path, Path.Combine(Path.GetDirectoryName(path)!, "snapshots"), keep);
-        logger.LogInformation("Verified both database snapshots");
+        Journal.SystemEvent("Verified both database snapshots");
         return Task.CompletedTask;
     }
 
     Task Prune(CancellationToken stop)
     {
         using var db = new Store(path);
-        logger.LogInformation("Removed {Count} expired diagnostic records", db.Prune(retention));
+        Journal.SystemEvent($"Removed {db.Prune(retention)} expired legacy records");
         return Task.CompletedTask;
     }
     static int Option(IConfiguration config, string key, int fallback, int min, int max)

@@ -52,6 +52,20 @@ def measure(g, mock):
     with contextlib.closing(sqlite3.connect(g.root / 'data' / 'gateway.db')) as db:
         assert db.execute("SELECT count(*) FROM requests WHERE state='settled'").fetchone() == (960,)
         assert db.execute('SELECT sum(cost) FROM daily').fetchone() == (480 * (20 + 10),)
+    for _ in range(100):
+        with contextlib.closing(sqlite3.connect(g.root/'data'/'logs.db')) as log:
+            counts=dict(log.execute("select kind,count(*) from events group by kind"))
+        if counts.get('inference')==counts.get('attempt')==960:break
+        time.sleep(.05)
+    else:raise AssertionError(counts)
+    with contextlib.closing(sqlite3.connect(g.root/'data'/'gateway.db')) as db:
+        billing=dict(db.execute('select r.request,l.cost from requests r join usage_logs l on r.usage_id=l.id'))
+    with contextlib.closing(sqlite3.connect(g.root/'data'/'logs.db')) as log:
+        events={k:json.loads(v)['cost'] for k,v in log.execute("select request,data from events where kind='inference'")}
+        attempts={r[0] for r in log.execute("select request from events where kind='attempt'")}
+    assert billing==events and set(events)==attempts
+    assert not g.call('/api/diagnostics',g.admin)['dropped']
+    print('PASS 960 inference summaries and 960 upstream attempts with no drops')
     print('PASS 960 settled requests, matching usage, ledger, balances and daily totals')
 
 

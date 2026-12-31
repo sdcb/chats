@@ -41,3 +41,5 @@ python eng/test-migration.py artifacts/linux-x64/chats
 ~~~
 
 Site checks cover public reads, administrator-only publishing, conflicting revisions, invalid addresses, browser preview, visitor color inheritance, mobile width and Markdown rendering. The PostgreSQL fixture checks HTML conversion and import verification.
+
+Run `python tests/diagnostics.py <binary>` for console summaries, JSON fields, redaction, filtering, aggregation, live follow, retention, volume pressure, blocked storage and recovery with accounting. The browser suite exercises follow and request drill-down. The optional eng/load.py loopback test checks 960 completions and attempts against billing.

@@ -10,7 +10,14 @@ static class Operations
     {
         try
         {
-            if (args.LastOrDefault() == "--json") args = args[..^1];
+            if (args is ["logs", ..])
+            {
+                var clean = args.LastOrDefault() == "--json" ? args[..^1] : args;
+                if (clean is ["logs", "usage"]) args = ["logs"];
+                else if (clean is ["logs", var requestId] && Guid.TryParseExact(requestId, "N", out _)) args = clean;
+                else { Journal.Cli(path, args[1..]); return; }
+            }
+            else if (args.LastOrDefault() == "--json") args = args[..^1];
             var files = args is ["db", "migrate"] or ["--version"] or ["--help"] or ["-h"]
                 ? new DatabaseFiles(path, Store.Playground(path))
                 : DatabaseFiles.Resolve(Path.GetDirectoryName(path)!);
@@ -29,7 +36,12 @@ static class Operations
                         chats db backup <new-file.db> [--chats]
                         chats db status | schema | integrity-check
                         chats probe channel <id> [--protocol <name>|--suite full]
-                        chats stats | logs [request-id]
+                        chats stats | logs usage | logs REQUEST_ID
+                        chats logs [-f] [--json] [--limit N] [--since 1h] [--slow 5s]
+                          [--kind http|inference|queue|attempt|system] [--request-id ID]
+                          [--level info|warning|error] [--status CODE] [--user NAME] [--model NAME] [--channel NAME]
+                        chats logs stats | latency | concurrency [--group-by user|model|channel|status|kind]
+                        chats logs top users|errors | export --format jsonl
                         chats db snapshot <backup-root>
                         chats billing reconcile | pending | settle <request> <microUSD>
                         Use CHATS_DATA to choose the data directory (default ./data).
@@ -109,7 +121,7 @@ static class Operations
                     break;
             }
         }
-        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException or ArgumentException or KeyNotFoundException)
+        catch (Exception ex) when (ex is IOException or SqliteException or UnauthorizedAccessException or InvalidDataException or ArgumentException or KeyNotFoundException or JsonException)
         {
             Console.Error.WriteLine($"Operation failed: {ex.Message}");
             Environment.ExitCode = 1;

@@ -6,6 +6,8 @@ A self-hosted AI gateway with a branching Playground. One native executable per 
 
 This branch is independent of [Chats 1.x](https://github.com/sdcb/chats/tree/main). Start with a separate data directory. Evaluate accounting and failover against your own upstream contract before handling real balances.
 
+Use `chats logs -f` or the administrator’s [Runtime logs](docs/operations.md#runtime-logs) page to trace requests. Billing and audit records remain independent of diagnostic retention.
+
 The public homepage at / shows your brand, API base URL and Markdown guide. Sign in and open **Site settings** to preview changes, choose a site-wide accent and publish. The main icon stays fixed. [Import an existing homepage](docs/new-api.md#homepage).
 
 One channel can serve HTTP, SSE and Responses WebSockets. Discover models and [probe capabilities](docs/architecture.md#protocols-and-capabilities) before saving a channel. Watch individual checks finish, stop a batch or retry one operation. [Rehearse a New API import](docs/new-api.md) or start with an empty directory.

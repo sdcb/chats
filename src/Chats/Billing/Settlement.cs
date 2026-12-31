@@ -30,9 +30,6 @@ sealed partial class Store
         return true;
     });
 
-    public void Attempt(Meter meter, Destination route, int status, long elapsed) =>
-        Run("INSERT INTO attempts VALUES($p0,$p1,$p2,$p3,$p4)", meter.Request, meter.Retries, route.Channel, status, elapsed);
-
     public void Record(Identity owner, string model, Destination route, int status, long elapsed, Meter meter) => Atomic(() =>
     {
         if (Number("SELECT count(*) FROM requests WHERE request=$p0 AND state='active'", meter.Request) != 1) return false;
@@ -77,6 +74,7 @@ sealed partial class Store
         if (charge > 0 && owner.KeyId != null) Run("UPDATE api_keys SET budget=budget-$p0 WHERE id=$p1 AND budget IS NOT NULL", charge, owner.KeyId);
         if (charge > 0) Post(owner.UserId, -charge, usage, "usage");
         Aggregate(now, status, input, output, charge, elapsed);
+        meter.Charge = charge; meter.TotalInput = meter.Input == null ? null : input;
         return true;
     });
 

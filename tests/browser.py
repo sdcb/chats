@@ -46,6 +46,14 @@ def verify(page, gateway, mock, screenshots):
     page.locator('nav').get_by_text('Usage logs').click()
     expect(page.locator('tbody tr')).to_have_count(1)
     expect(page.locator('tbody')).to_contain_text('$0.000023')
+    page.locator('nav').get_by_text('Runtime logs').click()
+    page.get_by_role('button',name='Follow',exact=True).click()
+    event=page.locator('.diagnostics tbody tr').filter(has_text='POST /v1/chat/completions').first
+    expect(event).to_be_visible()
+    page.get_by_role('button',name='Pause',exact=True).click()
+    event.locator('td').last.locator('button').click()
+    expect(page.locator('.diagnostics tbody tr')).to_have_count(2)
+    page.screenshot(path=str(screenshots/'diagnostics.png'))
     page.locator('nav').get_by_text('Overview').click()
     expect(page.locator('.stats b').first).to_have_text('1')
     page.screenshot(path=str(screenshots/'overview.png'))
@@ -178,7 +186,7 @@ def verify(page, gateway, mock, screenshots):
     expect(page.locator('.palette strong')).to_contain_text('钴蓝')
     page.get_by_title('鸢尾紫').click()
     expect(page.locator('.palette strong')).to_contain_text('鸢尾紫')
-    for name in ['模型','渠道','用户','API 密钥','账户流水','使用日志','概览']:
+    for name in ['模型','渠道','用户','API 密钥','账户流水','使用日志','运行日志','概览']:
         page.locator('header .mobile').click()
         page.locator('nav').get_by_text(name,exact=True).click()
         expect(page.locator('h1')).to_have_text(name)
@@ -202,7 +210,7 @@ def verify(page, gateway, mock, screenshots):
     page.locator('input[name=key]').fill('example-password')
     page.locator('input[name=key]').press('Enter')
     expect(page.locator('.composer textarea')).to_be_enabled()
-    expect(page.locator('nav button[title=站点设置]')).to_have_count(0)
+    expect(page.locator('nav button[title=站点设置],nav button[title=运行日志]')).to_have_count(0)
     expect(page.locator('article')).to_have_count(0)
     page.locator('.composer textarea').fill('Hi')
     page.locator('.composer textarea').press('Enter')

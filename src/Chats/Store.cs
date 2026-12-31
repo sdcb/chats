@@ -82,8 +82,8 @@ sealed partial class Store : IDisposable
     }
 
     public Identity? Authenticate(string key) =>
-        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0 FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
-            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2)), Hash(key), key.StartsWith("sk-", StringComparison.Ordinal) ? null : Hash("sk-" + key)).SingleOrDefault();
+        Read("SELECT u.id,k.id,u.unlimited OR u.balance>0,u.name FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
+            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2), false, r.GetString(3)), Hash(key), key.StartsWith("sk-", StringComparison.Ordinal) ? null : Hash("sk-" + key)).SingleOrDefault();
 
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();

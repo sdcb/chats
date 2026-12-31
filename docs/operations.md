@@ -19,7 +19,7 @@ docker build -t chats:v2 .
 docker run --rm -p 127.0.0.1:5000:5000 -v chats-data:/data chats:v2
 ~~~
 
-`GET /health` checks the gateway schema and reports version and embedded mode. Check upstream availability separately. The server defaults to a readable startup summary and timestamped text logs. Use `chats serve --log-format json`, `CHATS_LOG_FORMAT=json` or `{"logFormat":"json"}` in `chats.json` for structured console output. Precedence is command line, environment, file, then the default `text`. Redirected text output does not use terminal colors. Maintenance commands retain their existing output formats. No prompt or response capture is required for accounting.
+`GET /health` checks the gateway schema and reports version and embedded mode. Check upstream availability separately. The server defaults to a readable startup summary and timestamped text logs. Use `chats serve --log-format json`, `CHATS_LOG_FORMAT=json` or `{"logFormat":"json"}` in `chats.json` for structured console output. Precedence is command line, environment, file, then the default `text`. Redirected text output does not use terminal colors. The old usage listing is now available as `chats logs usage`. No prompt or response capture is required for accounting.
 
 ## Scheduling and telemetry
 
@@ -91,7 +91,7 @@ chats db snapshot ./protected-backups
 
 Set a same-origin absolute health path such as /ready to opt into periodic unauthenticated GETs. A blank path disables automatic checks. Manual light probes default to /health. Three consecutive failed periodic checks temporarily suppress all protocols on that channel. Maintenance excludes a channel from new routes. Manual tests still work. Full probes use synthetic prompts on the highest-priority applicable binding for each configured protocol, including two WS turns where supported. They can incur upstream cost outside customer billing. Inspect results for each protocol before relying on it. Forward WebSocket upgrades through the reverse proxy.
 
-Enable automatic paired backups by setting backupIntervalMinutes above zero. Snapshots run on startup and periodically under the data directory in snapshots/. Each database is verified independently. Quiesce writes for a common point in time. Keep off-host copies. Rotation applies to automatic snapshots. Diagnostic retention above zero prunes old decisions, completed attempt details and expired sessions daily, keeping usage, financial and audit records. See the [New API import guide](new-api.md).
+Enable automatic paired backups by setting backupIntervalMinutes above zero. Snapshots run on startup and periodically under the data directory in snapshots/. Each database is verified independently. Quiesce writes for a common point in time. Keep off-host copies. Rotation applies to automatic snapshots. Setting diagnosticRetentionDays above zero cleans up legacy gateway decisions, completed attempt details and expired sessions daily. It does not control logs.db. See the [New API import guide](new-api.md).
 
 ## Channel checks
 
@@ -102,3 +102,45 @@ Save on the same instance. Receipts are bound to the administrator, channel revi
 ## Public homepage
 
 GET /api/site returns public settings only. Admin POST /api/site requires the current revision and records an audit entry. A stale draft is rejected. Reopen Site settings to load the latest revision. The gateway database and its backups include these settings. The displayed base URL is informational and does not change upstreams. Use only public material, including in Markdown and footer text. The gateway serves the fixed mark and does not load remote HTML.
+
+## Runtime logs
+
+Each running server writes console summaries and keeps recent diagnostics in `logs.db` under the selected data directory. Use **Runtime logs** as an administrator. Click a request ID to trace attempts and queue events, expand a row for token and timing details, or follow the latest 100 rows every two seconds. Export page saves just the current view. GET /api/diagnostics accepts the CLI filter names without the leading dashes and an exclusive before ID.
+
+~~~json
+{
+  "logFormat": "text",
+  "logDetailed": false,
+  "logQueueCapacity": 16384,
+  "logRetentionDays": 14,
+  "logMaxMiB": 2048
+}
+~~~
+
+Set these in chats.json, or use environment variables such as CHATS_LOGDETAILED=true or CHATS_LOGMAXMIB=512. Detailed text includes token counts, TTFT, decode speed, micro-unit charge, wait and retries. The JSON console formatter puts fields under State. Standard output can be captured by the service manager. There is no separate rotating text file.
+
+~~~sh
+chats logs
+chats logs -f
+chats logs --kind inference --user alice --model Demo --channel 3 --since 30m
+chats logs --status 429 --since 1h
+chats logs --level warning --limit 20
+chats logs --slow 5s --json
+chats logs --request-id REQUEST_ID
+chats logs stats --since 1h
+chats logs top users --since 24h
+chats logs top errors
+chats logs latency --group-by channel --since 6h --json
+chats logs concurrency --group-by user
+chats logs export --since 1h --format jsonl > events.jsonl
+chats logs usage
+chats logs REQUEST_ID
+~~~
+
+Run in the server working directory or set CHATS_DATA. List shows the newest 50 by default. Follow streams new matches in order. Export walks the retained rows oldest first up to the starting high-water mark. Use --json for arrays or --format jsonl for streams. Follow with --json emits JSON lines. Filters combine with AND. Duration suffixes are ms, s, m, h and d. Names are exact. Channels also accept numeric IDs. Levels are info below 400, warning for 4xx including 499 and error from 500. Kinds are http, inference, attempt, queue and system.
+
+Stats count HTTP and inference completions by default. Top errors groups those failures by status. Top users, latency and concurrency use inference events. Groups include total duration percentiles in milliseconds, count, errors, peak global active turns sampled on admission, queued count and retry count. A grouped peak measures total server pressure seen by the group. It is not a per-user concurrency maximum. Choose a time window on large journals. Legacy logs usage returns the latest 50 billing entries as JSON. A positional request ID returns the attempts array with legacy fallback.
+
+A single background writer batches up to 256 records approximately every 100 ms in WAL mode. The queue is bounded. Full queues and failed writes can lose diagnostics. The dashboard reports pending events, drops and write failures since startup. The writer retries automatically. On shutdown it gets up to three seconds to flush. A forced exit may lose the tail. The console queue can also drop messages under backpressure.
+
+Age and size pruning run in bounded batches. The cap is a target for SQLite pages, not a hard filesystem quota. The WAL and long-running readers can increase actual space. Size pressure can expire rows before the age limit. Reserve disk space for all databases. Paired backups omit logs.db. Retain a separate export if needed. Treat usernames, channel names, usage and IDs as sensitive. Request and response bodies, headers and query strings are excluded from the journal. Health, static assets and the log viewer's own polling do not generate routine access entries.
