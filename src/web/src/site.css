@@ -1,0 +1,356 @@
+a.brand {
+  text-decoration: none;
+  min-width: 0;
+  gap: 9px;
+}
+.brand span,
+.crumb {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+aside .brand span {
+  font-size: 17px;
+  letter-spacing: -0.45px;
+  max-width: 125px;
+}
+.brand img {
+  flex-shrink: 0;
+}
+.portal,
+.preview {
+  --brand: var(--accent-light);
+  --tint: color-mix(in srgb, var(--brand) 9%, var(--surface));
+  background: var(--surface);
+  color: var(--ink);
+  min-height: 100dvh;
+  overflow-wrap: anywhere;
+  container-type: inline-size;
+}
+[data-theme='dark'] .portal {
+  --brand: var(--accent-dark);
+}
+.portal-bar,
+.hero-actions,
+.hero-actions a,
+.portal-link,
+.endpoint,
+.site-buttons,
+.upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.portal-bar {
+  padding: 0 5%;
+  height: 70px;
+  border-bottom: 1px solid var(--border);
+  gap: 18px;
+}
+.portal-bar .brand {
+  font-size: 19px;
+  letter-spacing: -0.45px;
+  margin-right: auto;
+}
+.portal-bar .tools,
+.portal-link {
+  flex-shrink: 0;
+}
+.portal-link,
+.site-copy a,
+.site-preview a:not(.brand):not(.hero-actions a) {
+  color: var(--brand);
+}
+.portal-link,
+.hero-actions a,
+.site-preview a {
+  text-decoration: none;
+  font-weight: 600;
+}
+.portal-link svg,
+.hero-actions svg,
+.upload svg {
+  width: 17px;
+  height: 17px;
+}
+.portal-inner {
+  max-width: 1120px;
+  margin: auto;
+  padding: 0 5%;
+}
+.hero {
+  padding: clamp(52px, 7cqw, 100px) 0 54px;
+  position: relative;
+  isolation: isolate;
+}
+.hero:before {
+  content: '';
+  position: absolute;
+  inset: 0 -4% 0 38%;
+  z-index: -1;
+  background: radial-gradient(circle, var(--brand) 1px, transparent 1.5px) 0 0/17px 17px;
+  mask-image: radial-gradient(ellipse at 75% 42%, #0006, transparent 68%);
+}
+.portal .hero h1 {
+  font-size: clamp(36px, 6cqw, 72px);
+  font-weight: 720;
+  line-height: 1.06;
+  letter-spacing: -0.055em;
+}
+.hero h1 span {
+  display: block;
+  color: var(--brand);
+  margin-top: 0.07em;
+}
+.hero p {
+  margin: 26px 0 14px;
+  max-width: 610px;
+  font-size: clamp(15px, 1.6cqw, 18px);
+  white-space: pre-wrap;
+}
+.endpoint {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg);
+  max-width: 580px;
+  padding: 5px 7px 5px 16px;
+}
+.endpoint input {
+  font:
+    500 15px/1.6 ui-monospace,
+    Consolas,
+    monospace;
+  min-width: 0;
+  flex: 1;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.endpoint button {
+  padding: 9px;
+  color: var(--brand);
+}
+.hero-actions {
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.hero-actions a {
+  border: 1px solid var(--border);
+  padding: 11px 16px;
+  border-radius: 9px;
+  color: var(--ink);
+}
+.hero-actions .primary {
+  background: var(--accent-light);
+  border-color: transparent;
+  color: white;
+}
+.hero-actions a:hover {
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.site-copy {
+  line-height: 1.75;
+  max-width: 100%;
+  font-size: 15px;
+}
+.portal .site-copy h2,
+.site-copy h3,
+.site-copy h1 {
+  margin: 26px 0 14px;
+  letter-spacing: -0.03em;
+}
+.site-copy h2 {
+  border-top: 1px solid var(--border);
+  padding-top: 28px;
+}
+.site-copy p {
+  margin: 10px 0;
+}
+.site-copy ul,
+.site-copy ol {
+  padding-left: 23px;
+}
+.site-copy li {
+  margin: 7px 0;
+}
+.site-copy li::marker {
+  color: var(--brand);
+}
+.site-copy pre,
+.site-copy table {
+  display: block;
+  overflow: auto;
+}
+.site-copy pre {
+  padding: 14px;
+  background: var(--bg);
+  border-radius: 8px;
+}
+.portal-foot {
+  margin-top: 36px;
+  border-top: 1px solid var(--border);
+  padding: 22px 0 36px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.site-layout {
+  display: grid;
+  grid-template-columns: minmax(320px, 36%) minmax(0, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.site-form,
+.site-preview {
+  background: var(--surface);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  min-width: 0;
+  overflow: hidden;
+}
+.site-form {
+  padding: 18px;
+}
+.site-form p {
+  font-size: 13px;
+}
+.site-form fieldset {
+  display: grid;
+  gap: 12px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  margin: 16px 0;
+}
+.site-form label {
+  margin: 0;
+}
+.site-form input,
+.site-form textarea {
+  width: 100%;
+  min-width: 0;
+  resize: vertical;
+  padding: 9px;
+}
+.site-form textarea[name='content'] {
+  font:
+    13px/1.5 ui-monospace,
+    Consolas,
+    monospace;
+}
+.palette {
+  font-size: 13px;
+}
+.palette .row {
+  margin: 10px 4px 4px;
+  max-width: 300px;
+}
+.site-preview {
+  position: sticky;
+  top: 78px;
+  max-height: calc(100dvh - 96px);
+  overflow: auto;
+}
+.site-preview > .row {
+  padding: 14px 18px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.preview {
+  min-height: 0;
+}
+.site-buttons {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.upload {
+  position: relative;
+  flex-direction: row;
+  cursor: pointer;
+  color: var(--brand);
+  margin-right: auto !important;
+  display: flex !important;
+}
+.upload input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.upload:focus-within {
+  outline: 2px solid var(--brand);
+}
+@container (max-width:630px) {
+  .portal-bar {
+    gap: 6px;
+    padding: 0 12px;
+  }
+  .portal-bar .brand {
+    font-size: 16px;
+  }
+  .portal-bar .brand small,
+  .portal-bar .density,
+  .portal-link svg {
+    display: none;
+  }
+  .portal-bar .tools {
+    gap: 0;
+  }
+  .portal-bar .tools > button {
+    padding: 5px;
+  }
+  .hero-actions a {
+    padding: 10px;
+  }
+  .endpoint input {
+    font-size: 13px;
+  }
+  .hero:before {
+    opacity: 0.45;
+  }
+  .hero {
+    padding-bottom: 30px;
+  }
+}
+@media (max-width: 980px) {
+  .site-layout {
+    grid-template-columns: 1fr;
+  }
+  .site-preview {
+    position: static;
+    max-height: none;
+  }
+}
+
+.site-form .custom-color {
+  flex-direction: row;
+  align-items: center;
+  margin-top: 12px;
+  color: var(--muted);
+}
+.custom-color input[type='color'] {
+  width: 28px;
+  height: 25px;
+  min-height: 0;
+  padding: 1px;
+  cursor: pointer;
+}
+.site-form .palette .row button {
+  padding: 0;
+  border-radius: 50%;
+}
+.site-preview .portal-bar .brand {
+  max-width: 70%;
+}
+.login > section {
+  background:
+    radial-gradient(
+      ellipse at 55% 70%,
+      color-mix(in srgb, var(--accent-light) 70%, #101023),
+      transparent 62%
+    ),
+    #141432;
+}

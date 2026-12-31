@@ -39,3 +39,5 @@ python -m pip install bcrypt argon2-cffi
 dotnet build src/Chats.Migration -c Release
 python eng/test-migration.py artifacts/linux-x64/chats
 ~~~
+
+Site checks cover public reads, administrator-only publishing, conflicting revisions, invalid addresses, browser preview, visitor color inheritance, mobile width and Markdown rendering. The PostgreSQL fixture checks HTML conversion and import verification.

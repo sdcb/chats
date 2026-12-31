@@ -36,3 +36,15 @@ Each command opens its own repeatable-read, read-only transaction. Freeze writes
 - Only the default group is supported. Active two-factor authentication, active subscriptions, unsupported hashes, multi-key channels and unsupported token restrictions block this import. With an explicit top-level "quarantineRestrictedKeys": true, keys carrying IP or non-default group restrictions are retained disabled and reported by ID. Recreate equivalent controls before issuing replacement keys. This option never enables restricted keys. Review all warnings. Channels with header or parameter overrides require maintenance mode. Reproduce those requirements separately before enabling. Inspect custom proxy settings, pricing, discounts, protocol compatibility and rate policies manually.
 - Enabled abilities retain source model mappings, priority and positive weights. Zero weights become 1. Disabled bindings are omitted. Identical endpoints generate suggestions only. Verify credentials, price, mappings and protocols before combining channels. A shared pool can cover distinct channels.
 - The opening balance replaces historical replay. Keep the original system for historical usage, invoices, audit, identity integrations and rollback. Recreate pool rules before routing traffic. Test a rollback on copies. After accepting new writes, reconcile deltas before changing the traffic owner again.
+
+## Homepage
+
+Full imports include SystemName, ServerAddress, HomePageContent and Footer. To review just the public fields from a local copy, set CHATS_NEW_API_PG as above and run this command in PowerShell 7.
+
+~~~powershell
+dotnet run --project src/Chats.Migration -c Release --no-build -- new-api --site | Set-Content -Encoding utf8 homepage.json
+~~~
+
+In Site settings choose Load JSON. Review the preview and select Publish. Keep this file private until you review the text and links. Check the base URL, especially when moving to a new domain. Missing fields fall back to Chats defaults.
+
+The converter preserves Markdown and extracts the first HTML heading, introduction, section text and HTTP(S) links where possible. It drops scripts, forms, styles and embedded pages. It does not fetch external pages. Long text is trimmed to field limits. Full migration verifies the imported preferences, so verify before editing the site.

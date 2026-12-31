@@ -131,6 +131,7 @@ app.UseRouting();
 app.MapGet("/v1/responses", new RequestDelegate(ctx => ResponsesSocket.Run(ctx, path)));
 Access.Map(app, path, adminDigest);
 HistoryApi.Map(app, path);
+SiteApi.Map(app, path);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);

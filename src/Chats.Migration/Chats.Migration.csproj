@@ -7,6 +7,8 @@
     <AssemblyName>chats-migrate</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Chats/Site.cs" Link="Site.cs" />
+    <PackageReference Include="HtmlAgilityPack" Version="1.12.4" />
     <PackageReference Include="Npgsql" Version="10.0.3" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
     <EmbeddedResource Include="../Chats/Migrations/0*.sql" LogicalName="%(Filename)" />

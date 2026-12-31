@@ -4,18 +4,24 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 
-if (args is not ["new-api", "--dry-run" or "--apply" or "--verify", _, _])
+bool siteOnly = args is ["new-api", "--site"];
+if (!siteOnly && args is not ["new-api", "--dry-run" or "--apply" or "--verify", _, _])
 {
-    Console.Error.WriteLine("chats-migrate new-api --dry-run|--apply|--verify <new-directory> <plan.json>   Source: CHATS_NEW_API_PG");
+    Console.Error.WriteLine("chats-migrate new-api --site or --dry-run|--apply|--verify <new-directory> <plan.json>   Source: CHATS_NEW_API_PG");
     return 2;
 }
 try
 {
-    var plan = JsonSerializer.Deserialize<Plan>(File.ReadAllText(args[3]), new JsonSerializerOptions(JsonSerializerDefaults.Web) { RespectRequiredConstructorParameters = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow }) ?? throw new InvalidDataException();
     using var source = new NpgsqlConnection(Environment.GetEnvironmentVariable("CHATS_NEW_API_PG"));
     source.Open();
     using var tx = source.BeginTransaction(System.Data.IsolationLevel.RepeatableRead);
     using (var cmd = new NpgsqlCommand("SET TRANSACTION READ ONLY", source, tx)) cmd.ExecuteNonQuery();
+    if (siteOnly)
+    {
+        Console.WriteLine(JsonSerializer.Serialize(SiteImport.Read(source, tx, []), JsonSerializerOptions.Web));
+        return 0;
+    }
+    var plan = JsonSerializer.Deserialize<Plan>(File.ReadAllText(args[3]), new JsonSerializerOptions(JsonSerializerDefaults.Web) { RespectRequiredConstructorParameters = true, UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow }) ?? throw new InvalidDataException();
     using var db = new SqliteConnection("Data Source=:memory:");
     db.Open();
     int accounts = 0, keys = 0, channels = 0, bindings = 0;
@@ -59,6 +65,7 @@ try
         Run("INSERT INTO schema_migrations VALUES($0,unixepoch(),$1)", ++version, Digest(sql));
     }
     Run("DELETE FROM users");
+    Run("INSERT INTO preferences VALUES('site',$0)", JsonSerializer.Serialize(SiteImport.Read(source, tx, warnings), JsonSerializerOptions.Web));
     Run("INSERT INTO preferences VALUES('currency',$0)", plan.Currency);
     Each("SELECT count(*) FROM two_fas WHERE is_enabled AND deleted_at IS NULL", r => Require(r.GetInt64(0) == 0, "active two-factor authentication"));
     Each("SELECT count(*) FROM user_subscriptions WHERE status='active'", r => Require(r.GetInt64(0) == 0, "active subscriptions"));

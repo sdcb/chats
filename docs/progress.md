@@ -33,4 +33,8 @@
 | P0.29 | Separate protocol and status colors |
 | P0.30 | System, light and dark appearance, seven accents and density preferences |
 
+## Site identity
+
+Administrators can preview and publish a branded homepage and a shared accent. Visitors retain theme mode, language and density preferences. The New API importer supports both full migration and standalone site export.
+
 [Verification](testing.md) · [Operating limits](operations.md) · [Next steps](roadmap.md)

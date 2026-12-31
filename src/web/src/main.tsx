@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  Settings,
   ListCollapse,
   Activity,
   ArrowRight,
@@ -48,7 +49,9 @@ import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
 import { Appearance } from './appearance'
 import { Monitor } from './monitor'
+import { Home, SiteEditor, initialSite, Brand, colors } from './site'
 import './style.css'
+import './site.css'
 
 const icons = {
   overview: ChartNoAxesCombined,
@@ -61,6 +64,7 @@ const icons = {
   ledger: Wallet,
   account: KeyRound,
   monitor: Activity,
+  site: Settings,
 }
 type Page = keyof typeof icons
 const pages = Object.keys(icons) as Page[]
@@ -68,15 +72,8 @@ function current(): Page {
   const p = location.pathname.slice(1) as Page
   return pages.includes(p) ? p : 'overview'
 }
-function Brand() {
-  return (
-    <div className="brand">
-      <img src="/mark.svg" alt="" />
-      Chats <small>v2</small>
-    </div>
-  )
-}
 function Login({
+  site,
   t,
   login,
   tools,
@@ -84,6 +81,7 @@ function Login({
   busy,
 }: {
   t: Translate
+  site: typeof initialSite
   login: (key: string, before: number, name: string) => void
   tools: ReactNode
   error: string
@@ -93,7 +91,7 @@ function Login({
   return (
     <div className="login">
       <section>
-        <Brand />
+        <Brand name={site.brand} />
         <div className="intro">
           <span className="overline">AI GATEWAY &nbsp; / &nbsp; 02</span>
           <h1>
@@ -109,7 +107,7 @@ function Login({
           </p>
         </div>
         <img className="art" src="/gateway.svg" alt="" />
-        <footer>Chats &nbsp; / &nbsp; Open source AI gateway</footer>
+        <footer>{site.brand} &nbsp; / &nbsp; Open source AI gateway</footer>
       </section>
       <main>
         <div className="tools">{tools}</div>
@@ -123,7 +121,7 @@ function Login({
           <div className="icon big">
             <KeyRound size={26} />
           </div>
-          <h2>{t('登录控制台', 'Sign in to Chats')}</h2>
+          <h2>{t('登录控制台', 'Sign in to ' + site.brand)}</h2>
           <label>
             {t('用户名', 'Username')}
             <input name="name" autoComplete="username" defaultValue="Admin" required />
@@ -360,6 +358,33 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
   )
 }
 function App() {
+  const [site, publish] = useState(initialSite),
+    [siteLoaded, loaded] = useState(false),
+    [siteError, siteFail] = useState(false)
+  const [home, showHome] = useState(location.pathname === '/')
+  useEffect(() => {
+    let active = true
+    request('site')
+      .then((r) => r.json())
+      .then((v) => {
+        if (active) {
+          publish(v)
+          loaded(true)
+        }
+      })
+      .catch(() => {
+        if (active) siteFail(true)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
+  useEffect(() => {
+    const el = document.documentElement
+    el.dataset.accent = site.accent
+    for (const [key, value] of Object.entries(colors(site.accent))) el.style.setProperty(key, String(value))
+  }, [site.accent])
+
   const [lang, language] = useState(localStorage.lang || (navigator.language.startsWith('zh') ? 'zh' : 'en'))
   const [compact, density] = useState(localStorage.density !== 'standard')
   useEffect(() => {
@@ -388,6 +413,7 @@ function App() {
   const serial = useRef(0),
     filters = useRef('')
   const labels = {
+    site: t('站点设置', 'Site settings'),
     overview: t('概览', 'Overview'),
     playground: 'Playground',
     channels: t('渠道', 'Channels'),
@@ -439,12 +465,18 @@ function App() {
       fail(t('登录已失效', 'Session expired'))
     }
     const pop = () => {
+      showHome(location.pathname === '/')
       setPage(current())
       historyStack([0])
       if (sessionStorage.signed) refresh()
     }
     window.addEventListener('expired', expired)
     window.addEventListener('popstate', pop)
+    if (location.pathname === '/')
+      return () => {
+        window.removeEventListener('expired', expired)
+        window.removeEventListener('popstate', pop)
+      }
     if (sessionStorage.signed) refresh()
     else {
       const start = serial.current
@@ -467,8 +499,8 @@ function App() {
     localStorage.theme = mode
     localStorage.lang = lang
     document.documentElement.lang = lang
-    document.title = labels[page] + ' · Chats'
-  }, [lang, dark, mode, page])
+    document.title = home ? site.brand : (s ? labels[page] : t('登录', 'Sign in')) + ' · ' + site.brand
+  }, [lang, dark, mode, page, site.brand, home, s])
   function go(p: Page) {
     history.pushState({}, '', '/' + p)
     setPage(p)
@@ -498,7 +530,15 @@ function App() {
       </button>
     </>
   )
-  if (!s) return <Login t={t} login={refresh} tools={tools} error={error} busy={busy} />
+  if (home && siteError)
+    return (
+      <p className="error" role="alert">
+        {t('首页加载失败，请刷新。', 'Unable to load homepage. Reload to retry.')}
+      </p>
+    )
+  if (home && !siteLoaded) return null
+  if (home) return <Home site={site} tools={tools} t={t} signed={!!s || !!sessionStorage.signed} />
+  if (!s) return <Login site={site} t={t} login={refresh} tools={tools} error={error} busy={busy} />
   const sum = (f: 'requests' | 'input' | 'output' | 'errors' | 'cost' | 'durationMs') =>
     s.hours.reduce((a, h) => a + h[f], 0)
   const count = sum('requests'),
@@ -544,7 +584,7 @@ function App() {
       {opened && <div className="shade" onClick={() => open(false)} />}
       <aside>
         <div className="row between">
-          <Brand />
+          <Brand name={site.brand} />
           <button className="bare desktop" title={t('收起', 'Collapse')} onClick={() => collapse(!collapsed)}>
             <PanelLeftClose />
           </button>
@@ -597,7 +637,7 @@ function App() {
             <Menu />
           </button>
           <span className="crumb">
-            Chats <ChevronRight />
+            {site.brand} <ChevronRight />
           </span>
           <strong>{labels[page]}</strong>
           <div className="tools">{tools}</div>
@@ -820,7 +860,13 @@ function App() {
           {page === 'monitor' && s.me.admin && (
             <Monitor s={s} t={t} inspect={(c) => editor({ resource: 'channels', item: c, tab: 1 })} />
           )}
-          {!['logs', 'overview', 'playground', 'account', 'monitor'].includes(page) && (
+          {page === 'site' && siteError && (
+            <p className="error">
+              {t('站点设置加载失败，请刷新。', 'Failed to load site settings. Reload to retry.')}
+            </p>
+          )}
+          {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publish} t={t} />}
+          {!['site', 'logs', 'overview', 'playground', 'account', 'monitor'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />
           )}
         </main>

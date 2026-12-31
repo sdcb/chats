@@ -1,0 +1,285 @@
+import { lazy, Suspense, useState, type ReactNode, type CSSProperties } from 'react'
+import { ArrowRight, Check, Copy, KeyRound, MessageSquareText, Upload } from 'lucide-react'
+import { request, type Translate } from './api'
+import { accents } from './appearance'
+const Rich = lazy(() => import('./markdown'))
+export const initialSite = {
+  brand: 'Chats',
+  accent: '.NET',
+  title: '',
+  subtitle: '',
+  description: '',
+  baseUrl: '',
+  content: '',
+  footer: '',
+  revision: 0,
+}
+export type Site = typeof initialSite
+const hex = /^#[0-9a-f]{6}$/i
+// Keep white button text legible and provide a lighter variant on dark surfaces.
+function contrastShade(color: string, dark: boolean) {
+  const rgb = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16))
+  for (let i = 0; i <= 100; i++) {
+    const channels = rgb.map((v) => Math.round(v + (((dark ? 255 : 0) - v) * i) / 100))
+    const [r, g, b] = channels.map((c) => (c <= 10 ? c / 3294.6 : ((c / 255 + 0.055) / 1.055) ** 2.4))
+    const luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    if (dark ? luminance >= 0.44 : luminance <= 0.18)
+      return '#' + channels.map((c) => c.toString(16).padStart(2, '0')).join('')
+  }
+  return dark ? '#ffffff' : '#000000'
+}
+export function colors(name: string) {
+  const [light, dark] = hex.test(name)
+    ? [contrastShade(name, false), contrastShade(name, true)]
+    : accents[Object.hasOwn(accents, name) ? (name as keyof typeof accents) : '.NET']
+  return { '--accent-light': light, '--accent-dark': dark } as CSSProperties
+}
+export function Brand({ name }: { name: string }) {
+  return (
+    <a className="brand" href="/" title={name}>
+      <img src="/mark.svg" alt="" />
+      <span>{name}</span>
+      {name === 'Chats' && <small>v2</small>}
+    </a>
+  )
+}
+export function Home({
+  site,
+  t,
+  tools,
+  preview = false,
+  signed = false,
+}: {
+  site: Site
+  t: Translate
+  tools?: ReactNode
+  preview?: boolean
+  signed?: boolean
+}) {
+  const [copied, copy] = useState(false)
+  const url = site.baseUrl || location.origin
+  return (
+    <div className={'portal' + (preview ? ' preview' : '')} style={colors(site.accent)}>
+      <div className="portal-bar">
+        <Brand name={site.brand} />
+        {tools}
+        <a className="portal-link" href="/overview">
+          {signed ? t('控制台', 'Console') : t('登录', 'Sign in')} <ArrowRight />
+        </a>
+      </div>
+      <div className="portal-inner">
+        <div className="hero">
+          <h1>
+            {site.title || site.brand}
+            <span>{site.subtitle || t('模型网关', 'AI Gateway')}</span>
+          </h1>
+          <p>
+            {site.description ||
+              t(
+                '将客户端的 Base URL 设置为以下地址，即可访问已授权的模型。',
+                'Use this base URL in your client to access your models.',
+              )}
+          </p>
+          <div className="endpoint">
+            <input aria-label="Base URL" readOnly value={url} onClick={(e) => e.currentTarget.select()} />
+            <button
+              title={t('复制地址', 'Copy URL')}
+              onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(url)
+                  copy(true)
+                  setTimeout(() => copy(false), 1800)
+                } catch {
+                  const input = document.querySelector<HTMLInputElement>('.endpoint input')
+                  input?.select()
+                }
+              }}
+            >
+              {copied ? <Check /> : <Copy />}
+            </button>
+          </div>
+          <div className="hero-actions">
+            <a className="primary" href="/keys">
+              <KeyRound />
+              {t('获取 API 密钥', 'Get API key')}
+            </a>
+            <a href="/playground">
+              <MessageSquareText />
+              Playground
+            </a>
+          </div>
+        </div>
+        {site.content && (
+          <div className="site-copy">
+            <Suspense fallback="…">
+              <Rich text={site.content} />
+            </Suspense>
+          </div>
+        )}
+        <div className="portal-foot">{site.footer || site.brand}</div>
+      </div>
+    </div>
+  )
+}
+export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
+  const [draft, set] = useState(site),
+    [error, fail] = useState(''),
+    [busy, wait] = useState(false),
+    [saved, done] = useState(false)
+  function update(changes: Partial<Site>) {
+    set((old) => ({ ...old, ...changes }))
+    done(false)
+    fail('')
+  }
+  async function load(file: File) {
+    try {
+      const obj = JSON.parse(await file.text())
+      if (
+        !Object.keys(initialSite).every((k) => typeof obj[k] === typeof initialSite[k as keyof Site]) ||
+        (!Object.hasOwn(accents, obj.accent) && !hex.test(obj.accent))
+      )
+        throw Error()
+      set({ ...initialSite, ...obj, revision: site.revision })
+      done(false)
+      fail('')
+    } catch {
+      fail(t('请选择有效的站点 JSON', 'Choose a valid site JSON file.'))
+    }
+  }
+  function field(
+    key: Exclude<keyof Site, 'revision' | 'accent'>,
+    label: string,
+    max: number,
+    placeholder = '',
+  ) {
+    const props = {
+      name: key,
+      maxLength: max,
+      placeholder,
+      value: draft[key],
+      onChange: (e: { target: { value: string } }) => update({ [key]: e.target.value }),
+    }
+    return (
+      <label>
+        {label}
+        {key === 'content' || key === 'description' ? (
+          <textarea {...props} rows={key === 'content' ? 9 : 2} />
+        ) : (
+          <input {...props} required={key === 'brand'} type={key === 'baseUrl' ? 'url' : 'text'} />
+        )}
+      </label>
+    )
+  }
+  return (
+    <div className="site-layout">
+      <form
+        className="site-form"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          wait(true)
+          fail('')
+          try {
+            const next = await (await request('site', draft)).json()
+            publish(next)
+            set(next)
+            done(true)
+          } catch (e) {
+            fail((e as Error).message)
+          } finally {
+            wait(false)
+          }
+        }}
+      >
+        <p>
+          {t(
+            '发布后所有人都可见，包括未登录的访客。请勿填写密钥。',
+            'Published content is public, including to signed-out visitors. Never include secrets.',
+          )}
+        </p>
+        <fieldset disabled={busy}>
+          {field('brand', t('品牌名', 'Brand name'), 80)}
+          <div className="palette">
+            <strong>
+              {t('站点强调色', 'Site accent')} · {draft.accent}
+            </strong>
+            <div className="row">
+              {Object.entries(accents).map(([name, [light]]) => (
+                <button
+                  key={name}
+                  type="button"
+                  title={name}
+                  aria-pressed={name === draft.accent}
+                  style={{ background: light }}
+                  onClick={() => update({ accent: name })}
+                >
+                  {name === draft.accent && <Check />}
+                </button>
+              ))}
+            </div>
+            <label className="custom-color">
+              <input
+                type="color"
+                aria-label={t('自定义颜色', 'Custom color')}
+                value={
+                  hex.test(draft.accent) ? draft.accent : accents[draft.accent as keyof typeof accents][0]
+                }
+                onChange={(e) => update({ accent: e.target.value })}
+              />
+              {t('自定义 · 自动调整明暗以保证可读性', 'Custom · adjusted for contrast')}
+            </label>
+          </div>
+          {field('title', t('首页标题', 'Headline'), 120, draft.brand)}
+          {field('subtitle', t('副标题', 'Subtitle'), 120, t('模型网关', 'AI Gateway'))}
+          {field('description', t('接入说明', 'Introduction'), 500)}
+          {field('baseUrl', 'Base URL', 512, location.origin)}
+          {field(
+            'content',
+            t('正文 · Markdown', 'Content · Markdown'),
+            50000,
+            '## ' + t('接入指南', 'Getting started'),
+          )}
+          {field('footer', t('页脚', 'Footer'), 240)}
+        </fieldset>
+        <div className="site-buttons">
+          <label className="upload">
+            <Upload />
+            {t('导入 JSON', 'Load JSON')}
+            <input
+              disabled={busy}
+              type="file"
+              accept=".json"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) void load(f)
+                e.target.value = ''
+              }}
+            />
+          </label>
+          <button type="button" disabled={busy} onClick={() => update(site)}>
+            {t('还原', 'Revert')}
+          </button>
+          <button className="primary" disabled={busy}>
+            {t('发布', 'Publish')}
+          </button>
+        </div>
+        {error && (
+          <p className="error" role="alert">
+            {error}
+          </p>
+        )}
+        {saved && <p role="status">{t('已发布', 'Published')}</p>}
+      </form>
+      <div className="site-preview">
+        <div className="row between">
+          <strong>{t('实时预览', 'Live preview')}</strong>
+          <a href="/" target="_blank" rel="noopener">
+            {t('查看已发布首页 ↗', 'View published page ↗')}
+          </a>
+        </div>
+        <div inert>
+          <Home t={t} site={draft} preview />
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1500,14 +1500,11 @@ progress {
   border-radius: 10px;
   padding: 18px;
 }
-#appearance h4 {
-  margin: 18px 0 9px;
-}
-#appearance .row {
+.palette .row {
   justify-content: space-between;
   gap: 4px;
 }
-#appearance button {
+.palette button {
   padding: 0;
   min-height: 28px;
   width: 28px;
@@ -1516,7 +1513,7 @@ progress {
   border: none;
   border-radius: 50%;
 }
-#appearance button[aria-pressed='true'] {
+.palette button[aria-pressed='true'] {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }

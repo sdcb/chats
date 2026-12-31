@@ -73,6 +73,7 @@ sealed class Meter
 [JsonSerializable(typeof(Change))]
 [JsonSerializable(typeof(Result))]
 [JsonSerializable(typeof(Failure))]
+[JsonSerializable(typeof(Site))]
 [JsonSerializable(typeof(Health))]
 [JsonSerializable(typeof(ModelList))]
 internal partial class Wire : JsonSerializerContext;

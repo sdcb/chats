@@ -168,6 +168,13 @@ def check(g, mock):
         assert len(asset)>1000 and 'immutable' in headers['Cache-Control']
     for bad in ('/v1/missing','/api/nope','/assets/missing.js','/admin.key','/data/chats.db'):
         g.call(bad,status=404,raw=True)
+    site=g.call('/api/site')
+    assert site['brand']=='Chats'
+    g.call('/api/site',body=site,status=401)
+    g.call('/api/site',g.admin,dict(site,baseUrl='javascript:alert(1)'),400)
+    g.call('/api/site',g.admin,dict(site,accent='invalid'),400)
+    assert g.call('/api/site',g.admin,site)['revision']==1
+    g.call('/api/site',g.admin,site,400)
     g.call('/api/overview',status=401)
     g.call('/v1/models',g.admin,status=401)
     assert not g.overview()['logs']

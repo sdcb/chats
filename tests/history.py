@@ -58,6 +58,7 @@ def main():
             c.login('Other','example-only-456')
             state=a.call('overview')
             assert not state['channels'] and len(state['users'])==1 and not state['me']['admin']
+            a.call('site',{},status=403)
             a.call('monitor',status=403)
             a.call('probe',dict(channel=1),status=403)
             a.call('capabilities',dict(action='discover',channel=1),status=403)

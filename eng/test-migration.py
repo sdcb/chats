@@ -31,6 +31,7 @@ def main(root):
     CREATE TABLE abilities(channel_id int,model text,priority int,weight int,"group" text,enabled boolean);
     INSERT INTO abilities VALUES(1,'Alpha',1,3,'default',true),(2,'Beta',2,1,'default',true);
     CREATE TABLE options(key text,value text);
+    INSERT INTO options VALUES ('SystemName','Demo'),('ServerAddress','https://example.org'),('HomePageContent','<h1>Lab<br>Access</h1><p>Try it</p><script>bad()</script><h3>Help</h3><a href="https://example.org/docs">Docs</a>');
     CREATE TABLE two_fas(is_enabled boolean,deleted_at timestamp);
     CREATE TABLE user_subscriptions(status text);
     """
@@ -61,6 +62,9 @@ def main(root):
     run('apply')
     run('verify')
     with contextlib.closing(sqlite3.connect(data/'gateway.db')) as db:
+        site=json.loads(db.execute("select value from preferences where name='site'").fetchone()[0])
+        assert site['brand']=='Demo' and site['title']=='Lab' and site['subtitle']=='Access' and site['description']=='Try it'
+        assert site['baseUrl']=='https://example.org' and 'bad()' not in site['content'] and 'https://example.org/docs' in site['content']
         assert db.execute('select enabled from api_keys').fetchone()==(0,)
     data.rename(root/'quarantined')
     plan.write_text(saved)

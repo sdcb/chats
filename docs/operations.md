@@ -98,3 +98,7 @@ Enable automatic paired backups by setting backupIntervalMinutes above zero. Sna
 Admin POST /api/channels/discover lists models. POST /api/channels/probe streams newline-delimited JSON for up to 32 models, with three concurrent checks per process. Disable reverse proxy response buffering for this endpoint. Stop cancels outstanding work and keeps completed results in the editor. An upstream may still bill requests already sent.
 
 Save on the same instance. Receipts are bound to the administrator, channel revision, endpoint, credential and model. The process holds up to 8,192 results for up to two hours. Repeat checks after eviction or restart. A stale review fails the entire save. When changing the endpoint, replace or explicitly clear the saved key. Changing credentials or URL resets draft checks.
+
+## Public homepage
+
+GET /api/site returns public settings only. Admin POST /api/site requires the current revision and records an audit entry. A stale draft is rejected. Reopen Site settings to load the latest revision. The gateway database and its backups include these settings. The displayed base URL is informational and does not change upstreams. Use only public material, including in Markdown and footer text. The gateway serves the fixed mark and does not load remote HTML.
