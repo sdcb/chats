@@ -145,8 +145,13 @@ aside .brand small {
   width: auto;
   max-width: 100%;
 }
+.personal .key-filters {
+  flex-wrap: nowrap;
+  max-width: 100%;
+}
 .personal .key-filters input {
-  width: min(220px, 100%);
+  width: 220px;
+  min-width: 0;
 }
 .personal .stats b {
   font-size: clamp(16px, 1.65vw, 24px);

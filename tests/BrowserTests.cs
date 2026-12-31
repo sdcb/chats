@@ -251,7 +251,17 @@ public class BrowserTests
         await Find("dialog input[name=name]").FillAsync("Personal");
         await Find("dialog .primary").ClickAsync();
         await Expect(Find(".personal tbody")).ToContainTextAsync("Personal");
+        Assert.True(await Find(".key-filters").EvaluateAsync<bool>("e=>Math.abs(e.children[0].offsetTop-e.children[1].offsetTop)<3"));
+        await Find(".key-filters input").FillAsync("missing");
+        await Expect(Find(".personal tbody tr")).ToHaveCountAsync(0);
+        await Find(".key-filters input").FillAsync("Person");
+        await Expect(Find(".personal tbody tr")).ToHaveCountAsync(1);
+        await Find(".key-filters input").ClearAsync();
         await Shot("personal-keys");
+        await Find(".personal tbody button[title=使用日志]").ClickAsync();
+        await Expect(Find("select[name=key]")).Not.ToHaveValueAsync("");
+        await Expect(Find(".usage-row")).ToHaveCountAsync(0);
+        await Nav("API 密钥");
         await Nav("使用日志");
         await Expect(Find(".usage-row")).ToHaveCountAsync(1);
         await Expect(Find(".personal")).Not.ToContainTextAsync("private-channel");
