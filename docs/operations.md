@@ -92,3 +92,9 @@ chats db snapshot ./protected-backups
 Set a same-origin absolute health path such as /ready to opt into periodic unauthenticated GETs. A blank path disables automatic checks. Manual light probes default to /health. Three consecutive failed periodic checks temporarily suppress all protocols on that channel. Maintenance excludes a channel from new routes. Manual tests still work. Full probes use synthetic prompts on the highest-priority applicable binding for each configured protocol, including two WS turns where supported. They can incur upstream cost outside customer billing. Inspect results for each protocol before relying on it. Forward WebSocket upgrades through the reverse proxy.
 
 Enable automatic paired backups by setting backupIntervalMinutes above zero. Snapshots run on startup and periodically under the data directory in snapshots/. Each database is verified independently. Quiesce writes for a common point in time. Keep off-host copies. Rotation applies to automatic snapshots. Diagnostic retention above zero prunes old decisions, completed attempt details and expired sessions daily, keeping usage, financial and audit records. See the [New API import guide](new-api.md).
+
+## Channel checks
+
+Admin POST /api/channels/discover lists models. POST /api/channels/probe streams newline-delimited JSON for up to 32 models, with three concurrent checks per process. Disable reverse proxy response buffering for this endpoint. Stop cancels outstanding work and keeps completed results in the editor. An upstream may still bill requests already sent.
+
+Save on the same instance. Receipts are bound to the administrator, channel revision, endpoint, credential and model. The process holds up to 8,192 results for up to two hours. Repeat checks after eviction or restart. A stale review fails the entire save. When changing the endpoint, replace or explicitly clear the saved key. Changing credentials or URL resets draft checks.

@@ -173,6 +173,7 @@ app.MapGet("/api/attempts/{id}", new RequestDelegate(async ctx =>
     await ctx.Response.WriteAsJsonAsync(db.Attempts(ctx.Request.RouteValues["id"]!.ToString()!), Wire.Default.AttemptInfoArray);
 }));
 Capabilities.Map(app, path, client);
+DraftChecks.Map(app, path, client);
 app.MapPost("/api/probe", new RequestDelegate(async ctx =>
 {
     var actor = Access.Current(ctx)!;

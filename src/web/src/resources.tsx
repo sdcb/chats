@@ -1,4 +1,4 @@
-import { Capabilities, ProtocolFields } from './capabilities'
+import { Capabilities, ProtocolFields, collect, type Reviews } from './capabilities'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Check, ChevronRight, Link2, Pencil, Plus, Unlink, X } from 'lucide-react'
 import {
@@ -15,11 +15,10 @@ import {
 } from './api'
 
 type Item = Partial<Channel & Model & Binding & Account & Key>
-export type Edit = { resource: string; item?: Item }
-type Props = { s: State; t: Translate; save: (res: string, body: unknown) => Promise<void> }
+export type Edit = { tab?: number; resource: string; item?: Item }
+type Props = { s: State; t: Translate; save: (res: string, body: unknown, bind?: string) => Promise<void> }
 
 export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) => void } & Props) {
-  const [focus, inspect] = useState<Channel>()
   const editBtn = (item: Item) => (
     <button onClick={() => edit({ resource: page, item })}>
       <Pencil />
@@ -27,7 +26,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
     </button>
   )
   const badge = (on: boolean) => (
-    <span className={on ? 'badge' : 'badge off'}>{on ? t('启用', 'On') : t('停用', 'Off')}</span>
+    <span className={on ? 'badge healthy' : 'badge off'}>{on ? t('启用', 'On') : t('停用', 'Off')}</span>
   )
   function table(labels: string[], rows: ReactNode[], hint: string) {
     return (
@@ -83,24 +82,14 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
               <td>
                 <div className="row">
                   {editBtn(c)}
-                  <button onClick={() => inspect(c)}>{t('协议能力', 'Capabilities')}</button>
+                  <button onClick={() => edit({ resource: 'channels', item: c, tab: 1 })}>
+                    {t('协议能力', 'Capabilities')}
+                  </button>
                 </div>
               </td>
             </tr>
           )),
           t('新建渠道以连接上游服务。', 'Add your first upstream channel.'),
-        )}
-        {focus && (
-          <Capabilities
-            c={focus}
-            bind={(upstream) => {
-              inspect(undefined)
-              edit({ resource: 'bindings', item: { channelId: focus.id, upstream } })
-            }}
-            s={s}
-            t={t}
-            close={() => inspect(undefined)}
-          />
         )}
       </>
     )
@@ -267,7 +256,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
 }
 
 export function Editor({
-  edit: { resource: r, item: x = {} },
+  edit: { resource: r, item: x = {}, tab = 0 },
   s,
   t,
   save,
@@ -276,6 +265,58 @@ export function Editor({
   const [error, fail] = useState(''),
     [busy, pending] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
+  const form = useRef<HTMLFormElement>(null),
+    controller = useRef<AbortController | null>(null)
+  const reviews = useRef<Reviews>(new Map()),
+    dirty = useRef(false),
+    outside = useRef(false)
+  const nextModel = useRef<string | undefined>(undefined)
+  const [section, select] = useState(tab),
+    [running, run] = useState(false),
+    [generation, reset] = useState(0)
+  const [defaults, updateDefaults] = useState((x.protocols ?? 'chat,chat-stream').split(','))
+  const drawer = ['models', 'channels', 'bindings', 'keys', 'users'].includes(r)
+  const widthKey = 'drawer.' + r
+  const [width, resize] = useState(
+    Number(localStorage.getItem(widthKey)) ||
+      (r === 'channels' ? 720 : ['models', 'bindings'].includes(r) ? 560 : 420),
+  )
+  const [full, maximize] = useState(false)
+  function setWidth(value: number) {
+    const size = Math.max(360, Math.min(innerWidth, value))
+    resize(size)
+    localStorage.setItem(widthKey, String(size))
+  }
+  function dismiss() {
+    if (busy) return
+    if (drawer && dirty.current && !window.confirm(t('放弃未保存的修改？', 'Discard unsaved changes?')))
+      return
+    controller.current?.abort()
+    close()
+  }
+  function isOutside(e: React.PointerEvent<HTMLDialogElement>) {
+    const b = e.currentTarget.getBoundingClientRect()
+    return (
+      e.target === e.currentTarget &&
+      (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)
+    )
+  }
+  function mark() {
+    dirty.current = true
+  }
+  function changed(e: FormEvent<HTMLFormElement>) {
+    const input = e.target as HTMLInputElement
+    if (!input.name) return
+    mark()
+    if (r === 'channels' && ['url', 'secret', 'clear'].includes(input.name)) {
+      controller.current?.abort()
+      controller.current = null
+      run(false)
+      reviews.current.clear()
+      reset((n) => n + 1)
+    }
+  }
+
   useEffect(() => {
     dialog.current?.showModal()
   }, [])
@@ -292,6 +333,7 @@ export function Editor({
   const confirm = ['unbind', 'revoke'].includes(r)
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (busy || running) return
     fail('')
     pending(true)
     const data = new FormData(e.currentTarget)
@@ -302,40 +344,47 @@ export function Editor({
       if (field.startsWith('price-') && value !== '')
         rates[field.slice(6) as keyof Rates] = Math.round(Number(value) * 1e6)
     try {
-      await save(r, {
-        capabilityList: data.getAll('protocol'),
-        timeout: n('timeout') || 120,
-        retry: data.has('retry'),
-        maintenance: data.has('maintenance'),
-        healthPath: data.get('healthPath'),
-        budget: data.get('budget') ? amount('budget') : null,
-        allowedModels: data.has('allow') ? data.getAll('allow') : null,
-        grants: data.getAll('grant').map(Number),
-        display: data.get('display'),
-        context: n('context'),
-        weight: n('weight') || 1,
-        rates: Object.keys(rates).length ? rates : null,
-        id: x.id || 0,
-        name: data.get('name'),
-        enabled: r === 'keys' || data.has('enabled'),
-        unlimited: data.has('unlimited'),
-        password: data.get('password') || null,
-        email: data.get('email'),
-        admin: data.has('admin'),
-        expires: data.get('expires') ? Math.floor(Date.parse(String(data.get('expires'))) / 1000) : null,
-        baseUrl: data.get('url'),
-        secret: data.has('clear') ? '' : data.get('secret') || null,
-        inputPrice: amount('in'),
-        outputPrice: amount('out'),
-        amount: amount('amount'),
-        userId: r === 'credit' ? x.id : n('user'),
-        modelId: x.modelId || n('model'),
-        channelId: x.channelId || n('channel'),
-        priority: n('priority'),
-        upstream: data.get('upstream'),
-      })
+      await save(
+        r,
+        {
+          capabilityList: data.getAll('protocol'),
+          revision: r === 'channels' ? (x.revision ?? 0) : undefined,
+          reviews: r === 'channels' ? collect(reviews.current) : undefined,
+          timeout: n('timeout') || 120,
+          retry: data.has('retry'),
+          maintenance: data.has('maintenance'),
+          healthPath: data.get('healthPath'),
+          budget: data.get('budget') ? amount('budget') : null,
+          allowedModels: data.has('allow') ? data.getAll('allow') : null,
+          grants: data.getAll('grant').map(Number),
+          display: data.get('display'),
+          context: n('context'),
+          weight: n('weight') || 1,
+          rates: Object.keys(rates).length ? rates : null,
+          id: x.id || 0,
+          name: data.get('name'),
+          enabled: r === 'keys' || data.has('enabled'),
+          unlimited: data.has('unlimited'),
+          password: data.get('password') || null,
+          email: data.get('email'),
+          admin: data.has('admin'),
+          expires: data.get('expires') ? Math.floor(Date.parse(String(data.get('expires'))) / 1000) : null,
+          baseUrl: data.get('url'),
+          secret: data.has('clear') ? '' : data.get('secret') || null,
+          inputPrice: amount('in'),
+          outputPrice: amount('out'),
+          amount: amount('amount'),
+          userId: r === 'credit' ? x.id : n('user'),
+          modelId: x.modelId || n('model'),
+          channelId: x.channelId || n('channel'),
+          priority: n('priority'),
+          upstream: data.get('upstream'),
+        },
+        nextModel.current,
+      )
     } catch (err) {
       fail((err as Error).message)
+      nextModel.current = undefined
       pending(false)
     }
   }
@@ -357,290 +406,408 @@ export function Editor({
   return (
     <dialog
       ref={dialog}
-      className={['models', 'channels', 'bindings', 'keys', 'users'].includes(r) ? 'dialog drawer' : 'dialog'}
-      onCancel={close}
+      className={drawer ? 'dialog drawer' : 'dialog'}
+      style={drawer ? { width: full ? '100vw' : width } : undefined}
+      onCancel={(e) => {
+        e.preventDefault()
+        dismiss()
+      }}
+      onPointerDown={(e) => {
+        outside.current = drawer && isOutside(e)
+      }}
+      onPointerUp={(e) => {
+        if (outside.current && isOutside(e)) dismiss()
+        outside.current = false
+      }}
     >
-      <form onSubmit={submit}>
-        <div className="row between">
-          <h2>{names[r]}</h2>
-          <button type="button" className="bare" onClick={close} aria-label={t('关闭', 'Close')}>
-            <X />
-          </button>
+      {drawer && !full && (
+        <div
+          className="resize"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('调整宽度', 'Resize')}
+          aria-valuenow={width}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (['ArrowLeft', 'ArrowRight'].includes(e.key)) {
+              e.preventDefault()
+              setWidth(width + (e.key === 'ArrowLeft' ? 24 : -24))
+            }
+          }}
+          onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
+          onPointerMove={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) setWidth(innerWidth - e.clientX)
+          }}
+        />
+      )}
+      <form
+        ref={form}
+        onChange={changed}
+        onSubmit={submit}
+        onInvalid={(e) => {
+          if (r === 'channels') {
+            const input = e.target as HTMLInputElement
+            select(input.name === 'timeout' ? 2 : 0)
+            setTimeout(() => input.focus(), 0)
+          }
+        }}
+      >
+        <div className="row between drawer-head">
+          <h2>
+            {names[r]}
+            {x.name ? ' · ' + x.name : ''}
+          </h2>
+          <div className="row">
+            {drawer && (
+              <button
+                type="button"
+                className="bare maximize"
+                title={full ? t('恢复', 'Restore') : t('最大化', 'Maximize')}
+                onClick={() => maximize(!full)}
+              >
+                {full ? '❐' : '□'}
+              </button>
+            )}
+            <button
+              type="button"
+              className="bare"
+              disabled={busy}
+              onClick={dismiss}
+              aria-label={t('关闭', 'Close')}
+            >
+              <X />
+            </button>
+          </div>
         </div>
-        {['channels', 'models', 'users', 'keys'].includes(r) && (
-          <label>
-            {t('名称', 'Name')}
-            <input name="name" maxLength={128} defaultValue={x.name} required autoFocus />
-          </label>
-        )}
         {r === 'channels' && (
-          <>
-            <label>
-              Base URL
-              <input
-                type="url"
-                name="url"
-                placeholder="https://api.example.com/v1"
-                defaultValue={x.baseUrl}
-                required
-              />
-            </label>
-            <label>
-              {t('上游密钥', 'Upstream API key')}
-              <input
-                name="secret"
-                type="password"
-                autoComplete="new-password"
-                placeholder={x.hasSecret ? t('留空则保持不变', 'Leave blank to keep') : t('可选', 'Optional')}
-              />
-            </label>
-            {x.hasSecret && (
-              <label className="check">
-                <input type="checkbox" name="clear" />
-                {t('清除已有密钥', 'Remove existing secret')}
+          <div className="tabs">
+            {[
+              t('基本配置', 'Basics'),
+              t('模型与能力', 'Models & capabilities'),
+              t('高级设置', 'Advanced'),
+            ].map((title, i) => (
+              <button key={title} type="button" aria-pressed={section === i} onClick={() => select(i)}>
+                {title}
+              </button>
+            ))}
+          </div>
+        )}
+        <div className="editor-body">
+          <div hidden={section !== 0}>
+            {['channels', 'models', 'users', 'keys'].includes(r) && (
+              <label>
+                {t('名称', 'Name')}
+                <input name="name" maxLength={128} defaultValue={x.name} required autoFocus />
               </label>
             )}
-            <p>
-              {t(
-                '密钥保存在本机数据库。地址应包含版本路径，例如 /v1。',
-                'Stored in the local database. Include the version path, e.g. /v1.',
-              )}
-            </p>
-          </>
-        )}
-        {r === 'models' && (
-          <>
-            <div className="pair">
-              <label>
-                {t('输入价格', 'Input price')}
-                <input
-                  type="number"
-                  step="0.000001"
-                  min="0"
-                  max="1000"
-                  name="in"
-                  defaultValue={(x.inputPrice || 0) / 1e6}
-                />
-              </label>
-              <label>
-                {t('输出价格', 'Output price')}
-                <input
-                  type="number"
-                  step="0.000001"
-                  min="0"
-                  max="1000"
-                  name="out"
-                  defaultValue={(x.outputPrice || 0) / 1e6}
-                />
-              </label>
-            </div>
-            <p>
-              {t(
-                '每百万 Token 的价格，单位为 ' + s.currency + '。',
-                '' + s.currency + ' per million tokens.',
-              )}
-            </p>
-          </>
-        )}
-        {r === 'bindings' && (
-          <>
-            {selector(t('模型', 'Model'), 'model', s.models, x.modelId)}
-            {selector(t('渠道', 'Channel'), 'channel', s.channels, x.channelId)}
-            <label>
-              {t('上游模型 ID', 'Upstream model ID')}
-              <input name="upstream" defaultValue={x.upstream} required />
-            </label>
-            <label>
-              {t('优先级', 'Priority')}
-              <input name="priority" type="number" defaultValue={x.priority ?? 100} required />
-            </label>
-            <p>
-              {t('同一模型和渠道再次保存将更新已有绑定。', 'Saving an existing pair updates its binding.')}
-            </p>
-          </>
-        )}
-        {r === 'users' && (
-          <>
-            <label>
-              Email
-              <input type="email" name="email" defaultValue={x.email || ''} />
-            </label>
-            <label>
-              {t('设置或重置密码（留空不修改）', 'Set or reset password (blank keeps existing)')}
-              <input type="password" autoComplete="new-password" name="password" minLength={12} />
-            </label>
-            <label className="check">
-              <input type="checkbox" name="admin" defaultChecked={x.admin} />
-              {t('管理员', 'Administrator')}
-            </label>
-          </>
-        )}
-        {r === 'keys' && (
-          <>
-            <label>
-              {t('有效期至（可选）', 'Expires (optional)')}
-              <input type="datetime-local" name="expires" />
-            </label>
-            <label>
-              {t('密钥额度（留空不限）', 'Key budget (blank for unlimited)')}
-              <input name="budget" type="number" min="0" step="0.000001" />
-            </label>
-            <fieldset>
-              <legend>
-                {t('允许的模型（不选则继承用户权限）', 'Allowed models (none selected inherits user access)')}
-              </legend>
-              {s.models.map((m) => (
-                <label className="check" key={m.id}>
-                  <input type="checkbox" name="allow" value={m.name} />
-                  {m.name}
-                </label>
-              ))}
-            </fieldset>
-          </>
-        )}
-        {r === 'keys' &&
-          selector(
-            t('用户', 'User'),
-            'user',
-            s.users.filter((u) => u.enabled),
-          )}
-        {['channels', 'bindings'].includes(r) && (
-          <ProtocolFields
-            value={x.protocols ?? (r === 'channels' ? 'chat,chat-stream' : '')}
-            inherit={r === 'bindings'}
-            t={t}
-          />
-        )}
-        {r === 'channels' && (
-          <>
-            <label>
-              {t('首字及空闲超时（秒）', 'First byte and idle timeout (s)')}
-              <input type="number" min={1} max={1800} name="timeout" defaultValue={x.timeout ?? 120} />
-            </label>
-            <label className="check">
-              <input type="checkbox" name="maintenance" defaultChecked={x.maintenance} />
-              {t('维护模式（暂停路由）', 'Maintenance (pause routing)')}
-            </label>
-            <label>
-              {t('定时健康检查路径（留空关闭）', 'Periodic health path (blank to disable)')}
-              <input name="healthPath" placeholder="/health" defaultValue={x.healthPath ?? ''} />
-            </label>
-            <label className="check">
-              <input type="checkbox" name="retry" defaultChecked={x.retry} />
-              {t('允许对 429 / 503 或连接失败切换渠道', 'Allow failover on 429, 503 or connect failure')}
-            </label>
-          </>
-        )}
-        {r === 'bindings' && (
-          <label>
-            {t('同优先级权重', 'Weight within priority')}
-            <input name="weight" type="number" min="1" max="10000" defaultValue={x.weight ?? 1} />
-          </label>
-        )}
-        {r === 'models' && (
-          <>
-            <label>
-              {t('显示名', 'Display name')}
-              <input name="display" defaultValue={x.display ?? ''} />
-            </label>
-            <label>
-              {t('上下文长度（0 未知）', 'Context tokens (0 unknown)')}
-              <input type="number" name="context" min={0} defaultValue={x.context ?? 0} />
-            </label>
-            <details>
-              <summary>{t('用户白名单（空为全员）', 'Allowed users (empty allows all)')}</summary>
-              {s.users.map((u) => (
-                <label className="check" key={u.id}>
+            {r === 'channels' && (
+              <>
+                <label>
+                  Base URL
                   <input
-                    name="grant"
-                    type="checkbox"
-                    value={u.id}
-                    defaultChecked={x.grants?.includes(u.id)}
+                    type="url"
+                    name="url"
+                    placeholder="https://api.example.com/v1"
+                    defaultValue={x.baseUrl}
+                    required
                   />
-                  {u.name}
                 </label>
-              ))}
-            </details>
-          </>
-        )}
-        {['models', 'bindings'].includes(r) && (
-          <details>
-            <summary>{t('定价、成本与预扣', 'Pricing, expenses and holds')}</summary>
-            <p>
-              {t(
-                '每百万 Token 的价格。绑定填写任意价格后替换模型扩展价格。',
-                'Price per million tokens. Setting any binding rate replaces extended model rates.',
-              )}
-            </p>
-            <div className="pair">
-              {(
-                Object.entries({
-                  ...(r === 'bindings' ? { input: t('输入', 'Input'), output: t('输出', 'Output') } : {}),
-                  read: t('缓存读', 'Cache read'),
-                  write: t('缓存写', 'Cache write'),
-                  fee: t('每次费用', 'Fee per call'),
-                  hold: t('预扣', 'Hold'),
-                  expenseInput: t('输入成本', 'Input cost'),
-                  expenseOutput: t('输出成本', 'Output cost'),
-                  expenseRead: t('缓存读成本', 'Read cost'),
-                  expenseWrite: t('缓存写成本', 'Write cost'),
-                  expenseFee: t('单次成本', 'Cost per call'),
-                }) as [keyof Rates, string][]
-              ).map(([field, label]) => {
-                const value = x.rates?.[field]
-                return (
-                  <label key={field}>
-                    {label}
+                <label>
+                  {t('上游密钥', 'Upstream API key')}
+                  <input
+                    name="secret"
+                    type="password"
+                    autoComplete="new-password"
+                    placeholder={
+                      x.hasSecret ? t('留空则保持不变', 'Leave blank to keep') : t('可选', 'Optional')
+                    }
+                  />
+                </label>
+                {x.hasSecret && (
+                  <label className="check">
+                    <input type="checkbox" name="clear" />
+                    {t('清除已有密钥', 'Remove existing secret')}
+                  </label>
+                )}
+                <p>
+                  {t(
+                    '密钥保存在本机数据库。地址应包含版本路径，例如 /v1。',
+                    'Stored in the local database. Include the version path, e.g. /v1.',
+                  )}
+                </p>
+              </>
+            )}
+            {r === 'models' && (
+              <>
+                <div className="pair">
+                  <label>
+                    {t('输入价格', 'Input price')}
                     <input
                       type="number"
+                      step="0.000001"
                       min="0"
                       max="1000"
-                      step="0.000001"
-                      name={'price-' + field}
-                      defaultValue={value == null ? '' : value / 1e6}
+                      name="in"
+                      defaultValue={(x.inputPrice || 0) / 1e6}
                     />
                   </label>
-                )
-              })}
+                  <label>
+                    {t('输出价格', 'Output price')}
+                    <input
+                      type="number"
+                      step="0.000001"
+                      min="0"
+                      max="1000"
+                      name="out"
+                      defaultValue={(x.outputPrice || 0) / 1e6}
+                    />
+                  </label>
+                </div>
+                <p>
+                  {t(
+                    '每百万 Token 的价格，单位为 ' + s.currency + '。',
+                    '' + s.currency + ' per million tokens.',
+                  )}
+                </p>
+              </>
+            )}
+            {r === 'bindings' && (
+              <>
+                {selector(t('模型', 'Model'), 'model', s.models, x.modelId)}
+                {selector(t('渠道', 'Channel'), 'channel', s.channels, x.channelId)}
+                <label>
+                  {t('上游模型 ID', 'Upstream model ID')}
+                  <input name="upstream" defaultValue={x.upstream} required />
+                </label>
+                <label>
+                  {t('优先级', 'Priority')}
+                  <input name="priority" type="number" defaultValue={x.priority ?? 100} required />
+                </label>
+                <p>
+                  {t(
+                    '同一模型和渠道再次保存将更新已有绑定。',
+                    'Saving an existing pair updates its binding.',
+                  )}
+                </p>
+              </>
+            )}
+            {r === 'users' && (
+              <>
+                <label>
+                  Email
+                  <input type="email" name="email" defaultValue={x.email || ''} />
+                </label>
+                <label>
+                  {t('设置或重置密码（留空不修改）', 'Set or reset password (blank keeps existing)')}
+                  <input type="password" autoComplete="new-password" name="password" minLength={12} />
+                </label>
+                <label className="check">
+                  <input type="checkbox" name="admin" defaultChecked={x.admin} />
+                  {t('管理员', 'Administrator')}
+                </label>
+              </>
+            )}
+            {r === 'keys' && (
+              <>
+                <label>
+                  {t('有效期至（可选）', 'Expires (optional)')}
+                  <input type="datetime-local" name="expires" />
+                </label>
+                <label>
+                  {t('密钥额度（留空不限）', 'Key budget (blank for unlimited)')}
+                  <input name="budget" type="number" min="0" step="0.000001" />
+                </label>
+                <fieldset>
+                  <legend>
+                    {t(
+                      '允许的模型（不选则继承用户权限）',
+                      'Allowed models (none selected inherits user access)',
+                    )}
+                  </legend>
+                  {s.models.map((m) => (
+                    <label className="check" key={m.id}>
+                      <input type="checkbox" name="allow" value={m.name} />
+                      {m.name}
+                    </label>
+                  ))}
+                </fieldset>
+              </>
+            )}
+            {r === 'keys' &&
+              selector(
+                t('用户', 'User'),
+                'user',
+                s.users.filter((u) => u.enabled),
+              )}
+            {['channels', 'bindings'].includes(r) && (
+              <ProtocolFields
+                value={x.protocols ?? (r === 'channels' ? 'chat,chat-stream' : '')}
+                changed={updateDefaults}
+                inherit={r === 'bindings'}
+                t={t}
+              />
+            )}
+          </div>
+          {r === 'channels' && (
+            <div hidden={section !== 1}>
+              <Capabilities
+                key={generation}
+                c={x}
+                known={[
+                  ...new Set([
+                    ...s.bindings.filter((b) => b.channelId === x.id).map((b) => b.upstream),
+                    ...(x.reviewedModels ?? []),
+                  ]),
+                ]}
+                t={t}
+                form={form}
+                active={section === 1}
+                reviews={reviews.current}
+                running={run}
+                controller={controller}
+                dirty={mark}
+                reset={generation > 0}
+                defaults={defaults}
+                bind={(model) => {
+                  if (form.current?.reportValidity()) {
+                    nextModel.current = model
+                    form.current.requestSubmit()
+                  }
+                }}
+              />
             </div>
-          </details>
-        )}
-        {r === 'credit' && (
-          <label>
-            {x.name} · {t('调账金额（负数为扣款）', 'Amount, negative to deduct')}
-            <input type="number" step="0.000001" required name="amount" />
-          </label>
-        )}
-        {r === 'users' && (
-          <label className="check">
-            <input type="checkbox" name="unlimited" defaultChecked={x.unlimited} />
-            {t('允许透支', 'Unlimited spending')}
-          </label>
-        )}
-        {['models', 'users', 'channels'].includes(r) && (
-          <label className="check">
-            <input type="checkbox" name="enabled" defaultChecked={x.enabled ?? true} />
-            {t('启用', 'Enabled')}
-          </label>
-        )}
-        {confirm && (
-          <p>
-            {r === 'revoke'
-              ? t('撤销后客户端将无法再使用此密钥。', 'Clients will lose access with this key.')
-              : t('确认移除此渠道绑定？', 'Remove this channel binding?')}{' '}
-            {x.name || x.upstream}
-          </p>
-        )}
+          )}
+          {r === 'channels' && (
+            <div hidden={section !== 2}>
+              <label>
+                {t('首字及空闲超时（秒）', 'First byte and idle timeout (s)')}
+                <input type="number" min={1} max={1800} name="timeout" defaultValue={x.timeout ?? 120} />
+              </label>
+              <label className="check">
+                <input type="checkbox" name="maintenance" defaultChecked={x.maintenance} />
+                {t('维护模式（暂停路由）', 'Maintenance (pause routing)')}
+              </label>
+              <label>
+                {t('定时健康检查路径（留空关闭）', 'Periodic health path (blank to disable)')}
+                <input name="healthPath" placeholder="/health" defaultValue={x.healthPath ?? ''} />
+              </label>
+              <label className="check">
+                <input type="checkbox" name="retry" defaultChecked={x.retry} />
+                {t('允许对 429 / 503 或连接失败切换渠道', 'Allow failover on 429, 503 or connect failure')}
+              </label>
+            </div>
+          )}
+          {r === 'bindings' && (
+            <label>
+              {t('同优先级权重', 'Weight within priority')}
+              <input name="weight" type="number" min="1" max="10000" defaultValue={x.weight ?? 1} />
+            </label>
+          )}
+          {r === 'models' && (
+            <>
+              <label>
+                {t('显示名', 'Display name')}
+                <input name="display" defaultValue={x.display ?? ''} />
+              </label>
+              <label>
+                {t('上下文长度（0 未知）', 'Context tokens (0 unknown)')}
+                <input type="number" name="context" min={0} defaultValue={x.context ?? 0} />
+              </label>
+              <details>
+                <summary>{t('用户白名单（空为全员）', 'Allowed users (empty allows all)')}</summary>
+                {s.users.map((u) => (
+                  <label className="check" key={u.id}>
+                    <input
+                      name="grant"
+                      type="checkbox"
+                      value={u.id}
+                      defaultChecked={x.grants?.includes(u.id)}
+                    />
+                    {u.name}
+                  </label>
+                ))}
+              </details>
+            </>
+          )}
+          {['models', 'bindings'].includes(r) && (
+            <details>
+              <summary>{t('定价、成本与预扣', 'Pricing, expenses and holds')}</summary>
+              <p>
+                {t(
+                  '每百万 Token 的价格。绑定填写任意价格后替换模型扩展价格。',
+                  'Price per million tokens. Setting any binding rate replaces extended model rates.',
+                )}
+              </p>
+              <div className="pair">
+                {(
+                  Object.entries({
+                    ...(r === 'bindings' ? { input: t('输入', 'Input'), output: t('输出', 'Output') } : {}),
+                    read: t('缓存读', 'Cache read'),
+                    write: t('缓存写', 'Cache write'),
+                    fee: t('每次费用', 'Fee per call'),
+                    hold: t('预扣', 'Hold'),
+                    expenseInput: t('输入成本', 'Input cost'),
+                    expenseOutput: t('输出成本', 'Output cost'),
+                    expenseRead: t('缓存读成本', 'Read cost'),
+                    expenseWrite: t('缓存写成本', 'Write cost'),
+                    expenseFee: t('单次成本', 'Cost per call'),
+                  }) as [keyof Rates, string][]
+                ).map(([field, label]) => {
+                  const value = x.rates?.[field]
+                  return (
+                    <label key={field}>
+                      {label}
+                      <input
+                        type="number"
+                        min="0"
+                        max="1000"
+                        step="0.000001"
+                        name={'price-' + field}
+                        defaultValue={value == null ? '' : value / 1e6}
+                      />
+                    </label>
+                  )
+                })}
+              </div>
+            </details>
+          )}
+          {r === 'credit' && (
+            <label>
+              {x.name} · {t('调账金额（负数为扣款）', 'Amount, negative to deduct')}
+              <input type="number" step="0.000001" required name="amount" />
+            </label>
+          )}
+          {r === 'users' && (
+            <label className="check">
+              <input type="checkbox" name="unlimited" defaultChecked={x.unlimited} />
+              {t('允许透支', 'Unlimited spending')}
+            </label>
+          )}
+          {['models', 'users', 'channels'].includes(r) && (
+            <label className="check">
+              <input type="checkbox" name="enabled" defaultChecked={x.enabled ?? true} />
+              {t('启用', 'Enabled')}
+            </label>
+          )}
+          {confirm && (
+            <p>
+              {r === 'revoke'
+                ? t('撤销后客户端将无法再使用此密钥。', 'Clients will lose access with this key.')
+                : t('确认移除此渠道绑定？', 'Remove this channel binding?')}{' '}
+              {x.name || x.upstream}
+            </p>
+          )}
+        </div>
         {error && (
           <p className="error" role="alert">
             {error}
           </p>
         )}
         <div className="actions">
-          <button type="button" onClick={close}>
+          <button type="button" disabled={busy} onClick={dismiss}>
             {t('取消', 'Cancel')}
           </button>
-          <button disabled={busy} className={confirm ? 'danger' : 'primary'}>
+          <button disabled={busy || running} className={confirm ? 'danger' : 'primary'}>
             {confirm ? <ChevronRight /> : <Check />}
             {confirm ? t('确认', 'Confirm') : t('保存', 'Save')}
           </button>

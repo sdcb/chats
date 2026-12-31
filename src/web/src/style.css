@@ -1409,3 +1409,268 @@ nav .active {
     flex-wrap: wrap;
   }
 }
+:root {
+  --brand: var(--accent-light, #5841ca);
+  --ok: #08714e;
+  --warn-ink: #945000;
+  --info: #155db6;
+  --activity: #006a7d;
+  --gold: #84600c;
+  --purple: #7047c8;
+}
+:root[data-theme='dark'] {
+  --brand: var(--accent-dark, #bcb0ff);
+  --ok: #72d9ac;
+  --warn-ink: #f6bc70;
+  --info: #86bfff;
+  --activity: #69dbe9;
+  --gold: #eac776;
+  --purple: #c3a5ff;
+}
+:root,
+:root[data-theme='dark'] {
+  --tint: color-mix(in srgb, var(--brand) 15%, var(--surface));
+  --hover: color-mix(in srgb, var(--brand) 6%, var(--surface));
+}
+.primary,
+.run-check {
+  background: var(--accent-light);
+  color: white;
+  border-color: transparent;
+}
+.primary:hover:not(:disabled),
+.run-check:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-light), black 16%);
+}
+:focus-visible {
+  outline-color: var(--brand);
+}
+input,
+progress {
+  accent-color: var(--brand);
+}
+.yes,
+.family-chat,
+.badge.healthy {
+  color: var(--ok);
+}
+.badge.healthy {
+  background: color-mix(in srgb, var(--ok) 11%, var(--surface));
+}
+.no {
+  color: var(--red);
+}
+.unknown,
+.family-messages {
+  color: var(--warn-ink);
+}
+.family-responses,
+.link-ink {
+  color: var(--info);
+}
+[data-check='ws'] td:first-child {
+  color: var(--purple);
+}
+.activity,
+.progress-line {
+  color: var(--activity);
+}
+.amount {
+  color: var(--gold);
+  font-variant-numeric: tabular-nums;
+}
+.signal:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 100%;
+  background: currentColor;
+  margin-right: 5px;
+}
+#appearance {
+  position: fixed;
+  inset: 54px 14px auto auto;
+  margin: 0;
+  width: min(306px, 94vw);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  box-shadow: 0 8px 32px #08091f30;
+  border-radius: 10px;
+  padding: 18px;
+}
+#appearance h4 {
+  margin: 18px 0 9px;
+}
+#appearance .row {
+  justify-content: space-between;
+  gap: 4px;
+}
+#appearance button {
+  padding: 0;
+  min-height: 28px;
+  width: 28px;
+  height: 28px;
+  color: white;
+  border: none;
+  border-radius: 50%;
+}
+#appearance button[aria-pressed='true'] {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.dialog.drawer {
+  max-width: 100vw;
+  overflow: hidden;
+  padding: 0;
+}
+.drawer form {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.drawer-head,
+.drawer .tabs,
+.drawer .actions,
+.drawer form > p {
+  flex-shrink: 0;
+  padding: 12px 20px;
+}
+.drawer .tabs {
+  padding-block: 0;
+}
+.drawer-head h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.drawer .actions {
+  position: static;
+  margin: 0;
+  background: var(--bg);
+}
+.drawer .editor-body {
+  flex: 1;
+  overflow: auto;
+  min-height: 0;
+  padding: 0 20px 22px;
+  scrollbar-gutter: stable;
+}
+.drawer .editor-body fieldset {
+  min-width: 0;
+}
+.drawer .resize {
+  position: absolute;
+  left: 0;
+  inset-block: 0;
+  width: 6px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 3;
+}
+.drawer .resize:hover,
+.drawer .resize:focus-visible {
+  background: var(--brand);
+}
+.drawer button.maximize {
+  font-size: 20px;
+  line-height: 1;
+}
+.drawer .matrix {
+  width: 100%;
+}
+.drawer .matrix .tablewrap {
+  max-height: 62vh;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.drawer .matrix .cap-actions {
+  display: flex;
+  margin-bottom: 6px;
+}
+.cap-actions input {
+  flex: 1 1 150px;
+}
+.drawer .matrix .model-options {
+  max-height: 185px;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  margin-top: 6px;
+}
+.model-options input {
+  width: auto;
+}
+.model-options .row {
+  gap: 4px;
+  min-width: 0;
+}
+.model-options .bare {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: left;
+  flex: 1;
+}
+.model-options .bare[aria-pressed='true'] {
+  background: var(--tint);
+  color: var(--brand);
+}
+.progress-line {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin: 7px 0;
+  font-size: 12px;
+}
+.progress-line:empty {
+  display: none;
+}
+.drawer .matrix p {
+  margin: 7px 0;
+  font-size: 12px;
+}
+.drawer .matrix tr:hover {
+  background: var(--hover);
+}
+:root .dialog.drawer .matrix :is(th, td) {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+:root .dialog.drawer .matrix td button {
+  padding: 2px 6px;
+  font-size: 16px;
+}
+:root .dialog.drawer .matrix td select {
+  min-width: 76px;
+  padding: 4px;
+}
+@media (max-width: 680px) {
+  .dialog.drawer {
+    width: 100vw !important;
+  }
+  .drawer .resize,
+  .drawer .maximize {
+    display: none;
+  }
+  .drawer .editor-body {
+    padding-inline: 12px;
+  }
+  .drawer .tabs {
+    gap: 0;
+    padding-inline: 6px;
+  }
+  .drawer .tabs button {
+    padding-inline: 9px;
+  }
+  .drawer .matrix td:first-child {
+    position: sticky;
+    left: 0;
+    background: var(--surface);
+  }
+  .drawer button {
+    min-height: 38px;
+  }
+}

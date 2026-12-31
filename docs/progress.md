@@ -25,5 +25,12 @@
 | P0.21 | Compact and standard density, blue-violet themes and tabular model management |
 | P0.22 | Tabbed operations, configuration drawers and per-model capability review |
 | P0.23 | Isolated import rehearsal, restricted key quarantine and native client acceptance with loopback upstreams |
+| P0.24 | Outside click and Escape with unsaved change protection |
+| P0.25 | Inline discovery, multi-model review and save before binding |
+| P0.26 | Streaming checks, cancellation and transactional review |
+| P0.27 | Independent Remote Compaction V2 probe and routing |
+| P0.28 | Resizable drawers with per-editor width memory and maximize |
+| P0.29 | Separate protocol and status colors |
+| P0.30 | System, light and dark appearance, seven accents and density preferences |
 
 [Verification](testing.md) · [Operating limits](operations.md) · [Next steps](roadmap.md)

@@ -43,6 +43,7 @@ export type Live = {
 }
 
 export function Operations({
+  inspect,
   view,
   report: r,
   s,
@@ -54,6 +55,7 @@ export function Operations({
   fail,
 }: {
   view: number
+  inspect: (c: State['channels'][number]) => void
   report: Live
   s: State
   t: Translate
@@ -216,18 +218,12 @@ export function Operations({
           onSubmit={(e) => {
             e.preventDefault()
             const values = new FormData(e.currentTarget)
-            const suite = values.get('suite')
-            if (
-              suite === 'full' &&
-              !confirm(
-                t(
-                  '将发送真实测试请求，可能产生上游费用。继续？',
-                  'Send test requests that may incur upstream charges?',
-                ),
-              )
-            )
+            const channel = Number(values.get('channel'))
+            if (values.get('suite') === 'full') {
+              inspect(s.channels.find((c) => c.id === channel)!)
               return
-            void send('probe', { channel: Number(values.get('channel')), suite })
+            }
+            void send('probe', { channel, suite: 'light' })
           }}
         >
           <select name="channel" required>
@@ -239,7 +235,7 @@ export function Operations({
           </select>
           <select name="suite">
             <option value="light">{t('健康检查', 'Health')}</option>
-            <option value="full">{t('完整协议检查', 'Protocol suite')}</option>
+            <option value="full">{t('打开模型与能力', 'Open model capabilities')}</option>
           </select>
           <button disabled={busy || !s.channels.length}>{t('执行探测', 'Run probe')}</button>
         </form>

@@ -90,7 +90,7 @@ static class Diagnostics
         }
         string[] checks = input.Suite switch
         {
-            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "ws").SelectMany(p => p switch
+            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws").SelectMany(p => p switch
             {
                 "chat" => new[] { "chat", "chat-stream", "chat-tools" },
                 "messages" => new[] { "messages", "messages-stream", "messages-tools", "count" },
@@ -103,11 +103,11 @@ static class Diagnostics
         List<Probe> results = [];
         foreach (string check in checks)
         {
-            if (check is not ("health" or "models" or "chat" or "responses" or "messages" or "compact" or "ws" or "count" or "chat-stream" or "responses-stream" or "messages-stream" or "chat-tools" or "messages-tools"))
+            if (check is not ("health" or "models" or "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws" or "count" or "chat-stream" or "responses-stream" or "messages-stream" or "chat-tools" or "messages-tools"))
                 throw new ArgumentException("Unsupported probe.");
             ct.ThrowIfCancellationRequested();
             using (var db = new Store(path))
-                target = target with { Model = db.ProbeModel(target.Id, check == "count" ? "messages" : check.Split('-')[0]) };
+                target = target with { Model = db.ProbeModel(target.Id, check == "compact-v2" ? "responses" : check == "count" ? "messages" : check.Split('-')[0]) };
             var row = await Check(target, check, client, ct);
             using var store = new Store(path);
             store.ProbeResult(row);
@@ -125,7 +125,7 @@ static class Diagnostics
         Probe Record(int status, string detail) => new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, detail);
         try
         {
-            string protocol = check == "stateful" ? "responses" : check.Split('-')[0];
+            string protocol = check is "stateful" or "compact-v2" ? "responses" : check.Split('-')[0];
             bool stream = check.EndsWith("-stream", StringComparison.Ordinal);
             bool tools = check.EndsWith("-tools", StringComparison.Ordinal);
             using var req = new HttpRequestMessage();
@@ -145,6 +145,12 @@ static class Diagnostics
                     var body = new JsonObject { ["model"] = t.Model };
                     var prompt = tools ? "Call ping twice, once for each of A and B." : "Reply OK";
                     var input = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
+                    if (check == "compact-v2")
+                    {
+                        input.Add((JsonNode)new JsonObject { ["role"] = "assistant", ["content"] = "OK" });
+                        input.Add((JsonNode)new JsonObject { ["type"] = "compaction_trigger" });
+                        body["store"] = false;
+                    }
                     if (protocol is "responses" or "compact" or "ws") body["input"] = input;
                     else body["messages"] = input;
                     if (protocol is not ("count" or "compact"))
@@ -223,6 +229,14 @@ static class Diagnostics
             {
                 if (buffer.Length + n > 4194304) return Record(413, "probe response too large");
                 buffer.Write(bytes, 0, n);
+            }
+            if (check == "compact-v2")
+            {
+                using var doc = JsonDocument.Parse(buffer.ToArray());
+                if (!doc.RootElement.TryGetProperty("output", out var items) || items.ValueKind != JsonValueKind.Array ||
+                    !items.EnumerateArray().Any(i => i.TryGetProperty("type", out var kind) && kind.GetString() == "compaction" &&
+                        i.TryGetProperty("encrypted_content", out var data) && !string.IsNullOrWhiteSpace(data.GetString())))
+                    return Record(422, "missing compaction item");
             }
             if (check == "stateful")
             {

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { request, elapsed, time, type Translate, type State, type Channel } from './api'
+import { request, elapsed, time, type Translate, type Channel } from './api'
 
 const groups: Record<string, string[]> = {
   chat: ['chat', 'chat-stream', 'chat-tools'],
-  responses: ['responses', 'responses-stream', 'ws', 'compact', 'stateful', 'background'],
+  responses: ['responses', 'responses-stream', 'ws', 'compact', 'compact-v2', 'stateful', 'background'],
   messages: ['messages', 'messages-stream', 'count', 'messages-tools'],
 }
 const labels: Record<string, string> = {
@@ -11,7 +11,8 @@ const labels: Record<string, string> = {
   responses: 'Responses',
   messages: 'Messages',
   ws: 'WebSocket',
-  compact: 'Compact',
+  compact: 'Compact API',
+  'compact-v2': 'Remote Compaction V2',
   stateful: 'Stateful HTTP',
   background: 'Background',
   count: 'Count tokens',
@@ -20,18 +21,30 @@ function caption(id: string) {
   return labels[id] ?? (id.endsWith('-stream') ? 'Streaming' : 'Parallel tools')
 }
 
-export function ProtocolFields({ value, t, inherit }: { value: string; t: Translate; inherit: boolean }) {
+export function ProtocolFields({
+  value,
+  t,
+  inherit,
+  changed,
+}: {
+  changed?: (values: string[]) => void
+  value: string
+  t: Translate
+  inherit: boolean
+}) {
   const [selected, set] = useState(value.split(',').filter(Boolean))
   function toggle(id: string, family: string, enabled: boolean) {
     const next = new Set(selected)
     if (enabled) {
       next.add(id)
-      if (!['ws', 'compact'].includes(id)) next.add(family)
+      if (!['ws', 'compact', 'compact-v2'].includes(id)) next.add(family)
     } else {
       next.delete(id)
-      if (id === family) for (const sub of groups[id]) if (!['ws', 'compact'].includes(sub)) next.delete(sub)
+      if (id === family)
+        for (const sub of groups[id]) if (!['ws', 'compact', 'compact-v2'].includes(sub)) next.delete(sub)
     }
     set([...next])
+    changed?.([...next])
   }
   return (
     <fieldset>
@@ -69,205 +82,406 @@ export function ProtocolFields({ value, t, inherit }: { value: string; t: Transl
 
 type Row = {
   id: string
-  family: string
   detected: string
   override: string
   effective: boolean
-  proposed: boolean
-  automatic: boolean
+  applied?: boolean | null
   status?: number
   latency?: number
   checked?: number
 }
-type Report = { revision: number; models: string[]; rows: Row[] }
+type Observation = { status: number; latency: number; created: number; detail: string }
+type Update = { model: string; check: string; result?: Observation; receipt?: string }
+type RecordSet = { edits: Map<string, string>; observed: Map<string, Update> }
+export type Reviews = Map<string, RecordSet>
+export function collect(reviews: Reviews) {
+  return Array.from(reviews, ([model, value]) => ({
+    model,
+    overrides: Object.fromEntries(value.edits),
+    receipts: Array.from(value.observed.values(), (x) => x.receipt),
+  }))
+}
+const checks = Object.values(groups)
+  .flat()
+  .filter((x) => x !== 'background')
+const token = (m: string, k: string) => JSON.stringify([m, k])
+function detected(p: Observation) {
+  return p.status >= 200 && p.status < 300 ? 'yes' : [405, 501].includes(p.status) ? 'no' : 'unknown'
+}
 export function Capabilities({
-  s,
   c,
+  known,
   t,
-  close,
+  form,
+  active,
+  reviews,
+  running,
+  controller,
+  dirty,
+  reset,
+  defaults,
   bind,
 }: {
-  bind: (model: string) => void
-  s: State
-  c: Channel
+  c: Partial<Channel>
+  known: string[]
   t: Translate
-  close: () => void
+  form: React.RefObject<HTMLFormElement | null>
+  active: boolean
+  reviews: Reviews
+  running: (value: boolean) => void
+  controller: React.RefObject<AbortController | null>
+  dirty: () => void
+  reset: boolean
+  defaults: string[]
+  bind: (model: string) => void
 }) {
-  const dialog = useRef<HTMLDialogElement>(null)
-  const known = s.bindings.filter((b) => b.channelId === c.id).map((b) => b.upstream)
   const [model, choose] = useState(known[0] ?? ''),
     [options, choices] = useState([...new Set(known)]),
-    [result, set] = useState<Report>(),
-    [overrides, update] = useState<Record<string, string>>({}),
-    [busy, wait] = useState(false),
+    [selected, select] = useState<string[]>([]),
     [error, fail] = useState(''),
-    [notice, notify] = useState('')
-  const seq = useRef(0)
-  async function run(action: string, current = model) {
-    if (
-      action === 'probe' &&
-      !confirm(
-        t(
-          '将向上游发送合成请求，包括工具调用和保存响应的测试，可能产生费用。继续？',
-          'Send synthetic requests including tool calls and stored responses? Upstream charges may apply.',
-        ),
-      )
-    )
+    [notice, notify] = useState(''),
+    [busy, wait] = useState(''),
+    [pending, setPending] = useState(new Map<string, string>()),
+    [total, count] = useState(0),
+    [baseline, set] = useState<{ name: string; rows: Row[] }>(),
+    [, refresh] = useState(0)
+  const id = c.id ?? 0,
+    revision = c.revision ?? 0
+  const name = model.trim()
+  const rows = baseline?.name === name ? baseline.rows : []
+  useEffect(() => {
+    if (!active || !name || reset || !id) return
+    const abort = new AbortController()
+    const timer = setTimeout(async () => {
+      try {
+        const report = await (
+          await request('capabilities', { action: 'read', channel: id, model: name }, abort.signal)
+        ).json()
+        if (report.revision !== revision)
+          throw Error(t('渠道已更新，请重新打开', 'Channel changed. Reopen the editor.'))
+        if (!abort.signal.aborted) set({ name, rows: report.rows })
+      } catch (e) {
+        if (!abort.signal.aborted) fail((e as Error).message)
+      }
+    }, 160)
+    return () => {
+      clearTimeout(timer)
+      abort.abort()
+    }
+  }, [name, id, active, revision, reset])
+  useEffect(() => () => controller.current?.abort(), [controller])
+  function record(m: string) {
+    let review = reviews.get(m)
+    if (!review) {
+      review = { edits: new Map(), observed: new Map() }
+      reviews.set(m, review)
+      choices((old) => (old.includes(m) ? old : [...old, m]))
+    }
+    dirty()
+    refresh((v) => v + 1)
+    return review
+  }
+  function handle(update: Update) {
+    const key = token(update.model, update.check)
+    if (update.result && update.receipt) record(update.model).observed.set(update.check, update)
+    setPending((old) => {
+      const next = new Map(old)
+      if (update.result) next.delete(key)
+      else next.set(key, 'running')
+      return next
+    })
+  }
+  async function start(action: 'discover' | 'probe', models: string[] = [name], tasks = checks) {
+    if (controller.current || !form.current) return
+    const data = new FormData(form.current)
+    const baseUrl = String(data.get('url') || '').trim()
+    if (!baseUrl) {
+      fail(t('请先填写基本配置中的 Base URL', 'Enter a Base URL in Basics first.'))
       return
-    const id = ++seq.current
-    wait(true)
+    }
+    if (action === 'probe' && (models.length > 32 || models.some((m) => !m || m.length > 256))) {
+      fail(t('请选择 1–32 个有效模型', 'Choose 1–32 valid models'))
+      return
+    }
+    const abort = (controller.current = new AbortController())
+    wait(action)
+    running(true)
     fail('')
     notify('')
+    const todo = models.flatMap((m) => tasks.map((k) => token(m, k)))
+    count(action === 'probe' ? todo.length : 0)
+    setPending(new Map(todo.map((k) => [k, 'waiting'])))
     try {
-      const r: Report = await (
-        await request('capabilities', {
-          action,
-          channel: c.id,
-          model: current,
-          revision: result?.revision ?? 0,
-          overrides,
-          accept: action === 'apply',
-        })
-      ).json()
-      if (id !== seq.current) return
+      const res = await request(
+        'channels/' + action,
+        {
+          channel: id,
+          revision,
+          baseUrl,
+          secret: data.has('clear') ? '' : data.get('secret') || null,
+          models,
+          checks: tasks,
+        },
+        abort.signal,
+      )
       if (action === 'discover') {
-        choices([...new Set([...known, ...r.models])])
-        if (!current && r.models.length) {
-          choose(r.models[0])
-          await run('read', r.models[0])
-          return
+        const items: string[] = await res.json()
+        if (abort.signal.aborted) return
+        choices([...new Set([...known, ...reviews.keys(), ...items])])
+        if (!name && items.length) choose(items[0])
+        notify(t('发现模型数 ', 'Discovered models ') + items.length)
+      } else {
+        const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader()
+        let buffer = '',
+          completed = 0
+        for (;;) {
+          const { value, done } = await reader.read()
+          if (done || abort.signal.aborted) break
+          const lines = (buffer + value).split('\n')
+          buffer = lines.pop()!
+          for (const line of lines) {
+            if (!line) continue
+            const event: Update = JSON.parse(line)
+            handle(event)
+            if (event.result) completed++
+          }
         }
-        notify(t('发现模型数 ', 'Discovered models ') + r.models.length)
+        if (abort.signal.aborted) notify(t('已停止，已完成结果保留', 'Stopped. Completed results retained.'))
+        else if (completed !== todo.length)
+          throw Error(t('探测中断，已保留结果', 'Stream interrupted. Results retained.'))
+        else notify(t('探测完成 ', 'Completed ') + completed + '/' + todo.length)
       }
-      set(r)
-      if (action === 'probe' || action === 'discover') return
-      update(Object.fromEntries(r.rows.map((x) => [x.id, x.override])))
-      if (action === 'apply') notify(t('已保存路由能力', 'Routing capabilities saved'))
     } catch (e) {
-      if (id === seq.current) fail((e as Error).message)
+      if (abort.signal.aborted) notify(t('已停止，保留已完成结果', 'Stopped. Completed results retained.'))
+      else fail((e as Error).message)
     } finally {
-      if (id === seq.current) wait(false)
+      if (controller.current === abort) {
+        controller.current = null
+        wait('')
+        running(false)
+        setPending(new Map())
+      }
     }
   }
-  useEffect(() => {
-    dialog.current?.showModal()
-    void run('read')
-    return () => {
-      seq.current++
-    }
-  }, [])
+  const review = reviews.get(name)
   const states: Record<string, string> = {
     yes: t('支持', 'Supported'),
     no: t('不支持', 'Unsupported'),
     unknown: t('未确认', 'Unknown'),
   }
-  const yes = (v: boolean) => (v ? t('开', 'On') : t('关', 'Off'))
+  const state = (k: string) => {
+    const before = rows.find((r) => r.id === k)
+    const observation = review?.observed.get(k)?.result
+    const detection = observation ? detected(observation) : (before?.detected ?? 'unknown')
+    const override = review?.edits.get(k) ?? before?.override ?? 'auto'
+    const auto =
+      observation && detection !== 'unknown' ? detection === 'yes' : (before?.applied ?? defaults.includes(k))
+    return { before, observation, detection, override, next: override === 'auto' ? auto : override === 'on' }
+  }
   return (
-    <dialog className="dialog matrix" ref={dialog} onCancel={close}>
-      <div className="row between">
-        <h2>
-          {c.name} · {t('协议能力', 'Capabilities')}
-        </h2>
-        <button onClick={close}>{t('关闭', 'Close')}</button>
-      </div>
-      <p>
-        {t(
-          '按上游模型保存。探测不改变路由，未知结果保留已应用值。工具能力仅作参考。',
-          'Per upstream model. Probes leave routing unchanged. Unknown preserves previous settings. Tools are advisory.',
-        )}
-      </p>
-      <div className="row cap-actions">
-        <button disabled={busy} onClick={() => run('discover')}>
-          {t('发现模型', 'Discover models')}
-        </button>
-        <select
-          disabled={busy}
+    <section className="matrix">
+      <div className="cap-actions">
+        <input
+          list="model-options"
           aria-label={t('上游模型', 'Upstream model')}
           value={model}
-          onChange={(e) => {
-            choose(e.target.value)
-            set(undefined)
-            void run('read', e.target.value)
+          maxLength={256}
+          placeholder={t('选择或输入上游模型 ID', 'Select or type an upstream model ID')}
+          onChange={(e) => choose(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault()
           }}
-        >
-          {!model && <option value="">—</option>}
-          {options.map((m) => (
-            <option key={m}>{m}</option>
+        />
+        <datalist id="model-options">
+          {options.map((x) => (
+            <option key={x} value={x} />
           ))}
-        </select>
-        <button disabled={busy || !model || !result} onClick={() => run('probe')}>
-          {t('探测能力', 'Probe capabilities')}
+        </datalist>
+        <button type="button" disabled={!!busy} onClick={() => start('discover')}>
+          {t('发现模型', 'Discover models')}
         </button>
+        {busy ? (
+          <button className="danger" type="button" onClick={() => controller.current?.abort()}>
+            {t('停止', 'Stop')}
+          </button>
+        ) : (
+          <button type="button" className="run-check" disabled={!name} onClick={() => start('probe')}>
+            {t('探测能力', 'Probe capabilities')}
+          </button>
+        )}
       </div>
-      {model && s.models.length > 0 && (
-        <button className="bare" disabled={busy} onClick={() => bind(model)}>
-          {t('绑定到逻辑模型', 'Bind to a logical model')} →
-        </button>
+      {options.length > 0 && (
+        <details className="batch">
+          <summary>
+            {t('模型列表和批量探测', 'Models and batch testing')} · {options.length}
+          </summary>
+          <div className="row">
+            <button
+              type="button"
+              disabled={!!busy}
+              onClick={() => select(selected.length ? [] : options.slice(0, 32))}
+            >
+              {selected.length ? t('清空', 'Clear') : t('全选（最多 32 个）', 'Select up to 32')}
+            </button>
+            <button
+              type="button"
+              disabled={!selected.length || !!busy}
+              onClick={() => start('probe', selected)}
+            >
+              {t('探测选中模型', 'Probe selected')} ({selected.length})
+            </button>
+          </div>
+          <div className="model-options">
+            {options.map((m) => (
+              <div key={m} className="row">
+                <input
+                  type="checkbox"
+                  aria-label={m}
+                  disabled={!!busy}
+                  checked={selected.includes(m)}
+                  onChange={(e) =>
+                    select(e.target.checked ? [...selected, m] : selected.filter((x) => x !== m))
+                  }
+                />
+                <button type="button" className="bare" aria-pressed={name === m} onClick={() => choose(m)}>
+                  {m}
+                </button>
+                <small>
+                  {reviews.get(m)?.observed.size ?? 0}/{checks.length}
+                </small>
+              </div>
+            ))}
+          </div>
+        </details>
       )}
-      {error && <p className="error">{error}</p>}
-      {model && result && (
-        <div className="tablewrap">
-          <table>
-            <thead>
-              <tr>
-                {[
-                  t('能力', 'Capability'),
-                  t('探测', 'Detected'),
-                  'HTTP',
-                  t('耗时', 'Time'),
-                  t('覆盖', 'Override'),
-                  t('生效', 'Effective'),
-                  t('应用后', 'Proposed'),
-                ].map((k) => (
-                  <th key={k}>{k}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {result.rows.map((row) => {
-                const next = (r: Row) => (overrides[r.id] === 'auto' ? r.automatic : overrides[r.id] === 'on')
-                const parent = result.rows.find((x) => x.id === row.family)!
-                const enabled = next(row) && (['ws', 'compact'].includes(row.id) || next(parent))
-                return (
-                  <tr key={row.id}>
-                    <td>
-                      {row.family === row.id ? <strong>{caption(row.id)}</strong> : '└ ' + caption(row.id)}
-                    </td>
-                    <td title={row.checked ? time(row.checked) : ''}>{states[row.detected]}</td>
-                    <td>{row.status ?? '—'}</td>
-                    <td>{elapsed(row.latency ?? null)}</td>
-                    <td>
-                      <select
-                        aria-label={row.id}
-                        value={overrides[row.id]}
-                        disabled={busy}
-                        onChange={(e) => update({ ...overrides, [row.id]: e.target.value })}
-                      >
-                        <option value="auto">{t('自动', 'Auto')}</option>
-                        <option value="on">{t('强制开', 'Force on')}</option>
-                        <option value="off">{t('强制关', 'Force off')}</option>
-                      </select>
-                    </td>
-                    <td>{yes(row.effective)}</td>
-                    <td>
-                      {enabled === row.effective ? '—' : <strong className="badge">→ {yes(enabled)}</strong>}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      <div className="actions">
-        <span role="status">{busy ? t('处理中…', 'Working…') : notice}</span>
-        <button disabled={busy} onClick={() => run('read')}>
-          {t('放弃编辑', 'Reset edits')}
-        </button>
-        <button className="primary" disabled={busy || !model || !result} onClick={() => run('apply')}>
-          {t('应用变化', 'Apply changes')}
-        </button>
+      <p>
+        {t(
+          '探测会产生上游用量，含保存响应测试。保存渠道后才应用，未知结果保留原值。',
+          'Probes may incur charges and store test responses. Save to apply. Unknown preserves prior values.',
+        )}
+      </p>
+      <div role="status" className="progress-line">
+        {error ? (
+          <span className="error">{error}</span>
+        ) : busy === 'probe' ? (
+          <>
+            <progress value={total - pending.size} max={total} />
+            {total - pending.size} / {total}
+          </>
+        ) : busy ? (
+          t('正在发现…', 'Discovering…')
+        ) : (
+          notice
+        )}
       </div>
-    </dialog>
+      {name && (
+        <>
+          <div className="tablewrap">
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    t('协议能力', 'Capability'),
+                    t('探测', 'Detected'),
+                    t('状态码', 'Status'),
+                    t('耗时', 'Time'),
+                    t('覆盖', 'Override'),
+                    t('当前', 'Now'),
+                    t('保存后', 'After'),
+                    '',
+                  ].map((k) => (
+                    <th key={k}>{k}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {Object.entries(groups).flatMap(([family, ids]) =>
+                  ids.map((k) => {
+                    const { before, observation, detection, override, next } = state(k)
+                    const enabled =
+                      next && (['ws', 'compact', 'compact-v2'].includes(k) || state(family).next)
+                    const old = before?.effective ?? false
+                    const progress = pending.get(token(name, k))
+                    const checked = observation?.created ?? before?.checked
+                    return (
+                      <tr key={k} data-check={k}>
+                        <td className={k === family ? 'family-' + family : ''}>
+                          {k === family ? <strong>{caption(k)}</strong> : '└ ' + caption(k)}
+                        </td>
+                        <td
+                          title={[
+                            checked ? time(checked) : '',
+                            observation?.detail ?? '',
+                            before?.checked ? t('上次 ', 'Previous ') + states[before.detected] : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        >
+                          {progress ? (
+                            <span className="activity">
+                              {progress === 'running' ? t('进行中', 'Running') : t('等待', 'Queued')}
+                            </span>
+                          ) : (
+                            <span className={'signal ' + detection}>
+                              {k === 'background' ? t('手动', 'Manual') : states[detection]}
+                              {observation && before?.checked && before.detected !== detection ? ' *' : ''}
+                            </span>
+                          )}
+                        </td>
+                        <td>{observation?.status ?? before?.status ?? '—'}</td>
+                        <td>{elapsed(observation?.latency ?? before?.latency ?? null)}</td>
+                        <td>
+                          <select
+                            aria-label={k}
+                            value={override}
+                            onChange={(e) => record(name).edits.set(k, e.target.value)}
+                          >
+                            <option value="auto">{t('自动', 'Auto')}</option>
+                            <option value="on">{t('强制开', 'On')}</option>
+                            <option value="off">{t('强制关', 'Off')}</option>
+                          </select>
+                        </td>
+                        <td>{old ? '✓' : '—'}</td>
+                        <td>
+                          {enabled === old ? (
+                            '—'
+                          ) : (
+                            <span className={enabled ? 'yes' : 'no'}>
+                              {enabled ? t('→ 开', '→ On') : t('→ 关', '→ Off')}
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {k !== 'background' && (
+                            <button
+                              type="button"
+                              className="bare"
+                              disabled={!!busy}
+                              title={t('单项重测 ', 'Retest ') + k}
+                              onClick={() => start('probe', [name], [k])}
+                            >
+                              ↻
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  }),
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p>
+            {t(
+              '悬停查看时间和原因。* 表示探测结果变化。并行工具仅供参考。',
+              'Hover for time and details. * marks a changed detection. Parallel tools are advisory.',
+            )}
+          </p>
+          <button className="bare" type="button" disabled={!!busy} onClick={() => bind(name)}>
+            {t('保存后绑定到逻辑模型', 'Save and bind to a logical model')} →
+          </button>
+        </>
+      )}
+    </section>
   )
 }

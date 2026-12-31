@@ -88,8 +88,9 @@ sealed partial class Store : IDisposable
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
     public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "") => new(
-        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url FROM channels ORDER BY id",
-            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9))),
+        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url,capability_revision FROM channels ORDER BY id",
+            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9), r.GetInt64(10),
+ Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)))),
         Read("SELECT id,name,input_price,output_price,enabled,rates,context,display FROM models ORDER BY id",
             r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4), Rates.Parse(Str(r, 5)), r.GetInt32(6), Str(r, 7),
                 Read("SELECT user_id FROM grants WHERE model_id=$p0", g => g.GetInt64(0), r.GetInt64(0)))),
@@ -131,7 +132,23 @@ sealed partial class Store : IDisposable
             (resource == "keys" && x.UserId != actor.UserId) ||
             (resource == "revoke" && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1", actor.UserId, x.Id) != 1)))
             throw new UnauthorizedAccessException();
+        if (resource == "channels" && (x.Revision != null || x.Reviews != null) &&
+           (x.Id == 0 ? 0 : Revision(x.Id)) != x.Revision) throw new ArgumentException("Channel changed. Reopen the editor.");
         var result = Configure(resource, x, Apply(resource, x));
+        if (resource == "channels")
+        {
+            var saved = Targets(result.Id).Single();
+            if (x.Reviews is { Length: > 0 })
+            {
+                if (x.Reviews.Length > 128) throw new ArgumentException("Too many models.");
+                foreach (var review in x.Reviews)
+                {
+                    var probes = DraftChecks.Read(review, saved, x.Id, x.Revision!.Value, actor.UserId);
+                    SaveRules(new(result.Id, review.Model, "apply", saved.Revision, review.Overrides), review.Model, probes, actor.UserId, true);
+                }
+            }
+            Run("UPDATE channels SET capability_revision=capability_revision+1 WHERE id=$p0", result.Id);
+        }
         Audit(actor.UserId, resource, result.Id);
         return result;
     });
@@ -142,13 +159,13 @@ sealed partial class Store : IDisposable
         {
             case "policy": return SetPolicy(x);
             case "channels":
-                if (!Uri.TryCreate(x.BaseUrl, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
-                    || uri.UserInfo != "" || uri.Query != "" || uri.Fragment != "" || x.Secret?.Any(char.IsControl) == true)
-                    throw new ArgumentException("Use an HTTP(S) base URL without credentials, query or fragment.");
+                string url = DraftChecks.Endpoint(x.BaseUrl, x.Secret);
+                if (x.Id != 0 && x.Secret == null && Number("SELECT count(*) FROM channels WHERE id=$p0 AND base_url<>$p1 AND secret<>''", x.Id, url) > 0)
+                    throw new ArgumentException("Replace or clear the key when changing endpoint.");
                 return new Result(Save(x.Id,
                     "INSERT INTO channels(name,base_url,secret,enabled) VALUES($p0,$p1,coalesce($p2,''),$p3)",
                     "UPDATE channels SET name=$p0,base_url=$p1,secret=coalesce($p2,secret),enabled=$p3 WHERE id=$p4",
-                    Text(x.Name), uri.AbsoluteUri.TrimEnd('/'), x.Secret, x.Enabled));
+                    Text(x.Name), url, x.Secret, x.Enabled));
             case "models":
                 if (x.InputPrice is < 0 or > 1000000000 || x.OutputPrice is < 0 or > 1000000000)
                     throw new ArgumentException("Price out of range.");

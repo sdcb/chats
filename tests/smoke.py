@@ -28,9 +28,20 @@ class Upstream(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def do_GET(self):
+        if self.path!='/v1/models':
+            self.send_error(405)
+            return
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b'{"data":[{"id":"draft-model"}]}')
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         self.server.requests.append((self.path, self.headers.get('Authorization'), body))
+        if body.get('model')=='draft-model' and (body.get('stream') or body.get('tools')):
+            time.sleep(1.5)
+            return
         mode = body.get('mode')
         if mode == 'busy':
             self.send_response(429)

@@ -15,6 +15,8 @@ export type Rates = Partial<
   >
 >
 export type Channel = {
+  revision: number
+  reviewedModels: string[]
   protocols: string
   timeout: number
   maintenance: boolean

@@ -46,6 +46,7 @@ import {
 } from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Playground } from './play'
+import { Appearance } from './appearance'
 import { Monitor } from './monitor'
 import './style.css'
 
@@ -228,7 +229,7 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
           <article key={l.id}>
             <div className="row between">
               <strong>{l.model}</strong>
-              <span className={l.status >= 400 ? 'badge red' : 'badge'}>{l.status}</span>
+              <span className={l.status >= 400 ? 'badge red' : 'badge healthy'}>{l.status}</span>
             </div>
             <p>
               {l.channel} · {l.user} · {time(l.created)}
@@ -287,14 +288,14 @@ function Logs({ s, t, short = false }: { s: State; t: Translate; short?: boolean
                 <td>{l.channel}</td>
                 <td>{l.user}</td>
                 <td>
-                  <span className={l.status >= 400 ? 'badge red' : 'badge'}>{l.status}</span>
+                  <span className={l.status >= 400 ? 'badge red' : 'badge healthy'}>{l.status}</span>
                 </td>
                 <td>{elapsed(l.ttftMs)}</td>
                 <td>{elapsed(l.durationMs)}</td>
                 <td>
                   {num(l.input)} / {num(l.output)}
                 </td>
-                <td>{money(l.cost)}</td>
+                <td className="amount">{money(l.cost)}</td>
                 {!short && (
                   <>
                     <td>{l.protocol}</td>
@@ -364,7 +365,15 @@ function App() {
   useEffect(() => {
     document.documentElement.dataset.density = localStorage.density = compact ? 'compact' : 'standard'
   }, [compact])
-  const [dark, theme] = useState(localStorage.theme === 'dark')
+  const [mode, theme] = useState(localStorage.theme || 'system')
+  const [systemDark, detect] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)')
+    const sync = () => detect(media.matches)
+    media.addEventListener('change', sync)
+    return () => media.removeEventListener('change', sync)
+  }, [])
+  const dark = mode === 'system' ? systemDark : mode === 'dark'
   const t: Translate = (a, b) => (lang === 'zh' ? a : b)
   const [s, set] = useState<State | null>(null),
     [page, setPage] = useState(current)
@@ -455,11 +464,11 @@ function App() {
   }, [])
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
-    localStorage.theme = dark ? 'dark' : 'light'
+    localStorage.theme = mode
     localStorage.lang = lang
     document.documentElement.lang = lang
     document.title = labels[page] + ' · Chats'
-  }, [lang, dark, page])
+  }, [lang, dark, mode, page])
   function go(p: Page) {
     history.pushState({}, '', '/' + p)
     setPage(p)
@@ -471,6 +480,7 @@ function App() {
   }
   const tools = (
     <>
+      <Appearance t={t} mode={mode} change={theme} compact={compact} density={density} />
       <button
         className="bare density"
         aria-pressed={compact}
@@ -483,7 +493,7 @@ function App() {
         <Globe2 />
         {t('EN', '中文')}
       </button>
-      <button className="bare" title={t('切换主题', 'Theme')} onClick={() => theme(!dark)}>
+      <button className="bare" title={t('切换主题', 'Theme')} onClick={() => theme(dark ? 'light' : 'dark')}>
         {dark ? <Sun /> : <Moon />}
       </button>
     </>
@@ -499,7 +509,7 @@ function App() {
     [t('成功率', 'Success rate'), count ? ((1 - sum('errors') / count) * 100).toFixed(1) + '%' : '—', Check],
     [t('总费用', 'Total cost'), money(sum('cost')), Coins],
   ] as const
-  async function save(resource: string, body: unknown) {
+  async function save(resource: string, body: unknown, bind?: string) {
     const result = await manage(resource, body)
     editor(null)
     if (result.key) {
@@ -507,6 +517,7 @@ function App() {
       copy(false)
     }
     await refresh()
+    if (bind) editor({ resource: 'bindings', item: { channelId: result.id, upstream: bind } })
   }
   const missing = s.logs.filter(
     (l) => l.status >= 200 && l.status < 300 && (l.input === null || l.output === null),
@@ -569,7 +580,7 @@ function App() {
           <b>A</b>
           <div>
             {s.me.name}
-            <small>{money(s.me.balance)}</small>
+            <small className="amount">{money(s.me.balance)}</small>
           </div>
           <button title={t('退出', 'Sign out')} className="bare" onClick={logout}>
             <LogOut />
@@ -806,7 +817,9 @@ function App() {
               <button className="primary">{t('修改密码并重新登录', 'Change password and sign out')}</button>
             </form>
           )}
-          {page === 'monitor' && s.me.admin && <Monitor s={s} t={t} />}
+          {page === 'monitor' && s.me.admin && (
+            <Monitor s={s} t={t} inspect={(c) => editor({ resource: 'channels', item: c, tab: 1 })} />
+          )}
           {!['logs', 'overview', 'playground', 'account', 'monitor'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />
           )}

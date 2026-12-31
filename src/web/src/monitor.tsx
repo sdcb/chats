@@ -47,7 +47,15 @@ type Report = Live & {
   audit: { created: number; actor: number; action: string; target: number }[]
 }
 const fresh: Policy = { scope: 'global', target: 0, capacity: 8, fair: true, mode: 'shadow' }
-export function Monitor({ s, t }: { s: State; t: Translate }) {
+export function Monitor({
+  s,
+  t,
+  inspect,
+}: {
+  s: State
+  t: Translate
+  inspect: (c: State['channels'][number]) => void
+}) {
   const [view, switchView] = useState(Number(sessionStorage.monitorTab) || 0)
   const [report, set] = useState<Report>(),
     [error, fail] = useState(''),
@@ -179,6 +187,7 @@ export function Monitor({ s, t }: { s: State; t: Translate }) {
       {error && <p className="error">{error}</p>}
       {report && (
         <Operations
+          inspect={inspect}
           view={view}
           report={report}
           s={s}

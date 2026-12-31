@@ -75,7 +75,7 @@ static class ResponsesSocket
                 if (who == null) { await Error(401); break; }
                 var meter = new Meter { Protocol = "ws", Request = Guid.NewGuid().ToString("N"), Stream = true };
                 using var turn = new Turn(path, who, name, meter);
-                var routes = turn.Routes("ws");
+                var routes = Capabilities.NeedsCompaction(nested ? response : obj) ? turn.Routes("ws", "compact-v2") : turn.Routes("ws");
                 var route = routes.FirstOrDefault(r => pinned == null || (name == model && pinned.ChannelId == r.ChannelId &&
                     pinned.BaseUrl == r.BaseUrl && pinned.Upstream == r.Upstream && pinned.Secret == r.Secret));
                 if (route == null) { await Error(turn.Status == 503 ? 503 : 404); break; }

@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Chats;
 
-record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry, bool Maintenance, string? HealthPath);
+record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry, bool Maintenance, string? HealthPath, long Revision, string[] ReviewedModels);
 record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled, Rates? Rates = null, int Context = 0, string? Display = null, long[]? Grants = null);
 record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates);
 record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, bool Admin = false, string? Email = null);
@@ -17,7 +17,7 @@ record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
     long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
-    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath, string[]? CapabilityList);
+    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, bool Maintenance, string? HealthPath, string[]? CapabilityList, long? Revision, ModelReview[]? Reviews);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record AnthropicFailure(string Type, Problem Error);
@@ -44,6 +44,8 @@ sealed class Meter
 [JsonSerializable(typeof(System.Text.Json.Nodes.JsonObject))]
 [JsonSerializable(typeof(CapabilityReport))]
 [JsonSerializable(typeof(CapabilityRequest))]
+[JsonSerializable(typeof(DraftRequest))]
+[JsonSerializable(typeof(DraftEvent))]
 [JsonSerializable(typeof(Probe[]))]
 [JsonSerializable(typeof(ProbeInput))]
 [JsonSerializable(typeof(Entry[]))]
