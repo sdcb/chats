@@ -10,7 +10,7 @@ static class SiteImport
     {
         using var cmd = source.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT key,value FROM options WHERE key IN ('SystemName','ServerAddress','HomePageContent','Footer')";
+        cmd.CommandText = "SELECT key,value FROM options WHERE key IN ('SystemName','ServerAddress','HomePageContent','Footer','general_setting.quota_display_type','general_setting.custom_currency_symbol')";
         using var reader = cmd.ExecuteReader();
         Dictionary<string, string> values = new();
         while (reader.Read()) if (!reader.IsDBNull(1)) values[reader.GetString(0)] = reader.GetString(1).Trim();
@@ -69,7 +69,20 @@ static class SiteImport
             // Some dashboards put a decorative icon in a separate block before the heading.
             body = Regex.Replace(body, @"(?m)^([^\p{L}\p{N}\s#*]{1,6})\n\n## ", "## $1 ");
         }
-        var site = new Site(string.IsNullOrWhiteSpace(brand) ? "Chats" : Fit(brand, 80), Title: Fit(title, 120), Subtitle: Fit(sub, 120), Description: Fit(description, 500), BaseUrl: url.TrimEnd('/'), Content: Fit(body, 50000), Footer: Fit(Plain(Parse(Get("Footer"))), 240));
+        var mode = Get("general_setting.quota_display_type").ToUpperInvariant();
+        var custom = Get("general_setting.custom_currency_symbol");
+        var symbol = mode switch
+        {
+            "" or "USD" => "$",
+            "CNY" => "¥",
+            "CUSTOM" when Site.ValidSymbol(custom) => custom,
+            _ => "¤"
+        };
+        if (mode is not ("" or "USD"))
+            warnings.Add("Imported a display symbol only. Exchange rates and token display are not applied.");
+        if (mode == "CUSTOM" && !Site.ValidSymbol(custom))
+            warnings.Add("Missing or invalid currency symbol. Using ¤.");
+        var site = new Site(string.IsNullOrWhiteSpace(brand) ? "Chats" : Fit(brand, 80), Title: Fit(title, 120), Subtitle: Fit(sub, 120), Description: Fit(description, 500), BaseUrl: url.TrimEnd('/'), Content: Fit(body, 50000), Footer: Fit(Plain(Parse(Get("Footer"))), 240), Currency: symbol);
         site.Validate();
         return site;
     }

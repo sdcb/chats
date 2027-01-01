@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode, type CSSProperties } from 'react'
 import { ArrowRight, Check, Copy, KeyRound, MessageSquareText, Upload } from 'lucide-react'
-import { request, type Translate } from './api'
+import { formatMoney, request, type Translate } from './api'
 import { IconEditor } from './icon-editor'
 import { accents } from './appearance'
 const Rich = lazy(() => import('./markdown'))
@@ -13,6 +13,10 @@ export const initialSite = {
   baseUrl: '',
   content: '',
   footer: '',
+  currency: '$',
+  decimals: 6,
+  currencyLocked: false,
+  decimalsLocked: false,
   iconSvg: '',
   iconBackground: false,
   revision: 0,
@@ -166,11 +170,20 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
   }
   async function load(file: File) {
     try {
-      const obj = JSON.parse(await file.text())
+      const imported = JSON.parse(await file.text())
+      const obj = {
+        ...imported,
+        currency: site.currencyLocked ? site.currency : imported.currency ?? site.currency,
+        decimals: site.decimalsLocked ? site.decimals : imported.decimals ?? site.decimals,
+        currencyLocked: site.currencyLocked,
+        decimalsLocked: site.decimalsLocked,
+      }
       obj.iconSvg ??= site.iconSvg
       obj.iconBackground ??= site.iconBackground
       if (
         !Object.keys(initialSite).every((k) => typeof obj[k] === typeof initialSite[k as keyof Site]) ||
+        !Number.isInteger(obj.decimals) || obj.decimals < 0 || obj.decimals > 6 ||
+        !obj.currency.trim() || obj.currency.length > 10 ||
         (!Object.hasOwn(accents, obj.accent) && !hex.test(obj.accent))
       )
         throw Error()
@@ -182,7 +195,7 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
     }
   }
   function field(
-    key: Exclude<keyof Site, 'iconBackground' | 'revision' | 'accent'>,
+    key: Exclude<keyof Site, 'iconBackground' | 'revision' | 'accent' | 'currencyLocked' | 'decimalsLocked' | 'decimals'>,
     label: string,
     max: number,
     placeholder = '',
@@ -265,6 +278,41 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
               {t('自定义 · 自动调整明暗以保证可读性', 'Custom · adjusted for contrast')}
             </label>
           </div>
+          <section className="site-currency">
+            <div className="row">
+              <strong>{t('货币显示', 'Currency display')}</strong>
+              <output aria-live="polite" dir="ltr">
+                {formatMoney(1234567890, draft.currency, draft.decimals)}
+              </output>
+            </div>
+            <div className="currency-fields">
+              <label>
+                {t('货币符号', 'Currency symbol')}
+                <input name="currency" required maxLength={10} disabled={site.currencyLocked}
+                  value={draft.currency} onChange={(e) => update({ currency: e.target.value })}
+                  placeholder={t('自定义符号', 'Custom symbol')} />
+              </label>
+              <label>
+                {t('最多小数位', 'Max decimals')}
+                <select name="decimals" disabled={site.decimalsLocked} value={draft.decimals}
+                  onChange={(e) => update({ decimals: Number(e.target.value) })}>
+                  {[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}
+                </select>
+              </label>
+            </div>
+            <div className="currency-presets">
+              {['$', '￥', '€', '¤'].map((symbol) => (
+                <button key={symbol} type="button" disabled={site.currencyLocked}
+                  aria-pressed={draft.currency === symbol} onClick={() => update({ currency: symbol })}>
+                  {symbol}
+                </button>
+              ))}
+            </div>
+            <small>{t('全站生效，仅改变显示，不换算金额。', 'Applies site-wide. Amounts stay unchanged.')}</small>
+            {(site.currencyLocked || site.decimalsLocked) && (
+              <small>{t('禁用项由服务器配置指定。', 'Disabled fields are set by server configuration.')}</small>
+            )}
+          </section>
           {field('title', t('首页标题', 'Headline'), 120, draft.brand)}
           {field('subtitle', t('副标题', 'Subtitle'), 120, t('模型网关', 'AI Gateway'))}
           {field('description', t('接入说明', 'Introduction'), 500)}

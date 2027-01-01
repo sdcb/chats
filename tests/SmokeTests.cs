@@ -5,6 +5,40 @@ public class SmokeTests
     [Fact] public Task Embedded() => Exercise(false);
     [Fact(Explicit = true)] public Task External() => Exercise(true);
 
+    [Fact]
+    public async Task CurrencyDisplay()
+    {
+        using var g = new Gateway();
+        await g.Start();
+        var site = g.Call("/api/site");
+        Assert.Equal("$", site.Text("currency"));
+        Assert.Equal(6, site.Number("decimals"));
+        g.Raw("/api/site", g.Admin, site.With(("currency", " ")), 400);
+        g.Raw("/api/site", g.Admin, site.With(("decimals", 7)), 400);
+        var before = Sql(g.Db, "SELECT sum(balance) FROM users");
+        var next = g.Call("/api/site", g.Admin, site.With(("currency", "¤"), ("decimals", 0)));
+        Assert.Equal("¤", g.Overview().Text("currency"));
+        Assert.Equal(0, g.Overview().Number("decimals"));
+        g.Raw("/api/site", g.Admin, site.With(("currency", "€")), 400);
+        Assert.Equal("¤", g.Call("/api/site").Text("currency"));
+        next.AsObject().Remove("currency");
+        next.AsObject().Remove("decimals");
+        g.Call("/api/site", g.Admin, next);
+        g.Stop();
+        g.Env["CHATS_CURRENCY__SYMBOL"] = "￥";
+        await g.Start();
+        var locked = g.Call("/api/site");
+        Assert.True(locked.Flag("currencyLocked"));
+        Assert.Equal("￥", g.Overview().Text("currency"));
+        g.Call("/api/site", g.Admin, locked.With(("currency", "€"), ("decimals", 3)));
+        g.Stop();
+        g.Env.Remove("CHATS_CURRENCY__SYMBOL");
+        await g.Start();
+        Assert.Equal("¤", g.Overview().Text("currency"));
+        Assert.Equal(3, g.Overview().Number("decimals"));
+        Assert.Equal(before, Sql(g.Db, "SELECT sum(balance) FROM users"));
+    }
+
     static async Task Exercise(bool external)
     {
         using var g = new Gateway(external: external);

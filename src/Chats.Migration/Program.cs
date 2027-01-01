@@ -75,8 +75,9 @@ try
     var vault = new KeyVault();
     Run("INSERT INTO preferences VALUES('vault',$0)", vault.Fingerprint);
     Run("DELETE FROM users");
-    Run("INSERT INTO preferences VALUES('site',$0)", JsonSerializer.Serialize(SiteImport.Read(source, tx, warnings), MigrationJson.Default.Site));
-    Run("INSERT INTO preferences VALUES('currency','$')");
+    var site = SiteImport.Read(source, tx, warnings);
+    Run("INSERT INTO preferences VALUES('site',$0)", JsonSerializer.Serialize(site with { Currency = null }, MigrationJson.Default.Site));
+    Run("INSERT INTO preferences VALUES('currency',$0)", site.Currency);
 
     var restrictedUsers = new HashSet<long>();
     void Restrict(string table, string filter)
@@ -255,7 +256,7 @@ try
             Require(!right.Read(), "unexpected " + table);
         }
     }
-    var report = new Report(accounts, keys, modelIds.Count, channels, bindings, disabledKeys, disabledModels, paused, total, "$", warnings, totals);
+    var report = new Report(accounts, keys, modelIds.Count, channels, bindings, disabledKeys, disabledModels, paused, total, site.Currency!, warnings, totals);
     var replace = wizard.Confirm(report);
     Console.Error.WriteLine("Writing and verifying Chats data...");
     var backup = DestinationStore.Install(wizard.Destination, replace, db, (target, stage) =>

@@ -129,7 +129,12 @@ export type State = {
 export type Translate = (zh: string, en: string) => string
 let symbol = '$',
   precision = 6
-export const money = (n: number) =>
+export function setMoneyFormat(currency: string, decimals: number) {
+  symbol = currency
+  precision = decimals
+}
+export const money = (n: number) => formatMoney(n, symbol, precision)
+export const formatMoney = (n: number, symbol: string, precision: number) =>
   symbol +
   (n / 1e6).toLocaleString('en', {
     maximumFractionDigits: precision,
@@ -167,8 +172,6 @@ export async function request(path: string, body?: unknown, signal?: AbortSignal
 }
 export async function overview(before = 0, filters = ''): Promise<State> {
   const data: State = await (await request('overview?before=' + before + '&' + filters)).json()
-  symbol = data.currency
-  precision = data.decimals
   return data
 }
 export async function manage(resource: string, body: unknown): Promise<{ id: number; key?: string }> {

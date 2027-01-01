@@ -31,13 +31,12 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { available, manage, money, overview, request, type State, type Translate } from './api'
+import { available, manage, money, overview, request, setMoneyFormat, type State, type Translate } from './api'
 import { Resources, Editor, type Edit } from './resources'
 import { Workspace, Catalog } from './workspace'
 import { Keys } from './keys'
 import { Playground } from './play'
 import { Diagnostics } from './diagnostics'
-import { Appearance } from './appearance'
 import { Monitor } from './monitor'
 import { Home, SiteEditor, initialSite, Brand, colors, iconUrl } from './site'
 import './style.css'
@@ -221,6 +220,11 @@ function App() {
     [token, setToken] = useState(''),
     [copied, copy] = useState(false)
   const serial = useRef(0)
+  function publishSite(next: typeof initialSite) {
+    publish(next)
+    setMoneyFormat(next.currency, next.decimals)
+    set((old) => old && { ...old, currency: next.currency, decimals: next.decimals })
+  }
   const labels = {
     catalog: t('模型广场', 'Model catalog'),
     stats: t('用量统计', 'Usage statistics'),
@@ -263,6 +267,7 @@ function App() {
       const state = await overview()
       if (id !== serial.current) return
       if (!state.me.admin && !personal.includes(current())) setPage('playground')
+      setMoneyFormat(state.currency, state.decimals)
       set(state)
     } catch (e) {
       if (id === serial.current) fail((e as Error).message)
@@ -323,7 +328,6 @@ function App() {
   }
   const tools = (
     <>
-      <Appearance t={t} mode={mode} change={theme} compact={compact} density={density} />
       <button
         className="bare density"
         aria-pressed={compact}
@@ -547,7 +551,7 @@ function App() {
               {t('站点设置加载失败，请刷新。', 'Failed to load site settings. Reload to retry.')}
             </p>
           )}
-          {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publish} t={t} />}
+          {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publishSite} t={t} />}
           {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
           {s.me.admin && ['users', 'channels', 'models'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />

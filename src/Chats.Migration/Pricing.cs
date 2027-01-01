@@ -18,7 +18,7 @@ sealed class Pricing
                 throw new ImportError("Invalid QuotaPerUnit in source settings.");
             Scale = (long)scale;
         }
-        else warnings.Add("Using New API's default of 500000 quota units per USD.");
+        else warnings.Add("Using New API's default of 500000 quota units per billing unit.");
         foreach (var (key, raw) in settings)
         {
             if (key == "QuotaPerUnit") continue;
@@ -44,7 +44,7 @@ sealed class Pricing
     public long Money(long quota)
     {
         decimal amount = (decimal)quota * 1000000 / Scale;
-        if (decimal.Truncate(amount) != amount) throw new ImportError("Balance cannot be represented exactly in micro-USD.");
+        if (decimal.Truncate(amount) != amount) throw new ImportError("Balance cannot be represented exactly in micro-units.");
         return checked((long)amount);
     }
 
@@ -73,7 +73,7 @@ sealed class Pricing
         if (invalid) return null;
         decimal group = maps.GetValueOrDefault("GroupRatio")?.GetValueOrDefault("default", 1m) ?? 1m;
         if (group <= 0) return null;
-        // New API ratios are quota units per token. Chats stores micro-USD per million tokens.
+        // New API ratios are quota units per token. Chats stores micro-units per million tokens.
         static long Amount(decimal amount)
         {
             if (amount is < 0 or > 1000000000 || amount != decimal.Truncate(amount)) throw new OverflowException();

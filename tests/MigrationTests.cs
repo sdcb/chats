@@ -35,6 +35,7 @@ public class MigrationTests
         // Fixed, independently generated bcrypt and Argon2id vectors for the synthetic "fixture-password".
         const string old = "$2a$10$9vpvojGoNcuFJka8IDRUe.OWv/iCMkt7X6dMA9dG2qW6ABph943aW";
         const string modern = "$argon2id$v=19$m=19456,t=2,p=1$Zml4dHVyZS0xMjM0NTY3OA$P+m48oXEG60cVnAlR4CafOvx4XbgPSuwTqrlrhpw7+M";
+        var recent = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
         var fixture = $$"""
             CREATE TABLE users(id int,username text,password text,role int,status int,quota bigint,email text,"group" text,deleted_at timestamp);
             INSERT INTO users VALUES (8,'Owner','{{old}}',100,1,50,NULL,'default',NULL),(4,'Reader','{{modern}}',1,1,70,NULL,'default',NULL);
@@ -45,6 +46,8 @@ public class MigrationTests
             CREATE TABLE abilities(channel_id int,model text,priority int,weight int,"group" text,enabled boolean);
             INSERT INTO abilities VALUES(1,'Alpha',1,3,'default',true),(2,'Beta',2,1,'default',true);
             CREATE TABLE options(key text,value text);
+            INSERT INTO options VALUES ('general_setting.quota_display_type','{{(postgres ? "CNY" : "CUSTOM")}}'),
+                ('general_setting.custom_currency_symbol','Pts'),('general_setting.custom_currency_exchange_rate','9');
             INSERT INTO options VALUES ('SystemName','Demo'),('ServerAddress','https://example.org'),('HomePageContent','<h1>Lab<br>Access</h1><p>Try it</p><script>bad()</script><h3>Help</h3><a href="https://example.org/docs">Docs</a>');
             ALTER TABLE channels ADD COLUMN type int DEFAULT 1;
             UPDATE channels SET type=14,base_url='http://127.0.0.1:1/v1' WHERE id=2;
@@ -52,8 +55,8 @@ public class MigrationTests
                 ('CacheRatio','{"Alpha":0.02}'),('CreateCacheRatio','{"Alpha":1.25}'),('ModelPrice','{"Beta":0.05}');
             CREATE TABLE two_fas(is_enabled boolean,deleted_at timestamp,user_id int);
             CREATE TABLE logs(id int,user_id int,created_at bigint,type int,model_name text,quota int,prompt_tokens int,completion_tokens int,use_time int,is_stream boolean,channel_id int,token_id int,request_id text,other text);
-            INSERT INTO logs VALUES (10,4,5000,2,'Alpha',17,80,40,3,true,1,9,'shared','{"cache_tokens":60,"cache_write_tokens":3,"request_path":"/v1/chat/completions","frt":200}'),
-              (11,4,5000,5,'Alpha',0,0,0,0,false,1,77,'shared','{}');
+            INSERT INTO logs VALUES (10,4,{{recent}},2,'Alpha',17,80,40,3,true,1,9,'shared','{"cache_tokens":60,"cache_write_tokens":3,"request_path":"/v1/chat/completions","frt":200}'),
+              (11,4,{{recent}},5,'Alpha',0,0,0,0,false,1,77,'shared','{}');
             CREATE TABLE top_ups(user_id int,complete_time int,credit_quota bigint,status text);
             INSERT INTO top_ups VALUES (4,4500,20,'success'),(4,4600,80,'pending');
             CREATE TABLE user_subscriptions(status text,user_id int);
@@ -156,6 +159,7 @@ public class MigrationTests
             Assert.Equal(140L, Sql(g.Db, "SELECT balance FROM ledger WHERE user_id=2 ORDER BY id DESC LIMIT 1"));
             Assert.Equal(40L, Sql(g.Db, "SELECT delta FROM ledger WHERE reason='New API top-up'"));
             Assert.Equal(2L, Sql(g.Db, "select sum(calls) from activity"));
+            Assert.Equal(postgres ? "¥" : "Pts", report.Text("currency"));
             Assert.Equal(1, report.Number("keys"));
             Assert.Equal(2, report.Number("accounts"));
             Assert.Equal(2, report.Number("models"));
@@ -172,12 +176,20 @@ public class MigrationTests
                 var session = new Session(g);
                 session.Login(name, "fixture-password");
                 var overview = session.Call("overview");
-                Assert.Equal("$", overview.Text("currency"));
+                Assert.Equal(postgres ? "¥" : "Pts", overview.Text("currency"));
                 var logs = session.Call("workspace/logs").AsArray();
                 if (name == "Owner")
                 {
                     Assert.Empty(overview.Items("keys"));
                     Assert.Empty(logs);
+                    var monitor = session.Call("monitor");
+                    foreach (var dimension in new[] { "users", "models", "channels" })
+                    {
+                        var rank = Assert.Single(monitor.Items(dimension))!;
+                        Assert.Equal(80, rank.Number("input"));
+                        Assert.Equal(60, rank.Number("cached"));
+                        Assert.Equal(34, rank.Number("revenue"));
+                    }
                     Assert.Equal(2, session.Call("workspace/logs?scope=all").AsArray().Count);
                     session.Call("manage/copy-key", Obj(("id", 9)), 403);
                 }
@@ -188,7 +200,7 @@ public class MigrationTests
                     Assert.Null(logs[0]!["channel"]);
                     Assert.Equal(34, overview["keys"]![0]!.Number("spent"));
                     Assert.Equal(1, session.Call("workspace/stats?from=0&group=model")[0]!.Number("errors"));
-                    Assert.Single(session.Call("workspace/logs?before=5000&id=2").AsArray());
+                    Assert.Single(session.Call($"workspace/logs?before={recent}&id=2").AsArray());
                     session.Call("workspace/ledger?scope=all", status: 403);
                     session.Call("workspace/stats?group=user", status: 403);
                 }

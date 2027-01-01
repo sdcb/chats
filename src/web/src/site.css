@@ -354,3 +354,45 @@ aside .brand span {
     ),
     #141432;
 }
+
+.site-currency {
+  display: grid;
+  gap: 8px;
+  border-block: 1px solid var(--border);
+  padding-block: 12px;
+  font-size: 13px;
+}
+.site-currency output {
+  margin-inline-start: auto;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.currency-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(100px, 36%);
+  gap: 10px;
+}
+.currency-fields select,
+.site-form .currency-fields input {
+  width: 100%;
+  height: 34px;
+  padding: 5px 8px;
+}
+.currency-presets {
+  display: flex;
+  gap: 6px;
+}
+.currency-presets button {
+  min-width: 36px;
+  padding: 3px 10px;
+  font-size: 15px;
+}
+.currency-presets button[aria-pressed='true'] {
+  color: var(--brand);
+  border-color: currentColor;
+}
+.site-currency small {
+  color: var(--muted);
+  font-size: 12px;
+}

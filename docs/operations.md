@@ -1,5 +1,7 @@
 # Operating Chats v2
 
+See [native operations](native-operations.md) for billing modes, local CLI commands, retention and native process handover.
+
 ## Start and protect the instance
 
 The default is one active process on local disk at http://127.0.0.1:5000. Configure `data` and `urls` in `chats.json` in the working directory. `CHATS_DATA` and `CHATS_URLS` override JSON. Startup arguments take precedence, for example `chats serve --urls http://127.0.0.1:5050`. Use the same CHATS_DATA when running maintenance commands. An example file follows.
@@ -27,13 +29,15 @@ docker run --rm -p 127.0.0.1:5000:5000 -v chats-data:/data chats:v2
 
 Define policies in Concurrency by global, user, API key, model or channel scope. Start in shadow mode. Enforce rejects immediately with HTTP 429 and `Retry-After: 1`. Off disables the rule. A request must satisfy every enforced policy. Fair mode also limits a user to capacity divided by the distinct active or recently competing users, rounded up. Contenders persist for five seconds. Existing streams continue.
 
-Policies and decisions persist. Active counts and channel health are process-local. Two overlapping deployments do not share counters. Use a single traffic owner and drain the old instance at cutover. A local admission rejection appears in decisions and may have no usage record. The dashboard polls every five seconds, shows recent decisions and audit entries, and aggregates the last 24 hours by user, model or channel. No automatic retention policy is enabled.
+Policies and decisions persist. A same-port takeover inherits active reservations. Independent deployments do not share counts, circuit health or RPM windows. A local admission rejection appears in decisions and may have no usage record. The dashboard polls every five seconds, shows recent decisions and audit entries, and aggregates the last 24 hours by user, model or channel. Usage detail and global hourly aggregates have separate retention policies.
 
 ## Money and reconciliation
 
+Administrators can publish a global symbol and 0–6 maximum decimal places under Site settings → Currency display. The default is $ with up to six decimal places. Changes apply in memory after commit. Other open pages pick them up on their next overview refresh. No exchange rate is applied. To lock either field, set `CHATS_CURRENCY__SYMBOL` or `CHATS_CURRENCY__DECIMALS` before startup, or use nested `currency.symbol` and `currency.decimals` in chats.json. Removing the override restores the saved value on restart.
+
 Amounts and fees are integer micro-units. Rates in storage are micro-units per million tokens. UI prices use the configured currency. One unit equals 1,000,000 micro-units. The symbol and decimal places only change presentation. A binding can replace the extended model rates. Unspecified base input/output rates fall back to the model columns. Cache charges fall back to the input rate. Set expense rates explicitly for cost reporting.
 
-1. Admission precedes a short SQLite write transaction. A paid request holds the maximum of one micro-unit, the per-call fee and the configured hold. Available funds equal stored balance less active and pending holds. Unlimited users bypass this balance check. A hold is an estimate and final settlement may overdraw the account.
+1. Admission precedes an in-memory reservation and a queued SQLite write. A paid request holds the maximum of one micro-unit, the per-call fee and the configured hold. Available funds equal stored balance less active and pending holds. Unlimited users bypass this balance check. A hold is an estimate and final settlement may overdraw the account.
 2. The active request stores pricing and destination. A retry rechecks funds and updates the same reservation. Attempts record upstream status separately. Failed attempts do not receive separate upstream cost estimates.
 3. For Chat and Responses, cached tokens are a subset of total input. For Messages the read and creation counts are added to ordinary input. Bill ordinary input, cache reads, cache writes and output at their respective rates, then add the per-request fee. Customer rounding carries fractional micro-units across calls per user. Token counting is free.
 4. The final transaction writes usage, increments UTC hourly and daily totals, updates the balance and appends any debit once. Normal balance reads use the stored balance. Ordinary failures release the hold. A failed or cancelled request with complete final usage can still incur charges. Ambiguous disconnects, stream errors and missing required usage can leave a pending item. Enable Chat stream usage on the client. Large or opaque responses may exceed the observer limit.

@@ -180,6 +180,6 @@ sealed class HistoryImport(DbConnection source, DbTransaction snapshot, HashSet<
         r.Read();
         long[] expected = [t.Requests, t.Errors, t.Input, t.Output, t.Cost, t.Cached, t.Written, t.Requests, t.Cost, 0, 0];
         for (int i = 0; i < expected.Length; i++) if (Value(r, i) != expected[i]) throw new ImportError("Historical reconciliation failed at check " + (i + 1));
-        Console.Error.WriteLine($"Verified {t.Requests:N0} requests, {t.Input:N0} input, {t.Output:N0} output, {t.Cached:N0} cached, {t.Written:N0} written, {t.Cost / 1000000m} USD.");
+        Console.Error.WriteLine($"Verified {t.Requests:N0} requests, {t.Input:N0} input, {t.Output:N0} output, {t.Cached:N0} cached, {t.Written:N0} written, {t.Cost / 1000000m} billing units.");
     }
 }
