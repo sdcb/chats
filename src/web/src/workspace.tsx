@@ -1,5 +1,5 @@
-import { Fragment, useEffect, useState } from 'react'
-import { Download, ArrowRight, ChevronRight } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { Download, ArrowRight } from 'lucide-react'
 import { money, num, time, elapsed, request, type State, type Translate } from './api'
 import { CopyValue } from './keys'
 import './workspace.css'
@@ -188,14 +188,12 @@ function Statistics({ s, t, path }: { path: string } & Props) {
   )
 }
 function UsageTable({ rows, t, global }: { rows: Usage[]; t: Translate; global: boolean }) {
-  const [open, toggle] = useState<number>()
   const headers = [
     t('时间', 'Time'),
     t('模型', 'Model'),
     ...(global ? [t('用户', 'User'), t('渠道', 'Channel')] : []),
     t('密钥', 'Key'),
     t('输入', 'Input'),
-    t('缓存', 'Cached'),
     t('输出', 'Output'),
     'TTFT',
     'tok/s',
@@ -215,113 +213,41 @@ function UsageTable({ rows, t, global }: { rows: Usage[]; t: Translate; global: 
         </thead>
         <tbody>
           {rows.map((r) => (
-            <Fragment key={r.id}>
-              <tr className="usage-row" onClick={() => toggle(open === r.id ? undefined : r.id)}>
-                <td>
-                  <button className="bare" aria-expanded={open === r.id}>
-                    <ChevronRight />
-                    {time(r.created)}
-                  </button>
-                </td>
-                <td>
-                  <strong>{r.model || '—'}</strong>
-                  <small>
-                    {r.protocol}
-                    {r.stream ? ' · ' + t('流式', 'Stream') : ''}
-                  </small>
-                </td>
-                {global && (
-                  <>
-                    <td>{r.user}</td>
-                    <td>{r.channel}</td>
-                  </>
-                )}
-                <td>{r.key || (r.token ? '#' + r.token : '—')}</td>
-                <td>{num(r.input)}</td>
-                <td>{num(r.cached)}</td>
-                <td>{num(r.output)}</td>
-                <td>{elapsed(r.ttft)}</td>
-                <td>
-                  {r.ttft != null && r.output && r.output > 1
-                    ? speed(r.output - 1, r.duration - r.ttft)
-                    : '—'}
-                </td>
-                <td>{elapsed(r.duration)}</td>
-                <td className="amount">{money(r.cost)}</td>
-                <td>
-                  <span className={'badge ' + (r.status < 400 ? 'healthy' : 'red')}>
-                    {r.source ? (r.status < 400 ? t('成功', 'OK') : t('失败', 'Error')) : r.status}
-                  </span>
-                </td>
-              </tr>
-              {open === r.id && (
-                <tr>
-                  <td colSpan={headers.length}>
-                    <div className="usage-detail">
-                      <div className="row">
-                        <strong>{r.source ? 'New API #' + r.source : r.state}</strong>
-                        <code>{r.reference}</code>
-                        {r.reference && <CopyValue value={r.reference} t={t} />}
-                      </div>
-                      <p>
-                        {t('缓存读取 / 写入', 'Cache read / write')} {num(r.cached)} / {num(r.written)} ·{' '}
-                        {t('估算节省', 'Estimated savings')} {r.saved == null ? '—' : money(r.saved)}
-                      </p>
-                      {r.price && (
-                        <p>
-                          {t(
-                            '未缓存输入、输出、缓存读写每百万价格',
-                            'Per million uncached input, output, cache read and write',
-                          )}{' '}
-                          {[r.price.input, r.price.output, r.price.read, r.price.write]
-                            .map(money)
-                            .join(' / ')}{' '}
-                          + {money(r.price.fee)} {t('每次', 'per call')}
-                        </p>
-                      )}
-                      {r.price &&
-                        r.input != null &&
-                        r.output != null &&
-                        r.state === 'settled' &&
-                        r.protocol !== 'count' && (
-                          <p>
-                            {t('按费率估算', 'Rate estimate')} ({num(r.input - r.cached - r.written)} ×{' '}
-                            {money(r.price.input)} + {num(r.cached)} × {money(r.price.read)} +{' '}
-                            {num(r.written)} × {money(r.price.write)} + {num(r.output)} ×{' '}
-                            {money(r.price.output)}) / 1,000,000 + {money(r.price.fee)}
-                            {' · '}
-                            {t('实际入账（含尾差或人工调整）', 'Settled with rounding or adjustments')}{' '}
-                            {money(r.cost)}
-                          </p>
-                        )}
-                      {r.source && (
-                        <p>
-                          {t(
-                            '采用原始结算金额。耗时精度为秒，原始 HTTP 状态和错误详情不可用。',
-                            'Original charges. Whole-second timing. Original HTTP status and error details unavailable.',
-                          )}
-                        </p>
-                      )}
-                      {r.status >= 400 && !r.source && (
-                        <p>
-                          {t('请求失败', 'Request failed')} · HTTP {r.status}
-                        </p>
-                      )}
-                      {global && r.queue != null && (
-                        <p>
-                          {t('排队', 'Queued')} {elapsed(r.queue)} · {t('重试', 'Retries')} {r.retries}{' '}
-                          {r.reference && (
-                            <a href={'/diagnostics?request-id=' + encodeURIComponent(r.reference)}>
-                              {t('查看调度与上游尝试', 'View scheduling and upstream attempts')}
-                            </a>
-                          )}
-                        </p>
-                      )}
-                    </div>
-                  </td>
-                </tr>
+            <tr className="usage-row" key={r.id}>
+              <td>{time(r.created)}</td>
+              <td>
+                <strong>{r.model || '—'}</strong>
+                <small>
+                  {r.protocol}
+                  {r.stream ? ' · ' + t('流式', 'Stream') : ''}
+                </small>
+              </td>
+              {global && (
+                <>
+                  <td>{r.user}</td>
+                  <td>{r.channel}</td>
+                </>
               )}
-            </Fragment>
+              <td>{r.key || (r.token ? '#' + r.token : '—')}</td>
+              <td>
+                {num(r.input)}
+                <small>
+                  {t('缓存', 'Cached')} {num(r.cached)}
+                </small>
+              </td>
+              <td>{num(r.output)}</td>
+              <td>{elapsed(r.ttft)}</td>
+              <td>
+                {r.ttft != null && r.output && r.output > 1 ? speed(r.output - 1, r.duration - r.ttft) : '—'}
+              </td>
+              <td>{elapsed(r.duration)}</td>
+              <td className="amount">{money(r.cost)}</td>
+              <td>
+                <span className={'badge ' + (r.status < 400 ? 'healthy' : 'red')}>
+                  {r.source ? (r.status < 400 ? t('成功', 'OK') : t('失败', 'Error')) : r.status}
+                </span>
+              </td>
+            </tr>
           ))}
         </tbody>
       </table>

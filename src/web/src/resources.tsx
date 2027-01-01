@@ -72,20 +72,15 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
                   {c.protocols
                     .split(',')
                     .filter((v) => !v.includes('-'))
-                    .join(' · ')}{' '}
-                  {c.maintenance && <span className="badge">{t('维护', 'Maintenance')}</span>}
+                    .join(' · ')}
                 </p>
               </td>
               <td>{c.hasSecret ? '••••••••' : '—'}</td>
-              <td>{badge(c.enabled)}</td>
               <td>
-                <div className="row">
-                  {editBtn(c)}
-                  <button onClick={() => edit({ resource: 'channels', item: c, tab: 1 })}>
-                    {t('协议能力', 'Capabilities')}
-                  </button>
-                </div>
+                {(!c.maintenance || !c.enabled) && badge(c.enabled)}
+                {c.maintenance && <span className="badge maintenance">{t('维护', 'Maintenance')}</span>}
               </td>
+              <td>{editBtn(c)}</td>
             </tr>
           )),
           t('新建渠道以连接上游服务。', 'Add your first upstream channel.'),

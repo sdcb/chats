@@ -45,21 +45,6 @@ nav small {
   max-width: 170px;
   min-width: 90px;
 }
-.personal .usage-row {
-  cursor: pointer;
-}
-.personal .usage-row button {
-  padding: 0;
-  font-size: inherit;
-}
-.personal .usage-row [aria-expanded='true'] svg {
-  transform: rotate(90deg);
-}
-.usage-detail {
-  padding: 8px;
-  white-space: normal;
-  line-height: 1.7;
-}
 .rankings {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

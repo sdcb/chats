@@ -1457,6 +1457,13 @@ progress {
 .badge.healthy {
   background: color-mix(in srgb, var(--ok) 11%, var(--surface));
 }
+.badge.maintenance {
+  color: var(--warn-ink);
+  background: color-mix(in srgb, #f5b400 16%, var(--surface));
+}
+.badge + .badge.maintenance {
+  margin-inline-start: 5px;
+}
 .no {
   color: var(--red);
 }
@@ -1487,18 +1494,6 @@ progress {
   border-radius: 100%;
   background: currentColor;
   margin-right: 5px;
-}
-#appearance {
-  position: fixed;
-  inset: 54px 14px auto auto;
-  margin: 0;
-  width: min(306px, 94vw);
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--border);
-  box-shadow: 0 8px 32px #08091f30;
-  border-radius: 10px;
-  padding: 18px;
 }
 .palette .row {
   justify-content: space-between;
