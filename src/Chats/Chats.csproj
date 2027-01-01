@@ -8,6 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <AssemblyName>chats</AssemblyName>
     <RootNamespace>Chats</RootNamespace>
+    <DefineConstants Condition="$([MSBuild]::IsOSPlatform('Windows'))">$(DefineConstants);WINDOWS_SERVICE</DefineConstants>
     <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
     <BuildFrontend Condition="'$(BuildFrontend)'=='' and '$(_IsPublishing)'=='true'">true</BuildFrontend>
     <EmbedFrontend Condition="'$(EmbedFrontend)'==''">true</EmbedFrontend>
@@ -17,6 +18,8 @@
     <PackageReference Include="ZstdSharp.Port" Version="0.8.8" />
     <PackageReference Include="BCrypt.Net-Next" Version="4.2.0" />
     <PackageReference Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
+    <ProjectReference Include="../Chats.Transport/Chats.Transport.csproj" />
     <EmbeddedResource Include="Migrations/*.sql" />
   </ItemGroup>
   <Target Name="PrepareFrontend" BeforeTargets="PrepareForBuild">

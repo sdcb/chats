@@ -2,6 +2,7 @@ FROM mcr.microsoft.com/dotnet/sdk:10.0.404-noble AS build
 RUN apt-get update && apt-get install -y --no-install-recommends clang zlib1g-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /repo
 COPY global.json .
+COPY src/Chats.Transport/Chats.Transport.csproj src/Chats.Transport/
 COPY src/Chats/Runtime.props src/Chats/Chats.csproj src/Chats/
 RUN dotnet restore src/Chats -r linux-x64 -s https://api.nuget.org/v3/index.json
 
@@ -15,6 +16,7 @@ COPY src/web .
 RUN npm run build
 
 FROM build AS publish
+COPY src/Chats.Transport src/Chats.Transport
 COPY src/Chats src/Chats
 COPY --from=web /web/dist src/web/dist
 RUN dotnet publish src/Chats -c Release -r linux-x64 --no-restore -p:BuildFrontend=false -p:EmbedFrontend=true -o /out

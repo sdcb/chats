@@ -27,7 +27,7 @@ sealed partial class Journal : IAsyncDisposable
     readonly Channel<LogRow> buffer;
     readonly ILogger logger;
     readonly string file;
-    readonly int days, maxMiB;
+    readonly int days, errorDays, debugDays, maxMiB;
     readonly bool detailed, structured;
     readonly Task worker;
     long dropped, failures;
@@ -41,7 +41,9 @@ sealed partial class Journal : IAsyncDisposable
         file = FileName(path);
         int Option(string key, int fallback, int min, int max) => config[key] == null ? fallback :
             int.TryParse(config[key], out var value) && value >= min && value <= max ? value : throw new ArgumentException("Invalid " + key);
-        days = Option("logRetentionDays", 14, 1, 3650);
+        days = Option("logRetentionDays", 7, 1, 3650);
+        errorDays = Option("errorRetentionDays", 30, 1, 3650);
+        debugDays = Option("debugRetentionDays", 3, 1, 3650);
         maxMiB = Option("logMaxMiB", 2048, 1, 1048576);
         structured = string.Equals(config["log_format"] ?? config["logFormat"], "json", StringComparison.OrdinalIgnoreCase);
         detailed = bool.TryParse(config["logDetailed"], out var verbose) && verbose;
@@ -128,8 +130,10 @@ sealed partial class Journal : IAsyncDisposable
         var cutoff = DateTimeOffset.UtcNow.AddDays(-days).ToUnixTimeMilliseconds();
         long pages = (long)maxMiB * 1048576 / Scalar(db, "PRAGMA page_size");
         using var cmd = db.CreateCommand();
-        cmd.CommandText = "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE created<$before LIMIT 4096)";
+        cmd.CommandText = "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE created<CASE WHEN status>=500 THEN $error WHEN kind='debug' THEN $debug ELSE $before END LIMIT 4096)";
         cmd.Parameters.AddWithValue("$before", cutoff);
+        cmd.Parameters.AddWithValue("$error", DateTimeOffset.UtcNow.AddDays(-errorDays).ToUnixTimeMilliseconds());
+        cmd.Parameters.AddWithValue("$debug", DateTimeOffset.UtcNow.AddDays(-debugDays).ToUnixTimeMilliseconds());
         bool more = true;
         for (int i = 0; i < 8 && more; i++) more = cmd.ExecuteNonQuery() == 4096;
         if (Scalar(db, "PRAGMA page_count") > pages)

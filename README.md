@@ -12,6 +12,8 @@ The public homepage at / shows your brand, API base URL and Markdown guide. Sign
 
 One channel can serve HTTP, SSE and Responses WebSockets. Discover models and [probe capabilities](docs/architecture.md#protocols-and-capabilities) before saving a channel. Watch individual checks finish, stop a batch or retry one operation. [Run the New API wizard](docs/new-api.md) with `chats migrate` or start with an empty directory.
 
+**Alpha 5 development.** [Native operations](docs/native-operations.md) covers same-port takeover on Windows and Linux, service registration, memory-backed admission, batched accounting, retention and local operator commands.
+
 **Personal workspace (v2 branch).** Overview, usage logs, statistics and ledger open on your own data. Administrators can explicitly select all users. The model catalog shows effective protocol capabilities, available price variants and client examples. Back up your data and the [workspace encryption key](docs/operations.md#storage-backup-and-rollback) before changing builds. The alpha.3 release predates these changes.
 
 ## First run

@@ -1,7 +1,7 @@
 using System.Text.Json;
 namespace Chats;
 
-// All rates are micro-USD per million tokens, except the flat per-call fee.
+// All rates are micro-units per million tokens, except the flat per-call fee.
 record Rates(long? Input = null, long? Output = null, long? Read = null, long? Write = null, long Fee = 0,
     long ExpenseInput = 0, long ExpenseOutput = 0, long ExpenseRead = 0, long ExpenseWrite = 0, long ExpenseFee = 0, long? Hold = null)
 {

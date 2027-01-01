@@ -55,11 +55,12 @@ static class ResponsesSocket
             idle.CancelAfter(2000);
             await downstream.SendAsync(bytes, WebSocketMessageType.Text, true, idle.Token);
         }
+        Task<byte[]> incoming = Receive(downstream, life.Token);
         try
         {
-            Task<byte[]> incoming = Receive(downstream, life.Token);
             while (!life.IsCancellationRequested)
             {
+                if (await Task.WhenAny(incoming, Engine.Live.DrainSignal.Task).WaitAsync(TimeSpan.FromMinutes(15), life.Token) != incoming || Engine.Live.Draining) break;
                 byte[] data = await incoming.WaitAsync(TimeSpan.FromMinutes(15), life.Token);
                 if (data.Length == 0) break;
                 using var doc = JsonDocument.Parse(data);
@@ -71,11 +72,11 @@ static class ResponsesSocket
                 { await Error(400); break; }
                 string name = Turn.Model(nested ? response : obj);
                 Identity? who;
-                using (var db = new Store(path)) who = db.Authenticate(key);
+                who = Engine.Live.Data.Authenticate(key);
                 if (who == null) { await Error(401); break; }
                 var meter = new Meter { Protocol = "ws", Request = Guid.NewGuid().ToString("N"), Stream = true };
                 ctx.Items["turn"] = true;
-                using var turn = new Turn(path, who, name, meter);
+                await using var turn = new Turn(who, name, meter);
                 var routes = Capabilities.NeedsCompaction(nested ? response : obj) ? turn.Routes("ws", "compact-v2") : turn.Routes("ws");
                 var route = routes.FirstOrDefault(r => pinned == null || (name == model && pinned.ChannelId == r.ChannelId &&
                     pinned.BaseUrl == r.BaseUrl && pinned.Upstream == r.Upstream && pinned.Secret == r.Secret));
@@ -133,7 +134,7 @@ static class ResponsesSocket
                         {
                             turn.Attempt(kind switch { "response.failed" or "error" => 502, "response.cancelled" or "response.canceled" => 499, _ => 200 });
                             if (turn.Status == 499) meter.Uncertain = true;
-                            turn.Dispose();
+                            await turn.DisposeAsync();
                         }
                         await downstream.SendAsync(frame, WebSocketMessageType.Text, true, ct);
                         if (done) break;
@@ -155,7 +156,7 @@ static class ResponsesSocket
         }
         finally
         {
-            life.Cancel();
+
             if (upstream?.State == WebSocketState.Open)
             {
                 using var finish = new CancellationTokenSource(1000);
@@ -165,8 +166,20 @@ static class ResponsesSocket
             upstream?.Dispose();
             using var close = new CancellationTokenSource(1500);
             if (downstream.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                try { await downstream.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", close.Token); }
-                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException) { }
+                try
+                {
+                    await downstream.CloseOutputAsync(Engine.Live.Draining ? (WebSocketCloseStatus)1012 : WebSocketCloseStatus.NormalClosure, "", close.Token);
+                    // Cancelling an outstanding receive aborts the socket. Give the peer a
+                    // chance to acknowledge the close frame before disposing the transport.
+                    if (downstream.State == WebSocketState.CloseSent)
+                    {
+                        await incoming.WaitAsync(close.Token);
+                        while (downstream.State == WebSocketState.CloseSent)
+                            await Receive(downstream, close.Token);
+                    }
+                }
+                catch (Exception ex) when (ex is WebSocketException or OperationCanceledException or IOException or InvalidDataException) { }
+            life.Cancel();
         }
     }
 }

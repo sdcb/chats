@@ -19,7 +19,7 @@ static class Proxy
         string name = Turn.Model(root);
         meter.Stream = root.TryGetProperty("stream", out var flag) && flag.ValueKind == JsonValueKind.True;
         ctx.Items["turn"] = true;
-        using var turn = new Turn(path, caller, name, meter);
+        await using var turn = new Turn(caller, name, meter);
         var routes = turn.Routes(Capabilities.Required(meter.Protocol, root));
         if (routes.Length == 0) { await WebError.Send(ctx, turn.Status == 503 ? 503 : 404, "No enabled route for this model and protocol."); return; }
         var watch = turn.Watch;
@@ -44,7 +44,9 @@ static class Proxy
                 try
                 {
                     idle.CancelAfter(TimeSpan.FromSeconds(route.Timeout));
+                    var start=Stopwatch.GetTimestamp();
                     response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+                    Perf.Mark("upstreamHeaders",start);
                 }
                 catch (HttpRequestException ex) when (retry && ex.HttpRequestError is HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError
                     && ex.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionRefused or System.Net.Sockets.SocketError.HostNotFound })

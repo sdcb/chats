@@ -44,3 +44,27 @@ To run every case with the prerequisites installed use `dotnet test --project te
 | container job | Linux x64 image startup, health, embedded UI and doctor |
 
 The v2 workflow builds and tests both asset modes on Windows x64, Linux x64/arm64 and macOS arm64. Chromium runs on Linux x64. The publish log records executable, ZIP and web asset bytes. Smoke prints elapsed time from process launch to listener and health. Runner timing is diagnostic only. These bounded fixtures do not establish sustained production capacity, upstream compatibility, or financial correctness against real invoices.
+
+## Native process, accounting and load tests
+
+The EngineTests suite uses temporary data and real child processes. It checks three billing modes, permission boundaries, retention, rejected replacements, close code 1012, interrupted reservations, writer recovery, exactly-once manual resolution and recovery of a completion after the successor exits.
+
+Run the following from the repository root with a published native executable. On Linux replace the example path with artifacts/linux-x64/chats. These tests use synthetic accounts and local mock traffic.
+
+~~~sh
+dotnet eng/Takeover.cs artifacts/win-x64/chats.exe 100
+dotnet eng/Throughput.cs artifacts/win-x64/chats.exe balanced 1200
+dotnet eng/Throughput.cs artifacts/win-x64/chats.exe durable 1200
+dotnet eng/Throughput.cs artifacts/win-x64/chats.exe async 1200
+dotnet eng/Throughput.cs artifacts/win-x64/chats.exe balanced 50000
+dotnet eng/Throughput.cs artifacts/win-x64/chats.exe async 50000
+dotnet eng/Scale.cs artifacts/win-x64/chats.exe 1000000
+~~~
+
+Takeover checks the PID and balance each round. A paused SSE response spans the cutover. A new generation runs on the successor and an idle WebSocket checks the 1012 handshake. Concurrent live probes open fresh TCP connections without retries. This does not cover every possible race on existing keep-alive connections.
+
+Short throughput runs use 1, 8, 32, 128 and 512 workers. Compare inclDrainRps for accounting throughput. HTTP completion alone can overstate async performance. With at least 50,000 samples balanced and durable use 32 workers. The async variant instead blocks SQLite writes during 5,000 attempts, checks overload responses, releases the lock and verifies charges. Scale creates three keys and ten usage rows per account. Allow several GiB of disk and memory for the largest run.
+
+### Local Alpha 5 observations
+
+A Windows x64 NativeAOT development run completed 100 transfers with 200 charged generations, 100 restart handshakes and 6,343 successful live probes. A separate Linux x64 container run checked readiness after each of 100 transfers. The Windows balanced long run reached 1,531 settled requests/s including drain with 32 workers, a 0.77 ms mean to response headers and no foreground Store commands on the marked API-key path. The overload run admitted 4,011 and refused 989, then reconciled all admitted requests. The million-account fixture reported 1,002,937,472 managed bytes after loading three million keys and ten million usage rows. These observations use different development builds and synthetic upstreams. They are local measurements, not service guarantees.

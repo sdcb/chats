@@ -25,10 +25,33 @@ sealed partial class Store : IDisposable
         timeout.ExecuteNonQuery();
     }
 
-    public void Dispose() => db.Dispose();
+    // Only the dedicated batch writer reuses commands. The set of statements is fixed.
+    readonly Dictionary<string, SqliteCommand> prepared = [];
+    public void Dispose()
+    {
+        foreach (var cmd in prepared.Values) cmd.Dispose();
+        db.Dispose();
+    }
+
+    SqliteCommand BatchCommand(string sql, object?[] values)
+    {
+        if (!prepared.TryGetValue(sql, out var cmd))
+        {
+            cmd = Command(sql, values);
+            cmd.Prepare();
+            prepared.Add(sql, cmd);
+        }
+        else
+        {
+            cmd.Transaction = transaction;
+            for (int i = 0; i < values.Length; i++) cmd.Parameters[i].Value = values[i] ?? DBNull.Value;
+        }
+        return cmd;
+    }
 
     SqliteCommand Command(string sql, params object?[] values)
     {
+        if (Perf.Inference.Value) Interlocked.Increment(ref Perf.Commands);
         var cmd = db.CreateCommand();
         cmd.CommandText = sql;
         cmd.Transaction = transaction;
@@ -39,6 +62,7 @@ sealed partial class Store : IDisposable
 
     int Run(string sql, params object?[] values)
     {
+        if (batching) return BatchCommand(sql, values).ExecuteNonQuery();
         using var cmd = Command(sql, values);
         if (transaction != null) return cmd.ExecuteNonQuery();
         writer.Wait();
@@ -48,6 +72,7 @@ sealed partial class Store : IDisposable
 
     long Number(string sql, params object?[] values)
     {
+        if (batching) return (long)(BatchCommand(sql, values).ExecuteScalar() ?? 0L);
         using var cmd = Command(sql, values);
         return (long)(cmd.ExecuteScalar() ?? 0L);
     }
@@ -63,6 +88,7 @@ sealed partial class Store : IDisposable
 
     T Atomic<T>(Func<T> operation)
     {
+        if (transaction != null) return operation();
         writer.Wait();
         try { return Transact(operation); }
         finally { writer.Release(); }

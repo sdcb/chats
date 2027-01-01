@@ -8,6 +8,14 @@ The first owner can use a setup secret until they set a password. Passwords use 
 
 Client keys are random 192-bit secrets authenticated by digest. A separate AES-256-GCM copy of each new or imported key binds the owner and digest as associated data. Only the owner can manage or retrieve a key, including on administrator accounts. Deleted rows retain accounting links and lose the encrypted copy. Existing digest-only keys continue to work but cannot be recovered. They authorize inference only. Enabled users see their own keys, history and receipts. Administrators manage trusted destinations and prices. Management responses omit upstream credentials. The server keeps upstream secrets in retrievable form in the gateway database.
 
+## Inference state
+
+One billing owner holds a file lease per data directory. A snapshot indexes enabled key digests, grants, routes and policies. Mutable user wallets serialize reservation and charge changes for each user. API-key inference reads this state without foreground gateway SQL. Cookie sessions, management and model listings still use SQLite. The SQL counter measures Store commands in the marked API-key request context. Background accounting and diagnostics are excluded.
+
+The ordered writer reuses prepared statements, combines wallet and budget updates, and keeps individual usage rows and ledger entries. Configuration changes pause admission, flush the queue and replace the snapshot. Size memory for both snapshots during a reload. Every active credential is indexed. The managed heap metric includes other allocations and uncollected objects.
+
+Native takeover uses the Kestrel connection listener interface. Windows duplicates the listening socket for the connecting pipe process. Linux transfers the descriptor with SCM_RIGHTS. Established connections stay on the original Kestrel server. See [operator guidance](native-operations.md) for limits and recovery.
+
 ## Request path
 
 | Resource | Behavior |

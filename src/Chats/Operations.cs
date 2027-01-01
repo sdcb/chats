@@ -31,6 +31,13 @@ static class Operations
                 case ["-h"] or ["--help"]:
                     Console.WriteLine("""
                         chats [serve] [--urls http://127.0.0.1:5000] [--log-format text|json]
+                        chats serve [--port 5000] [--take-over]
+                        chats service install | start | stop | status | uninstall
+                        chats prune [--apply] [--usage DAYS] [--hourly DAYS]
+                        chats status | reload | cache stats | billing flush
+                        chats users list | users balance NAME | users credit NAME MICRO_UNITS
+                        chats keys list --user NAME | channels list | channels enable ID | channels disable ID
+                        chats sql [--json] "SELECT ..."
                         chats doctor
                         chats migrate --help
                         chats db migrate | rebuild-stats
@@ -44,7 +51,7 @@ static class Operations
                         chats logs stats | latency | concurrency [--group-by user|model|channel|status|kind]
                         chats logs top users|errors | export --format jsonl
                         chats db snapshot <backup-root>
-                        chats billing reconcile | pending | settle <request> <microUSD>
+                        chats billing reconcile | pending | settle <request> <micro-units>
                         Use CHATS_DATA to choose the data directory (default ./data).
                         """);
                     break;

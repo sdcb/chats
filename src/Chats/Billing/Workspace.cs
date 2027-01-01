@@ -37,6 +37,7 @@ sealed class WorkspaceQuery
 {
     public readonly bool Global;
     public readonly string Where, Group;
+    public readonly string? DateFormat;
     public readonly object?[] Args;
     public WorkspaceQuery(Identity caller, IQueryCollection q, string view)
     {
@@ -69,16 +70,16 @@ sealed class WorkspaceQuery
         }
         Group = stats ? Get("group") switch
         {
-            "hour" => "strftime('%Y-%m-%d %H:00',l.bucket,'unixepoch','localtime')",
-            "month" => "strftime('%Y-%m',l.bucket,'unixepoch','localtime')",
             "model" => "l.model",
             "key" when Global => "CASE WHEN l.token=0 THEN '—' ELSE '#'||l.token END",
             "key" => "CASE WHEN l.token=0 THEN '—' ELSE coalesce(k.name,'')||' #'||l.token END",
             "user" when Global => "u.name",
             "channel" when Global => "l.channel",
             "user" or "channel" => throw new UnauthorizedAccessException(),
-            _ => "strftime('%Y-%m-%d',l.bucket,'unixepoch','localtime')"
+            _ => "local_bucket(l.bucket)"
         } : "";
+        if (Group == "local_bucket(l.bucket)")
+            DateFormat = Get("group") switch { "hour" => "yyyy-MM-dd HH:00", "month" => "yyyy-MM", _ => "yyyy-MM-dd" };
         Where = conditions.Count == 0 ? "1" : string.Join(" AND ", conditions);
         Args = args.ToArray();
     }
@@ -88,6 +89,8 @@ sealed partial class Store
 {
     public void RebuildStats() => Atomic(() =>
     {
+        if(Number("SELECT count(*) FROM preferences WHERE name='pruned'")!=0)
+            throw new InvalidDataException("Full stats rebuild needs an unpruned backup.");
         Run("""
             DELETE FROM activity;
             INSERT INTO activity SELECT * FROM activity_totals;
@@ -122,10 +125,17 @@ sealed partial class Store
         WHERE {q.Where} ORDER BY l.created DESC,l.id DESC LIMIT 51
         """, r => new Bill(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3), r.GetInt64(4), r.GetString(5), Optional(r, 6), Str(r, 7)), q.Args);
 
-    public Summary[] Summaries(WorkspaceQuery q) => Read($"""
+    public Summary[] Summaries(WorkspaceQuery q)
+    {
+        // Windows system SQLite can return NULL for the localtime modifier.
+        if (q.DateFormat is string format)
+            db.CreateFunction<long, string>("local_bucket", seconds =>
+                DateTimeOffset.FromUnixTimeSeconds(seconds).LocalDateTime.ToString(format, System.Globalization.CultureInfo.InvariantCulture));
+        return Read($"""
         SELECT {q.Group},sum(calls),sum(errors),sum(input),sum(output),sum(hits),sum(writes),sum(cost),sum(saved),sum(known),
         sum(latency),sum(samples),sum(decode_ms),sum(generated) FROM activity l JOIN users u ON u.id=l.owner
         LEFT JOIN api_keys k ON k.id=l.token AND k.user_id=l.owner WHERE {q.Where} GROUP BY 1 ORDER BY 1
         """, r => new Summary(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6),
         r.GetInt64(7), r.GetInt64(8), r.GetInt64(9), r.GetInt64(10), r.GetInt64(11), r.GetInt64(12), r.GetInt64(13)), q.Args);
+    }
 }

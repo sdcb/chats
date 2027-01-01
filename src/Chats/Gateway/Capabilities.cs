@@ -77,7 +77,7 @@ static class Capabilities
                     foreach (string check in Names.Where(n => n != "background"))
                         observations.Add(await Diagnostics.Check(target with { Model = model }, check, http, ctx.RequestAborted));
                 }
-                db.ApplyCapabilities(input, model, observations, actor.UserId);
+                Engine.Live.Modify(()=>db.ApplyCapabilities(input, model, observations, actor.UserId));
             }
             else if (input.Action != "read") throw new ArgumentException("Invalid action.");
             await ctx.Response.WriteAsJsonAsync(db.CapabilitySnapshot(input.Channel, model, models), Wire.Default.CapabilityReport);

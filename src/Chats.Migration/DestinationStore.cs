@@ -45,7 +45,7 @@ static class DestinationStore
     {
         if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint)) return false;
         if (entry is DirectoryInfo) return entry.Name == "snapshots";
-        if (entry.Name is "admin.key" or "workspace.key" or ".chats.lock") return true;
+        if (entry.Name is "admin.key" or "workspace.key" or ".chats.lock" or ".control" or ".billing.lock" or ".takeover.lock") return true;
         string name = entry.Name;
         if (name.EndsWith("-shm") || name.EndsWith("-wal")) name = name[..^4];
         return name is "gateway.db" or "logs.db" or "chats.db" or "playground.db";

@@ -1,5 +1,5 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { request, manage, money, time, elapsed, type State, type Translate } from './api'
+import { request, manage, money, num, time, elapsed, type State, type Translate } from './api'
 
 type Policy = { scope: string; target: number; capacity: number; fair: boolean; mode: string }
 type Rank = {
@@ -14,6 +14,11 @@ type Rank = {
   latency: number
 }
 import { Operations, type Live } from './operations'
+type Perf = {
+  mode: string; queue: number; oldestMs: number; writes: number; commits: number; healthy: boolean
+  inferenceSql: number; managedBytes: number; users: number; keys: number; models: number; diskFree: number; walBytes: number
+  stages: Record<string, { count: number; avgMs: number; p50Ms: number; p95Ms: number; p99Ms: number }>
+}
 type Report = Live & {
   active: {
     request: string
@@ -56,6 +61,7 @@ export function Monitor({
   t: Translate
   inspect: (c: State['channels'][number]) => void
 }) {
+  const [perf, performance] = useState<Perf>()
   const [view, switchView] = useState(Number(sessionStorage.monitorTab) || 0)
   const [report, set] = useState<Report>(),
     [error, fail] = useState(''),
@@ -116,7 +122,8 @@ export function Monitor({
   }
   async function load() {
     try {
-      set(await (await request('monitor')).json())
+      if (view === 6) performance(await (await request('performance')).json())
+      else set(await (await request('monitor')).json())
     } catch (e) {
       fail((e as Error).message)
     }
@@ -125,7 +132,7 @@ export function Monitor({
     void load()
     const timer = setInterval(() => void load(), 5000)
     return () => clearInterval(timer)
-  }, [])
+  }, [view])
   function table(title: string, labels: string[], rows: ReactNode[][]) {
     return (
       <section className="panel">
@@ -171,6 +178,7 @@ export function Monitor({
           t('渠道健康', 'Health'),
           t('对账', 'Settlement'),
           t('操作审计', 'Audit'),
+          t('网关性能', 'Performance'),
         ].map((title, i) => (
           <button
             key={i}
@@ -185,6 +193,20 @@ export function Monitor({
         ))}
       </div>
       {error && <p className="error">{error}</p>}
+      {view === 6 && perf && <>
+        {!perf.healthy && <p className="error">{t('计费异常，已暂停新请求', 'Billing unavailable. Admission paused.')}</p>}
+        {table(t('推理阶段 · 最近 4096 个样本 (ms)', 'Inference · last 4,096 samples (ms)'),
+          [t('阶段','Stage'), t('累计','Total'), t('平均','Mean'),'P50','P95','P99'],
+          Object.entries(perf.stages).map(([id, m]) => [
+            ({auth:t('身份验证','Authentication'),routing:t('路由','Routing'),admission:t('并发准入（含排队）','Admission incl. queue'),
+              reservation:t('额度预留','Reservation'),upstreamHeaders:t('等待上游响应头','Upstream headers'),
+              settlement:t('结算','Settlement'),commit:t('批事务提交','Batch commit')} as Record<string,string>)[id] || id,
+            num(m.count), ...[m.avgMs,m.p50Ms,m.p95Ms,m.p99Ms].map(v=>v.toFixed(3))]))}
+        {table(t('计费写入','Billing writer'),[t('模式','Mode'),t('队列','Queue'),t('最老等待','Oldest'),t('写入项','Items'),t('提交','Commits'),t('推理线程 SQL','Inference SQL')],
+          [[perf.mode,perf.queue,perf.oldestMs+' ms',num(perf.writes),num(perf.commits),num(perf.inferenceSql)]])}
+        {table(t('内存与磁盘','Memory and disk'),[t('用户','Users'),t('密钥','Keys'),t('模型','Models'),t('托管堆','Managed heap'),'WAL',t('磁盘可用','Free disk')],
+          [[perf.users,perf.keys,perf.models,...[perf.managedBytes,perf.walBytes,perf.diskFree].map(v=>(v/1048576).toFixed(1)+' MiB')]])}
+      </>}
       {report && (
         <Operations
           inspect={inspect}
@@ -370,10 +392,10 @@ export function Monitor({
               ],
               report[tab].map((r) => [
                 r.label,
-                r.requests,
-                r.errors,
-                r.input + ' / ' + r.output,
-                r.input ? ((100 * r.cached) / r.input).toFixed(1) + '%' : '—',
+                num(r.requests),
+                num(r.errors),
+                num(r.input) + ' / ' + num(r.output),
+                r.input ? ((100 * r.cached) / r.input).toFixed(2) + '%' : '—',
                 money(r.revenue),
                 money(r.expense),
                 elapsed(r.latency),

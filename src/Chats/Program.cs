@@ -1,4 +1,5 @@
 using Chats;
+using Chats.Transport;
 using SQLitePCL;
 using Microsoft.Data.Sqlite;
 using System.Net.Sockets;
@@ -13,7 +14,10 @@ if (args is ["migrate", ..])
     Environment.ExitCode = await MigrationLauncher.Run(args[1..]);
     return;
 }
+if (args is ["serve", "--service-root", var working, ..]) Directory.SetCurrentDirectory(working);
 SqliteRuntime.Initialize();
+bool takeover = args.Contains("--take-over");
+args = args.Where(x => x != "--take-over").ToArray();
 var config = new ConfigurationBuilder().AddJsonFile(Path.GetFullPath("chats.json"), optional: true)
     .AddEnvironmentVariables("CHATS_")
     .AddCommandLine(args, new Dictionary<string, string> { ["--log-format"] = "log_format" }).Build();
@@ -22,6 +26,34 @@ string path = Path.Combine(folder, "gateway.db");
 if (args is ["serve", ..]) args = args[1..];
 else if (args.Length > 0 && args[0].Split('=')[0] is not ("--urls" or "--log-format" or "--data"))
 {
+    args = args.Where((a, i) => a != "--data" && !a.StartsWith("--data=") && (i == 0 || args[i - 1] != "--data")).ToArray();
+    if (args is ["status" or "cache" or "reload" or "billing", ..]) args = args.Where(a => a != "--json").ToArray();
+    if (args is ["service", ..])
+    {
+        Environment.ExitCode = Services.Manage(args, folder);
+        return;
+    }
+    if (args is ["sql", ..] || Control.Handles(args))
+    {
+        try
+        {
+            if (args is ["sql", ..])
+            {
+                var sql = args.Skip(1).Where(a => a != "--json").Single().Trim().TrimEnd(';');
+                if (!sql.StartsWith("SELECT ", StringComparison.OrdinalIgnoreCase) || sql.Contains(';') || sql.Contains((char)0))
+                    throw new ArgumentException("Only one read-only SELECT is supported.");
+                using var read = new Store(path, readOnly: true);
+                Console.WriteLine(read.Rows(sql));
+            }
+            else
+            {
+                await using var remote = new Control(folder);
+                Console.WriteLine(await remote.Invoke(args.Where(a => a != "--json").ToArray(), path));
+            }
+        }
+        catch (Exception e) { Console.Error.WriteLine("Operation failed: " + e.Message); Environment.ExitCode = 1; }
+        return;
+    }
     Operations.Run(args, path);
     return;
 }
@@ -36,7 +68,18 @@ RuntimeOptions.Configure(config);
 Operations.EnsureFolder(folder);
 // Keep a shared lease while serving so offline migration can detect running Unix instances too.
 using var instanceLease = File.Open(Path.Combine(folder, ".chats.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.ReadWrite);
+await using var control = new Control(folder);
+if (!control.BeginTransition() || (!takeover && !control.Acquire()))
+{
+    Console.Error.WriteLine("This data directory is already active. Use chats serve --take-over to replace the instance.");
+    Environment.ExitCode = 1; return;
+}
+if (takeover && !File.Exists(path)) { Console.Error.WriteLine("No instance to take over."); Environment.ExitCode = 1; return; }
 var builder = WebApplication.CreateSlimBuilder(args);
+builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromMinutes(35));
+#if WINDOWS_SERVICE
+builder.Services.AddWindowsService(o => o.ServiceName = "Chats");
+#endif
 builder.Logging.ClearProviders();
 builder.Services.Configure<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions>(o => o.QueueFullMode = Microsoft.Extensions.Logging.Console.ConsoleLoggerQueueFullMode.DropWrite);
 if (format == "json") builder.Logging.AddJsonConsole();
@@ -66,16 +109,29 @@ builder.WebHost.ConfigureKestrel(options =>
 });
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
     builder.WebHost.UseUrls("http://127.0.0.1:5000");
+if (config["port"] is string port)
+{
+    if (!int.TryParse(port, out int tcpPort) || tcpPort is < 1 or > 65535)
+    {
+        Console.Error.WriteLine("Port must be 1–65535.");
+        Environment.ExitCode = 2; return;
+    }
+    builder.WebHost.UseUrls($"http://127.0.0.1:{tcpPort}");
+}
+var listenUrl = builder.Configuration["urls"]!;
+if (Rights.Supported && !listenUrl.Contains(';') && Uri.TryCreate(listenUrl, UriKind.Absolute, out var target) &&
+    target.Scheme == "http" && System.Net.IPAddress.TryParse(target.Host.Trim('[', ']'), out _))
+    builder.Services.AddSingleton<IConnectionListenerFactory>(sp => control.Listener = new PortableListener(control.Bind, sp.GetRequiredService<ILogger<PortableListener>>()));
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 await using var app = builder.Build();
 
+if (takeover)
+{
+    using var current = new Store(path, readOnly: true);
+    if (!current.Healthy()) { Console.Error.WriteLine("A schema upgrade requires a cold restart."); Environment.ExitCode = 1; return; }
+}
 Store.Initialize(path);
 using (var gateway = new Store(path)) gateway.OpenVault(folder);
-if (config["currency:symbol"] == null)
-{
-    using var settingsStore = new Store(path);
-    RuntimeOptions.Currency = settingsStore.CurrencySymbol() ?? RuntimeOptions.Currency;
-}
 
 string? setupFile = null;
 var admin = Environment.GetEnvironmentVariable("CHATS_ADMIN_KEY");
@@ -107,7 +163,18 @@ using var client = new HttpClient(new SocketsHttpHandler
 { Timeout = Timeout.InfiniteTimeSpan };
 
 await using var journal = new Journal(path, config, app.Logger);
+using var engine = new Engine(path, config);
+app.Use(async (ctx, next) =>
+{
+    control.Listener?.Started(ctx.Connection.Id);
+    await next(ctx);
+});
 app.Use(Journal.AccessLog);
+app.MapGet("/api/performance", new RequestDelegate(async ctx =>
+{
+    if (!Access.Current(ctx)!.Admin) throw new UnauthorizedAccessException();
+    await ctx.Response.WriteAsJsonAsync(Perf.Report(), Wire.Default.JsonObject);
+}));
 app.Use(async (ctx, next) =>
 {
     ctx.Response.Headers["X-Content-Type-Options"] = "nosniff";
@@ -137,13 +204,13 @@ app.UseRouting();
 app.MapGet("/v1/responses", new RequestDelegate(ctx => ResponsesSocket.Run(ctx, path)));
 Access.Map(app, path, adminDigest);
 HistoryApi.Map(app, path);
-SiteApi.Map(app, path);
+SiteApi.Map(app);
 Workspace.Map(app, path);
 journal.Map(app);
 app.MapGet("/health", new RequestDelegate((HttpContext ctx) =>
 {
     using var db = new Store(path);
-    bool healthy = db.Healthy();
+    bool healthy = engine.Healthy && db.Healthy();
     if (!healthy) ctx.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
     return ctx.Response.WriteAsJsonAsync(new Health(healthy ? "ok" : "error", Operations.Version, ui.Embedded), Wire.Default.Health);
 }));
@@ -153,7 +220,8 @@ app.MapGet("/api/overview", new RequestDelegate(async (HttpContext ctx) =>
     long.TryParse(ctx.Request.Query["before"], out var before);
     using var db = new Store(path);
     var snapshot = db.Dashboard(Access.Current(ctx)!, before, ctx.Request.Query);
-    await ctx.Response.WriteAsJsonAsync(snapshot, Wire.Default.Overview);
+    var display = engine.CurrentSite;
+    await ctx.Response.WriteAsJsonAsync(snapshot with { Currency = display.Currency!, Decimals = display.Decimals!.Value }, Wire.Default.Overview);
 }));
 app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx) =>
 {
@@ -165,7 +233,7 @@ app.MapPost("/api/manage/{resource}", new RequestDelegate(async (HttpContext ctx
     Change? change = await ctx.Request.ReadFromJsonAsync(Wire.Default.Change, ctx.RequestAborted);
     if (change == null) throw new ArgumentException("Missing request body.");
     using var db = new Store(path);
-    var result = db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change, Access.Current(ctx)!);
+    var result = engine.Modify(() => db.Change(ctx.Request.RouteValues["resource"]!.ToString()!, change, Access.Current(ctx)!));
     await ctx.Response.WriteAsJsonAsync(result, Wire.Default.Result);
 }));
 app.MapGet("/v1/models", new RequestDelegate(async (HttpContext ctx) =>
@@ -198,7 +266,7 @@ app.MapPost("/api/pools", new RequestDelegate(async ctx =>
     if (!actor.Admin) throw new UnauthorizedAccessException();
     var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.Pool, ctx.RequestAborted) ?? throw new ArgumentException("Missing pool.");
     using var db = new Store(path);
-    db.ConfigurePool(input, actor.UserId);
+    engine.Modify(() => db.ConfigurePool(input, actor.UserId));
     ctx.Response.StatusCode = 204;
 }));
 app.MapGet("/api/monitor", new RequestDelegate(async ctx =>
@@ -212,9 +280,9 @@ app.MapPost("/api/settle/{id}", new RequestDelegate(async ctx =>
     var actor = Access.Current(ctx)!;
     if (!actor.Admin) throw new UnauthorizedAccessException();
     var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.Settlement, ctx.RequestAborted);
-    if (input?.Amount is not long amount) throw new ArgumentException("Specify a charge in micro-USD.");
+    if (input?.Amount is not long amount) throw new ArgumentException("Specify a charge in micro-units.");
     using var db = new Store(path);
-    db.ResolveCharge(ctx.Request.RouteValues["id"]!.ToString()!, amount, actor.UserId);
+    engine.Modify(() => db.ResolveCharge(ctx.Request.RouteValues["id"]!.ToString()!, amount, actor.UserId));
     ctx.Response.StatusCode = 204;
 }));
 app.MapGet("/api/receipts/{id}", new RequestDelegate(async ctx =>
@@ -263,6 +331,18 @@ app.Lifetime.ApplicationStarted.Register(() =>
     app.Logger.LogInformation("Now listening on {Addresses} | Ready in {ElapsedMs} ms", addresses, startup.ElapsedMilliseconds);
 });
 using var service = new OperationsService(path, config, client);
+if (takeover)
+{
+    try { await control.Take(listenUrl); }
+    catch (Exception e) { Console.Error.WriteLine("Takeover failed: " + e.Message); Environment.ExitCode = 1; return; }
+}
+engine.Activate();
+app.MapGet("/health/live", new RequestDelegate(ctx => ctx.Response.WriteAsync("live")));
+app.MapGet("/health/ready", new RequestDelegate(ctx =>
+{
+    ctx.Response.StatusCode = control.Ready && engine.Healthy && !engine.Draining ? 200 : 503;
+    return Task.CompletedTask;
+}));
 try { await app.StartAsync(); }
 catch (IOException ex) when (ex.InnerException is AddressInUseException ||
                              ex.GetBaseException() is SocketException { SocketErrorCode: System.Net.Sockets.SocketError.AddressAlreadyInUse })
@@ -276,9 +356,11 @@ catch (IOException ex) when (ex.InnerException is AddressInUseException ||
     return;
 }
 finally { starting = false; }
+await control.Start(app, listenUrl);
+var mail = engine.Receive(app.Lifetime.ApplicationStopping);
 await service.StartAsync(app.Lifetime.ApplicationStopping);
 try { await app.WaitForShutdownAsync(); }
-finally { await service.StopAsync(CancellationToken.None); }
+finally { await service.StopAsync(CancellationToken.None); await mail; }
 
 static class WebError
 {

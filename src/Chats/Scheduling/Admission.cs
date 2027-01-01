@@ -90,7 +90,7 @@ sealed partial class Store
     }
     Rank[] Ranks(string dimension) => Read($"""
         SELECT {dimension},count(*),sum(l.status>=400),coalesce(sum(l.input),0),coalesce(sum(l.output),0),
-            coalesce(sum(r.cached),0),sum(l.cost),coalesce(sum(r.expense),0),cast(avg(l.duration_ms) as integer)
+            coalesce(sum(l.hits),0),sum(l.cost),coalesce(sum(r.expense),0),cast(avg(l.duration_ms) as integer)
         FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id
         WHERE l.created>=$p0 GROUP BY 1 ORDER BY 2 DESC LIMIT 50
         """, r => new Rank(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8)), Now - 86400);

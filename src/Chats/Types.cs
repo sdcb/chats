@@ -13,7 +13,12 @@ record Entry(long Id, long Created, string User, string Model, string Channel, i
 record Movement(long Created, string User, long Delta, long Balance, string Reason, long? UsageId);
 record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[] Users, KeyInfo[] Keys,
     Hour[] Hours, Entry[] Logs, Movement[] Ledger)
-{ public string Currency => RuntimeOptions.Currency; public int Decimals => RuntimeOptions.Decimals; public ModelItem[] Available { get; init; } = []; public Profile? Me { get; init; } }
+{
+    public string Currency { get; init; } = "$";
+    public int Decimals { get; init; } = 6;
+    public ModelItem[] Available { get; init; } = [];
+    public Profile? Me { get; init; }
+}
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
     long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
@@ -70,6 +75,7 @@ sealed class Meter
 [JsonSerializable(typeof(Message))]
 [JsonSerializable(typeof(Receipt))]
 
+[JsonSerializable(typeof(Completion))]
 [JsonSerializable(typeof(Settlement))]
 [JsonSerializable(typeof(Pending[]))]
 [JsonSerializable(typeof(Rates))]

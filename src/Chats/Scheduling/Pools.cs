@@ -37,13 +37,9 @@ static partial class Admission
     public static async Task<bool> EnterAsync(string path, Identity owner, Destination route, Meter meter, CancellationToken ct)
     {
         var r = new Running(meter.Request, owner.UserId, owner.KeyId, route.ModelId, route.ChannelId, Store.Now, meter.Protocol);
-        Policy[] policies;
-        Pool[] pools;
-        using (var db = new Store(path))
-        {
-            policies = db.Policies();
-            pools = db.Pools().Where(p => p.Mode != "off" && p.Matches(r)).ToArray();
-        }
+        var catalog = Engine.Live.Data;
+        var policies = catalog.Policies;
+        var pools = catalog.Pools.Where(p => p.Mode != "off" && p.Matches(r)).ToArray();
         List<Decision> events = [];
         var timer = Stopwatch.StartNew();
         Waiting? ticket = null;

@@ -1,6 +1,7 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/Chats/Chats.csproj" />
+    <Project Path="src/Chats.Transport/Chats.Transport.csproj" />
     <Project Path="src/Chats.Migration/Chats.Migration.csproj" />
   </Folder>
   <Folder Name="/tests/">

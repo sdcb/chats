@@ -43,12 +43,30 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
 {
     readonly int interval = Option(config, "healthIntervalSeconds", 30, 5, 3600);
     readonly int retention = Option(config, "diagnosticRetentionDays", 0, 1, 3650);
+    readonly int usage = Option(config, "usageRetentionDays", 90, 1, 36500);
+    readonly int hourly = Option(config, "hourlyRetentionDays", 365, 1, 36500);
     readonly int backup = Option(config, "backupIntervalMinutes", 0, 1, 525600);
     readonly int keep = Option(config, "backupKeep", 7, 1, 365);
     protected override Task ExecuteAsync(CancellationToken stop) => Task.WhenAll(
         Repeat(interval, Probe, stop),
         Repeat(backup > 0 ? backup * 60 : 0, Snapshot, stop),
-        Repeat(retention > 0 ? 86400 : 0, Prune, stop));
+        Repeat(3600, Prune, stop),
+        Cleanup(stop));
+
+    async Task Cleanup(CancellationToken stop)
+    {
+        // Allow time after first import to inspect retention settings before the first sweep.
+        using var timer = new PeriodicTimer(TimeSpan.FromHours(1));
+        while(await timer.WaitForNextTickAsync(stop))
+        {
+            try
+            {
+                using var db = new Store(path);
+                db.Retain(usage,hourly,true);
+            }
+            catch(Exception e){ Journal.SystemEvent("Retention failed "+e.GetType().Name,500); }
+        }
+    }
 
     async Task Repeat(int seconds, Func<CancellationToken, Task> work, CancellationToken stop)
     {
@@ -87,7 +105,7 @@ sealed class OperationsService(string path, IConfiguration config, HttpClient cl
     Task Prune(CancellationToken stop)
     {
         using var db = new Store(path);
-        Journal.SystemEvent($"Removed {db.Prune(retention)} expired legacy records");
+        if (retention>0) Journal.SystemEvent($"Removed {db.Prune(retention)} expired legacy records");
         return Task.CompletedTask;
     }
     static int Option(IConfiguration config, string key, int fallback, int min, int max)

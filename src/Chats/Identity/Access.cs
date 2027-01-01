@@ -123,9 +123,16 @@ static class Access
             var key = Key(ctx);
             bool login = route.Equals("/api/login");
             Identity? caller;
-            using (var db = new Store(path))
+            if (gateway && key != "")
             {
-                if (key != "") caller = gateway ? db.Authenticate(key) : Master(key) && db.Bootstrap() ? new Identity(1, null, true, true) : null;
+                Perf.Inference.Value = route != "/v1/models";
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                caller = Engine.Live.Data.Authenticate(key);
+                Perf.Mark("auth",start);
+            }
+            else using (var db = new Store(path))
+            {
+                if (key != "") caller = Master(key) && db.Bootstrap() ? new Identity(1, null, true, true) : null;
                 else caller = db.Cookie(ctx.Request.Cookies[Session]);
             }
             if (!login && caller == null) { await WebError.Send(ctx, 401, "Authentication required."); return; }

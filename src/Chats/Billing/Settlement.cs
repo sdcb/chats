@@ -7,33 +7,26 @@ record Pending(string Request, long UserId, long Created, long Reserved, string 
 
 sealed partial class Store
 {
-    // The reservation is a hold, not a debit. BEGIN IMMEDIATE serializes competing checks.
-    public bool Reserve(Identity caller, string model, Destination route, Meter meter) => Atomic(() =>
+    public static long Hold(Rates price, string protocol)
+    {
+        bool paid = price.Input > 0 || price.Output > 0 || price.Read > 0 || price.Write > 0 || price.Fee > 0;
+        return protocol == "count" || !paid ? 0 : Math.Max(Math.Max(1, price.Fee), price.Hold ?? 0);
+    }
+
+    public void Reserve(Identity caller, string model, Destination route, Meter meter)
     {
         var price = route.Price;
-        bool paid = price.Input > 0 || price.Output > 0 || price.Read > 0 || price.Write > 0 || price.Fee > 0;
-        long hold = meter.Protocol == "count" || !paid ? 0 : Math.Max(Math.Max(1, price.Fee), price.Hold ?? 0);
-        if (caller.KeyId != null && Number("""
-           SELECT count(*) FROM api_keys WHERE id=$p0 AND enabled AND (expires IS NULL OR expires>unixepoch())
-           AND (budget IS NULL OR $p1=0 OR budget>=$p1+coalesce((SELECT sum(reserved) FROM requests WHERE key_id=$p0 AND state IN ('active','pending') AND request<>$p2),0))
-           """, caller.KeyId, hold, meter.Request) == 0) return false;
-        if (Number("""
-            SELECT count(*) FROM users WHERE id=$p0 AND enabled AND (unlimited OR $p1=0 OR
-              balance >= $p1+coalesce((SELECT sum(reserved) FROM requests WHERE user_id=$p0 AND state IN ('active','pending') AND request<>$p2),0))
-            """, caller.UserId, hold, meter.Request) == 0) return false;
+        long hold = Hold(price, meter.Protocol);
         Run("""
             INSERT INTO requests(request,user_id,created,protocol,state,reserved,pricing,model,channel,key_id)
             VALUES($p0,$p1,$p2,$p3,'active',$p4,$p5,$p6,$p7,$p8)
             ON CONFLICT(request) DO UPDATE SET reserved=excluded.reserved,pricing=excluded.pricing,channel=excluded.channel
             WHERE state='active'
             """, meter.Request, caller.UserId, Now, meter.Protocol, hold, price.Serialize(), model, route.Channel, caller.KeyId);
-        return true;
-    });
+    }
 
-    public void Record(Identity owner, string model, Destination route, int status, long elapsed, Meter meter) => Atomic(() =>
+    public static Invoice Calculate(Destination route, int status, Meter meter, long carry)
     {
-        if (Number("SELECT count(*) FROM requests WHERE request=$p0 AND state='active'", meter.Request) != 1) return false;
-        long now = Now;
         bool count = meter.Protocol == "count", success = status is >= 200 and < 300;
         bool complete = meter.Input.HasValue && meter.Output.HasValue && !meter.Incomplete;
         var price = route.Price;
@@ -54,30 +47,56 @@ sealed partial class Store
         {
             decimal raw = (decimal)(input - cached - written) * route.InputPrice + (decimal)cached * (price.Read ?? route.InputPrice)
                 + (decimal)written * (price.Write ?? route.InputPrice) + (decimal)output * route.OutputPrice;
-            // Carry fractional micro-dollars across calls. Never round each tiny cache hit up independently.
-            long carry = Number("SELECT remainder FROM users WHERE id=$p0", owner.UserId);
+            // Carry fractional micro-units across calls. Never round each tiny cache hit up independently.
+
             charge = (long)decimal.Ceiling((raw + carry) / 1000000) + price.Fee;
-            Run("UPDATE users SET remainder=$p0 WHERE id=$p1", (long)(raw + carry - (charge - price.Fee) * 1000000m), owner.UserId);
+            carry = (long)(raw + carry - (charge - price.Fee) * 1000000m);
             expense = (long)decimal.Ceiling(((decimal)(input - cached - written) * price.ExpenseInput + (decimal)cached * price.ExpenseRead
                 + (decimal)written * price.ExpenseWrite + (decimal)output * price.ExpenseOutput) / 1000000) + price.ExpenseFee;
         }
+        meter.Charge = charge;
+        meter.TotalInput = meter.Input == null ? null : input;
+        return new(state, evidence, charge, expense, input, output, cached, written, carry,
+            billable && !missing ? (long)((decimal)cached * (route.InputPrice - (price.Read ?? route.InputPrice)) / 1000000m) : null);
+    }
+
+    public void Record(Identity owner, string model, Destination route, int status, long elapsed, Meter meter, Invoice bill)
+    {
+        if (Number("SELECT count(*) FROM requests WHERE request=$p0 AND state='active'", meter.Request) != 1) return;
+        var (state, evidence, charge, expense, input, output, cached, written, carry, saved) = bill;
+        long now = Now;
+        if (!batching) Run("UPDATE users SET remainder=$p0 WHERE id=$p1", carry, owner.UserId);
         Run("""
             INSERT INTO usage_logs(created,user_id,key_id,model,channel,status,duration_ms,ttft_ms,input,output,cost,stream,reference,kind,hits,writes,saved)
             VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7,$p8,$p9,$p10,$p11,$p12,$p13,$p14,$p15,$p16)
             """, now, owner.UserId, owner.KeyId, model, route.Channel, status, elapsed, meter.Ttft, meter.Input == null ? null : input, meter.Output, charge, meter.Stream,
-            meter.Request, meter.Protocol, cached, written, billable && !missing ? (long)((decimal)cached * (route.InputPrice - (price.Read ?? route.InputPrice)) / 1000000m) : null);
+            meter.Request, meter.Protocol, cached, written, saved);
         long usage = Number("SELECT last_insert_rowid()");
         Run("""
-            UPDATE requests SET usage_id=$p0,state=$p1,cached=$p2,written=$p3,expense=$p4,retries=$p5,queue_ms=$p6
+            UPDATE requests SET usage_id=$p0,state=$p1,cached=$p2,written=$p3,expense=$p4,retries=$p5,queue_ms=$p6,evidence=$p8
             WHERE request=$p7
-            """, usage, state, cached, written, expense, meter.Retries, meter.QueueMs, meter.Request);
-        Run("UPDATE requests SET evidence=$p0 WHERE request=$p1", evidence, meter.Request);
+            """, usage, state, cached, written, expense, meter.Retries, meter.QueueMs, meter.Request, evidence);
+        if (batching)
+        {
+            long balance = balances.TryGetValue(owner.UserId, out var prev) ? prev.Balance : Number("SELECT balance FROM users WHERE id=$p0", owner.UserId);
+            balances[owner.UserId] = (checked(balance - charge), carry);
+            if (charge > 0)
+            {
+                if (owner.KeyId is long id) budgets[id] = budgets.GetValueOrDefault(id) + charge;
+                Run("INSERT INTO ledger(user_id,created,delta,balance,usage_id,reason) VALUES($p0,$p1,$p2,$p3,$p4,'usage')",
+                    owner.UserId, now, -charge, balance - charge, usage);
+            }
+            foreach (var key in new[] { ("hourly", "hour", now / 3600 * 3600), ("daily", "day", now / 86400 * 86400) })
+            {
+                var v = sums.GetValueOrDefault(key);
+                sums[key] = (v.Calls + 1, v.Errors + (status >= 400 ? 1 : 0), v.Input + input, v.Output + output, v.Cost + charge, v.Duration + elapsed);
+            }
+            return;
+        }
         if (charge > 0 && owner.KeyId != null) Run("UPDATE api_keys SET budget=budget-$p0 WHERE id=$p1 AND budget IS NOT NULL", charge, owner.KeyId);
         if (charge > 0) Post(owner.UserId, -charge, usage, "usage");
         Aggregate(now, status, input, output, charge, elapsed);
-        meter.Charge = charge; meter.TotalInput = meter.Input == null ? null : input;
-        return true;
-    });
+    }
 
     void Aggregate(long now, int status, long input, long output, long cost, long duration)
     {

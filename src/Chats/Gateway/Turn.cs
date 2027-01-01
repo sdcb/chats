@@ -4,7 +4,7 @@ using System.Text.Json;
 namespace Chats;
 
 // One lease per HTTP request or response.create, never per socket.
-sealed class Turn(string path, Identity caller, string name, Meter meter) : IDisposable
+sealed class Turn(Identity caller, string name, Meter meter) : IAsyncDisposable
 {
     public readonly Stopwatch Watch = Stopwatch.StartNew();
     public readonly Meter Usage = meter;
@@ -17,10 +17,11 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
     string[] requirements = [];
     public Destination[] Routes(params string[] required)
     {
-        using var db = new Store(path);
-        if (!db.KeyAllows(caller, name)) { Status = 404; return []; }
+        var start = Stopwatch.GetTimestamp();
         requirements = required;
-        var candidates = db.Resolve(name, caller.UserId, required).ToArray();
+        var candidates = Engine.Live.Data.Match(caller, name, required).OrderByDescending(x => x.Priority)
+            .ThenBy(x => -Math.Log(1 - Random.Shared.NextDouble()) / x.Weight).ToArray();
+        Perf.Mark("routing", start);
         var ready = candidates.Where(r => Circuits.CanTry(r.ChannelId, Usage.Protocol)).ToArray();
         if (candidates.Length > 0) Usage.ModelName = Journal.Clean(name);
         if (ready.Length == 0) Status = candidates.Length > 0 ? 503 : 404;
@@ -31,12 +32,15 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
     {
         candidate = route; reported = false;
         attempted = false;
-        if (!await Admission.EnterAsync(path, caller, route, Usage, ct)) { Status = 429; return false; }
-        using var db = new Store(path);
-        if (!db.KeyAllows(caller, name) || !db.Ready(route.ChannelId) ||
-            (Usage.QueueMs > 0 && !db.Resolve(name, caller.UserId, requirements).Contains(route))) { Status = 403; return false; }
+        var start = Stopwatch.GetTimestamp();
+        var allowed = await Admission.EnterAsync(Engine.Live.Path, caller, route, Usage, ct);
+        Perf.Mark("admission", start);
+        if (!allowed) { Status = 429; return false; }
         if (!Circuits.CanTry(route.ChannelId, Usage.Protocol, true)) { Status = 503; return false; }
-        if (!db.Reserve(caller, name, route, Usage)) { Circuits.Result(route.ChannelId, Usage.Protocol, 499); Status = 402; return false; }
+        start = Stopwatch.GetTimestamp();
+        int error = await Engine.Live.Reserve(caller, name, route, requirements, Usage);
+        Perf.Mark("reservation", start);
+        if (error != 0) { Circuits.Result(route.ChannelId, Usage.Protocol, 499); Status = error; return false; }
         Route = route;
         Status = 502;
         attempted = true;
@@ -58,7 +62,7 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
         }
     }
 
-    public void Dispose()
+    public async ValueTask DisposeAsync()
     {
         if (finished) return;
         finished = true;
@@ -66,8 +70,9 @@ sealed class Turn(string path, Identity caller, string name, Meter meter) : IDis
         {
             if (Route == null) return;
             if (attempted) { Circuits.Result(Route.ChannelId, Usage.Protocol, Status); Admission.Observe(Route.ChannelId, Status); }
-            using var db = new Store(path);
-            db.Record(caller, name, Route, Status, Watch.ElapsedMilliseconds, Usage);
+            var start = Stopwatch.GetTimestamp();
+            await Engine.Live.Settle(caller, name, Route, Status, Watch.ElapsedMilliseconds, Usage);
+            Perf.Mark("settlement", start);
         }
         finally
         {
