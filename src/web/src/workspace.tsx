@@ -351,20 +351,24 @@ function Overview({ s, t, scope, go }: { scope: string; go: (p: 'playground' | '
   const peak = Math.max(1, ...rows.map((x) => x.cost))
   const global = scope.includes('scope=all')
   function ranking(label: string, items: Summary[]) {
+    const top = [...items].sort((a, b) => b.cost - a.cost).slice(0, 5)
+    const max = Math.max(1, top[0]?.cost ?? 0)
     return (
       <section className="panel padded">
         <h3>{label}</h3>
-        {[...items]
-          .sort((a, b) => b.cost - a.cost)
-          .slice(0, 5)
-          .map((r) => (
-            <div className="rank" key={r.label}>
-              <span>{r.label || '—'}</span>
-              <meter min={0} max={Math.max(1, ...items.map((x) => x.cost))} value={r.cost} />
-              <strong>{money(r.cost)}</strong>
-            </div>
-          ))}
-        {!items.length && <p>—</p>}
+        {top.length ? (
+          <div className="rank-list">
+            {top.map((r) => (
+              <div className="rank" key={r.label}>
+                <span title={r.label}>{r.label || '—'}</span>
+                <div className="rank-track" aria-hidden="true">
+                  <div style={{ width: (r.cost / max) * 100 + '%' }} />
+                </div>
+                <strong>{money(r.cost)}</strong>
+              </div>
+            ))}
+          </div>
+        ) : <p>—</p>}
       </section>
     )
   }

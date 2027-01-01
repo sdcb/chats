@@ -76,9 +76,29 @@ public partial class BrowserTests
         await row.Locator("td").Last.Locator("button").ClickAsync();
         await Expect(Find(".diagnostics tbody tr")).ToHaveCountAsync(2);
         await Shot("diagnostics");
+        const string rankings = "**/api/workspace/stats?group=*";
+        await page.RouteAsync(rankings, route => route.FulfillAsync(new()
+        {
+            ContentType = "application/json",
+            Body = """[{"label":"Alpha","cost":2308200000},{"label":"Long example name","cost":30000},{"label":"Free","cost":0}]"""
+        }));
         await Nav("Overview");
         await Expect(Find(".stats b").First).ToHaveTextAsync("1");
+        await Expect(Find(".rank-track")).ToHaveCountAsync(6);
+        const string aligned = """
+            () => [...document.querySelectorAll('.rank-list')].every(list => {
+              const tracks = [...list.querySelectorAll('.rank-track')].map(el => el.getBoundingClientRect())
+              return tracks.length === 3 && tracks[0].width > 0 &&
+                tracks.every(t => t.left === tracks[0].left && t.right === tracks[0].right) &&
+                list.scrollWidth <= list.clientWidth
+            })
+            """;
+        Assert.True(await page.EvaluateAsync<bool>(aligned));
         await Shot("overview");
+        await page.SetViewportSizeAsync(390, 844);
+        Assert.True(await page.EvaluateAsync<bool>(aligned));
+        await page.SetViewportSizeAsync(1360, 860);
+        await page.UnrouteAsync(rankings);
         await Nav("Playground");
         await Title("Regenerate");
         await Expect(Find("article.assistant small").First).ToHaveTextAsync("2/2");
