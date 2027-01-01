@@ -36,7 +36,7 @@ sealed class Credential(long id, long user, long? expires, long? budget, string[
 record Choice(Destination Route, string[] Capabilities);
 record Catalog(FrozenDictionary<string, Choice[]> Routes, FrozenDictionary<long, HashSet<long>> Grants,
     FrozenDictionary<long, Wallet> Users, FrozenDictionary<Digest, Credential> Keys,
-    FrozenDictionary<long, Credential> ById, Policy[] Policies, Pool[] Pools)
+    FrozenDictionary<long, Credential> ById, Policy[] Policies, Pool[] Pools, Product[] Published)
 {
     public Identity? Authenticate(string input)
     {
@@ -93,6 +93,17 @@ sealed partial class Store
                 p with { Input = input, Output = output });
             return (Model: r.GetString(15), Item: new Choice(route, Effective(route.ChannelId, route.Upstream, r.GetString(13), r.GetString(14))));
         }).GroupBy(x => x.Model).ToFrozenDictionary(g => g.Key, g => g.Select(x => x.Item).ToArray(), StringComparer.Ordinal);
-        return new Catalog(routes, grants, users, keys, byId, Policies(), Pools());
+        var published = Read("""
+            SELECT name,display,context,description FROM models m
+            WHERE enabled AND coalesce(listed, NOT EXISTS(SELECT 1 FROM grants WHERE model_id=m.id))
+            ORDER BY name COLLATE NOCASE
+            """, r => (Name: r.GetString(0), Display: Str(r, 1), Context: r.GetInt32(2), Description: Str(r, 3)))
+            .Select(m =>
+            {
+                var choices = routes.GetValueOrDefault(m.Name, []).Where(c => c.Capabilities.Length > 0).ToArray();
+                return new Product(m.Name, m.Display, m.Context, choices.SelectMany(c => c.Capabilities).Distinct().ToArray(),
+                    choices.Select(c => PublicRates(c.Route.Price)!).Distinct().ToArray(), m.Description);
+            }).Where(m => m.Capabilities.Length > 0).ToArray();
+        return new Catalog(routes, grants, users, keys, byId, Policies(), Pools(), published);
     });
 }

@@ -5,12 +5,17 @@ record UsageRow(long Id, long Created, string User, string Model, string? Channe
 record Bill(long Id, long Created, string User, long Delta, long Balance, string Reason, long? Usage, string? Model);
 record Summary(string Label, long Calls, long Errors, long Input, long Output, long Hits, long Writes, long Cost, long Saved, long Known, long Latency, long Samples, long Decode, long Generated);
 record PublicPrice(long Input, long Output, long Read, long Write, long Fee);
-record Product(string Name, string? Display, int Context, string[] Capabilities, PublicPrice[] Prices);
+record Product(string Name, string? Display, int Context, string[] Capabilities, PublicPrice[] Prices, string? Description = null);
 
 static class Workspace
 {
     public static void Map(WebApplication app, string path)
     {
+        app.MapGet("/api/catalog", new RequestDelegate(async ctx =>
+        {
+            ctx.Response.Headers.CacheControl = "no-store";
+            await ctx.Response.WriteAsJsonAsync(Engine.Live.Data.Published, Wire.Default.ProductArray);
+        }));
         app.MapGet("/api/workspace/{view}", new RequestDelegate(async ctx =>
         {
             var caller = Access.Current(ctx)!;

@@ -73,6 +73,9 @@ sealed partial class Store
             case "models":
                 if (x.Context < 0) throw new ArgumentException("Invalid context.");
                 Run("UPDATE models SET rates=$p0,context=$p1,display=$p2 WHERE id=$p3", x.Rates?.Serialize(), x.Context, x.Display, result.Id);
+                if (x.Description?.Length > 2000) throw new ArgumentException("Model description exceeds 2000 characters.");
+                Run("UPDATE models SET description=nullif(coalesce($p0,description),''),listed=coalesce($p1,listed) WHERE id=$p2",
+                    x.Description?.Trim(), x.Listed, result.Id);
                 Run("DELETE FROM grants WHERE model_id=$p0", result.Id);
                 foreach (var owner in (x.Grants ?? []).Distinct()) Run("INSERT INTO grants VALUES($p0,$p1)", result.Id, owner);
                 break;

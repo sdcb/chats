@@ -30,9 +30,19 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { available, manage, money, overview, request, setMoneyFormat, type State, type Translate } from './api'
+import {
+  available,
+  manage,
+  money,
+  overview,
+  request,
+  setMoneyFormat,
+  type State,
+  type Translate,
+} from './api'
 import { Resources, Editor, type Edit } from './resources'
-import { Workspace, Catalog } from './workspace'
+import { Catalog } from './catalog'
+import { Workspace } from './workspace'
 import { Keys } from './keys'
 import { Playground } from './play'
 import { Diagnostics } from './diagnostics'
@@ -44,7 +54,6 @@ import './site.css'
 const icons = {
   overview: ChartNoAxesCombined,
   playground: MessageSquareText,
-  catalog: Boxes,
   keys: KeyRound,
   logs: ScrollText,
   stats: Activity,
@@ -163,11 +172,12 @@ function Login({
   )
 }
 
-const personal = ['overview', 'playground', 'catalog', 'keys', 'logs', 'stats', 'ledger', 'account']
+const personal = ['overview', 'playground', 'keys', 'logs', 'stats', 'ledger', 'account']
 function App() {
   const [site, publish] = useState(initialSite),
     [siteLoaded, loaded] = useState(false),
     [siteError, siteFail] = useState(false)
+  const catalog = /^\/catalog\/?$/.test(location.pathname)
   const [home, showHome] = useState(location.pathname === '/')
   useEffect(() => {
     let active = true
@@ -221,7 +231,6 @@ function App() {
     set((old) => old && { ...old, currency: next.currency, decimals: next.decimals })
   }
   const labels = {
-    catalog: t('模型广场', 'Model catalog'),
     stats: t('用量统计', 'Usage statistics'),
     site: t('站点设置', 'Site settings'),
     overview: t('概览', 'Overview'),
@@ -283,7 +292,7 @@ function App() {
     }
     window.addEventListener('expired', expired)
     window.addEventListener('popstate', pop)
-    if (location.pathname === '/')
+    if (catalog || location.pathname === '/')
       return () => {
         window.removeEventListener('expired', expired)
         window.removeEventListener('popstate', pop)
@@ -310,8 +319,12 @@ function App() {
     localStorage.theme = mode
     localStorage.lang = lang
     document.documentElement.lang = lang
-    document.title = home ? site.brand : (s ? labels[page] : t('登录', 'Sign in')) + ' · ' + site.brand
-  }, [lang, dark, mode, page, site.brand, home, s])
+    document.title = catalog
+      ? t('模型广场', 'Model catalog') + ' · ' + site.brand
+      : home
+        ? site.brand
+        : (s ? labels[page] : t('登录', 'Sign in')) + ' · ' + site.brand
+  }, [lang, dark, mode, page, site.brand, home, s, catalog])
   function go(p: Page, query = '') {
     history.pushState({}, '', '/' + p + query)
     setPage(p)
@@ -323,6 +336,12 @@ function App() {
   }
   const tools = (
     <>
+      {!catalog && (
+        <a className="catalog-link" href="/catalog">
+          <Boxes />
+          <span>{t('模型广场', 'Model catalog')}</span>
+        </a>
+      )}
       <button className="bare" title={t('切换语言', 'Language')} onClick={() => language(t('en', 'zh'))}>
         <Globe2 />
         {t('EN', '中文')}
@@ -332,13 +351,14 @@ function App() {
       </button>
     </>
   )
-  if (home && siteError)
+  if ((home || catalog) && siteError)
     return (
       <p className="error" role="alert">
         {t('首页加载失败，请刷新。', 'Unable to load homepage. Reload to retry.')}
       </p>
     )
-  if (home && !siteLoaded) return null
+  if ((home || catalog) && !siteLoaded) return null
+  if (catalog) return <Catalog site={site} tools={tools} t={t} signed={!!sessionStorage.signed} />
   if (home) return <Home site={site} tools={tools} t={t} signed={!!s || !!sessionStorage.signed} />
   if (!s) return <Login site={site} t={t} login={refresh} tools={tools} error={error} busy={busy} />
   const ready = available(s)
@@ -499,10 +519,9 @@ function App() {
               refresh={() => refresh()}
             />
           )}
-          {page === 'catalog' && (
-            <Catalog s={s} t={t} play={(name) => go('playground', '?model=' + encodeURIComponent(name))} />
+          {page === 'playground' && (
+            <Playground icon={iconUrl(site)} state={s} t={t} setup={() => go('models')} />
           )}
-          {page === 'playground' && <Playground icon={iconUrl(site)} state={s} t={t} setup={() => go('models')} />}
           {page === 'account' && (
             <form
               className="panel padded"
@@ -538,7 +557,9 @@ function App() {
               {t('站点设置加载失败，请刷新。', 'Failed to load site settings. Reload to retry.')}
             </p>
           )}
-          {page === 'site' && siteLoaded && s.me.admin && <SiteEditor site={site} publish={publishSite} t={t} />}
+          {page === 'site' && siteLoaded && s.me.admin && (
+            <SiteEditor site={site} publish={publishSite} t={t} />
+          )}
           {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
           {s.me.admin && ['users', 'channels', 'models'].includes(page) && (
             <Resources page={page} s={s} t={t} edit={editor} save={save} />

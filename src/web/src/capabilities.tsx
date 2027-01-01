@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { request, elapsed, time, type Translate, type Channel } from './api'
 
-const groups: Record<string, string[]> = {
+export const groups: Record<string, string[]> = {
   chat: ['chat', 'chat-stream', 'chat-tools'],
   responses: ['responses', 'responses-stream', 'ws', 'compact', 'compact-v2', 'stateful', 'background'],
   messages: ['messages', 'messages-stream', 'count', 'messages-tools'],
@@ -17,7 +17,7 @@ const labels: Record<string, string> = {
   background: 'Background',
   count: 'Count tokens',
 }
-function caption(id: string) {
+export function caption(id: string) {
   return labels[id] ?? (id.endsWith('-stream') ? 'Streaming' : 'Parallel tools')
 }
 

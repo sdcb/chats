@@ -54,6 +54,29 @@ public partial class BrowserTests
         await Expect(Find(".secret")).ToBeVisibleAsync();
         await Button("Done").ClickAsync();
         await Expect(Find(".start")).ToHaveCountAsync(0);
+        await Nav("Models");
+        await Expect(Button("Bind")).ToHaveCountAsync(1);
+        await Button("Bind").ClickAsync();
+        await Expect(Find("input[name=upstream]")).ToHaveValueAsync("upstream-model");
+        await page.Keyboard.PressAsync("Escape");
+        await Button("Edit").ClickAsync();
+        await Find("textarea[name=description]").FillAsync("For **coding**");
+        await Find("dialog .primary").ClickAsync();
+        await Expect(Find("dialog")).ToHaveCountAsync(0);
+        var visitor = await browser.NewPageAsync(new() { Locale = "en-US" });
+        await visitor.GotoAsync(g.Url);
+        await visitor.Locator("a[href='/catalog']").ClickAsync();
+        var card = visitor.Locator(".catalog article");
+        await Expect(card.Locator(".site-copy strong")).ToHaveTextAsync("coding");
+        await Expect(card).ToContainTextAsync("Chat Completions");
+        await Expect(card).ToContainTextAsync("$1.50");
+        await Expect(card.Locator("dt")).ToHaveCountAsync(2);
+        await Expect(card.Locator("pre, details")).ToHaveCountAsync(0);
+        await visitor.ScreenshotAsync(new() { Path = Path.Combine(folder, "catalog.png") });
+        await visitor.SetViewportSizeAsync(375, 812);
+        Assert.True(await visitor.EvaluateAsync<bool>("document.documentElement.scrollWidth <= innerWidth"));
+        await visitor.CloseAsync();
+        await Nav("Overview");
         await Button("Open Playground").ClickAsync();
         await Submit("Hello", "你好");
         Assert.True(await Find(".composer").EvaluateAsync<bool>("e=>e.getBoundingClientRect().bottom<=innerHeight"));
@@ -232,12 +255,24 @@ public partial class BrowserTests
         await drawer.Locator("[name=maintenance]").CheckAsync();
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
         await Expect(Find(".badge.maintenance")).ToHaveTextAsync("Maintenance");
+        Assert.Empty(g.Call("/api/catalog").AsArray());
         await Expect(Find("tbody .badge.healthy")).ToHaveCountAsync(0);
         await Button("Edit").ClickAsync();
         await drawer.GetByText("Advanced", new() { Exact = true }).ClickAsync();
         await drawer.Locator("[name=maintenance]").UncheckAsync();
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
         await Expect(Find("tbody .badge.healthy")).ToHaveCountAsync(1);
+        await Nav("Overview");
+        var second = g.Add("channels", ("name", "Secondary"), ("baseUrl", mock.Url));
+        await page.GotoAsync(g.Url + "/models");
+        await Button("Bind").ClickAsync();
+        var channels = drawer.Locator("select[name=channel]");
+        var first = await channels.InputValueAsync();
+        await channels.SelectOptionAsync(second.ToString());
+        await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("");
+        await channels.SelectOptionAsync(first);
+        await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("upstream-model");
+        await page.Keyboard.PressAsync("Escape");
         await Nav("Overview");
         await Find("header button").Last.ClickAsync();
         await page.GetByText("中文").ClickAsync();
@@ -252,13 +287,16 @@ public partial class BrowserTests
             await Title(title);
             await Expect(palette).ToContainTextAsync(title);
         }
-        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账单明细", "用量统计", "模型广场", "使用日志", "运行日志", "概览" })
+        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账单明细", "用量统计", "使用日志", "运行日志", "概览" })
         {
             await Find("header .mobile").ClickAsync();
             await Nav(name);
             await Expect(Find("h1")).ToHaveTextAsync(name);
             Assert.True(await page.EvaluateAsync<bool>(fits), name);
         }
+        await Find("header .catalog-link").ClickAsync();
+        await Expect(Find(".catalog h1")).ToHaveTextAsync("模型广场");
+        Assert.True(await page.EvaluateAsync<bool>(fits));
         g.Add("users", ("name", "BrowserUser"), ("password", "example-password"), ("unlimited", true));
         await page.GotoAsync(g.Url + "/monitor");
         await Find(".tabs button").Nth(1).ClickAsync();
@@ -313,8 +351,9 @@ public partial class BrowserTests
         await Expect(Find(".personal")).Not.ToContainTextAsync("private-channel");
         await Nav("用量统计");
         await Expect(Find(".personal tbody tr")).ToHaveCountAsync(2);
-        await Nav("模型广场");
-        await Expect(Find(".personal h3").First).ToBeVisibleAsync();
+        await Find("header .catalog-link").ClickAsync();
+        await Expect(Find(".catalog article h2").First).ToBeVisibleAsync();
+        await Expect(Find(".portal-link")).ToContainTextAsync("控制台");
         Assert.Empty(errors);
     }
 }

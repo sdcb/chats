@@ -108,23 +108,6 @@ nav small {
   white-space: nowrap;
   font-size: 11px;
 }
-.personal .prices {
-  gap: 24px;
-  margin: 14px 0;
-}
-.prices small {
-  display: block;
-}
-.personal details summary {
-  color: var(--brand);
-  cursor: pointer;
-  margin-bottom: 8px;
-}
-.personal pre {
-  background: var(--bg);
-  padding: 12px;
-  overflow: auto;
-}
 aside .brand small {
   display: none;
 }

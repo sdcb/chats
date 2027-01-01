@@ -119,7 +119,7 @@ static class Access
             var route = ctx.Request.Path;
             bool gateway = route.StartsWithSegments("/v1");
             if (ctx.GetEndpoint() is not RouteEndpoint { Order: < int.MaxValue } || (!gateway && !route.StartsWithSegments("/api"))) { await next(ctx); return; }
-            if ((route.Equals("/api/site") || route.Equals("/api/site/icon.svg")) && HttpMethods.IsGet(ctx.Request.Method)) { await next(ctx); return; }
+            if ((route.Equals("/api/catalog") || route.Equals("/api/site") || route.Equals("/api/site/icon.svg")) && HttpMethods.IsGet(ctx.Request.Method)) { await next(ctx); return; }
             var key = Key(ctx);
             bool login = route.Equals("/api/login");
             Identity? caller;

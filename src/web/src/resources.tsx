@@ -126,23 +126,13 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
                   <td>{b ? b.priority + ' × ' + b.weight : '—'}</td>
                   <td>
                     <div className="row">
-                      {!i && (
-                        <>
-                          {editBtn(m)}
-                          <button onClick={() => edit({ resource: 'bindings', item: { modelId: m.id } })}>
-                            <Link2 />
-                            {t('绑定', 'Bind')}
-                          </button>
-                        </>
-                      )}
+                      {!i && editBtn(m)}
+                      <button onClick={() => edit({ resource: 'bindings', item: b ?? { modelId: m.id } })}>
+                        <Link2 />
+                        {t('绑定', 'Bind')}
+                      </button>
                       {b && (
                         <>
-                          <button
-                            title={t('编辑绑定', 'Edit binding')}
-                            onClick={() => edit({ resource: 'bindings', item: b })}
-                          >
-                            <Pencil />
-                          </button>
                           <button
                             title={t('解绑', 'Unbind')}
                             onClick={() => edit({ resource: 'unbind', item: b })}
@@ -194,12 +184,22 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
 }
 
 export function Editor({
-  edit: { resource: r, item: x = {}, tab = 0 },
+  edit: { resource: r, item: initial = {}, tab = 0 },
   s,
   t,
   save,
   close,
 }: Props & { edit: Edit; close: () => void }) {
+  const [channel, pickChannel] = useState(initial.channelId ?? s.channels[0]?.id)
+  const selectBinding = r === 'bindings' && !!initial.modelId
+  const x: Item = selectBinding
+    ? (s.bindings.find((b) => b.modelId === initial.modelId && b.channelId === channel) ?? {
+        modelId: initial.modelId,
+        channelId: channel,
+      })
+    : initial
+  const [listed, setListed] = useState(x.listed)
+  const [restricted, restrict] = useState(!!x.grants?.length)
   const [error, fail] = useState(''),
     [busy, pending] = useState(false)
   const dialog = useRef<HTMLDialogElement>(null)
@@ -245,6 +245,17 @@ export function Editor({
   function changed(e: FormEvent<HTMLFormElement>) {
     const input = e.target as HTMLInputElement
     if (!input.name) return
+    if (input.name === 'grant') restrict(!!form.current?.querySelector('[name=grant]:checked'))
+    if (selectBinding && input.name === 'channel') {
+      if (dirty.current && !window.confirm(t('放弃未保存的修改？', 'Discard unsaved changes?'))) {
+        input.value = String(channel)
+        return
+      }
+      fail('')
+      dirty.current = false
+      pickChannel(Number(input.value))
+      return
+    }
     mark()
     if (r === 'channels' && ['url', 'secret', 'clear'].includes(input.name)) {
       controller.current?.abort()
@@ -297,6 +308,8 @@ export function Editor({
           allowedModels: data.has('allow') ? data.getAll('allow') : null,
           grants: data.getAll('grant').map(Number),
           display: data.get('display'),
+          description: data.get('description'),
+          listed: r === 'models' ? listed : undefined,
           context: n('context'),
           weight: n('weight') || 1,
           rates: Object.keys(rates).length ? rates : null,
@@ -331,7 +344,12 @@ export function Editor({
     return (
       <label>
         {label}
-        <select name={name} defaultValue={id} required disabled={!!id}>
+        <select
+          name={name}
+          defaultValue={id}
+          required
+          disabled={!!id && !(selectBinding && name === 'channel')}
+        >
           {!items.length && <option value="">{t('请先创建', 'Create first')}</option>}
           {items.map((i) => (
             <option key={i.id} value={i.id}>
@@ -431,7 +449,7 @@ export function Editor({
             ))}
           </div>
         )}
-        <div className="editor-body">
+        <div className="editor-body" key={selectBinding ? channel : undefined}>
           <div hidden={section !== 0}>
             {['channels', 'models', 'users', 'keys'].includes(r) && (
               <label>
@@ -666,6 +684,25 @@ export function Editor({
                 {t('显示名', 'Display name')}
                 <input name="display" defaultValue={x.display ?? ''} />
               </label>
+              <label>
+                {t('模型描述（可选，支持 Markdown）', 'Model description (optional, Markdown)')}
+                <textarea name="description" rows={3} maxLength={2000} defaultValue={x.description ?? ''} />
+              </label>
+              <label className="check">
+                <input
+                  type="checkbox"
+                  name="listed"
+                  checked={listed ?? !restricted}
+                  onChange={(e) => setListed(e.target.checked)}
+                />
+                {t('在模型广场公开展示', 'Show in public model catalog')}
+              </label>
+              <p>
+                {t(
+                  '访客可查看描述、价格和协议能力。调用权限仍由用户白名单控制。',
+                  'Visitors can see the description, prices and capabilities. Allowed users still control access.',
+                )}
+              </p>
               <label>
                 {t('上下文长度（0 未知）', 'Context tokens (0 unknown)')}
                 <input type="number" name="context" min={0} defaultValue={x.context ?? 0} />

@@ -32,6 +32,8 @@ export type Model = {
   rates?: Rates
   context?: number
   display?: string
+  description?: string
+  listed?: boolean | null
   grants?: number[]
   id: number
   name: string

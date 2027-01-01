@@ -159,7 +159,7 @@ public class SmokeTests
         Assert.True(admin == g.Admin);
         Assert.Equal(30, g.Overview().Items("logs").Count);
         g.Stop();
-        Assert.Equal(2L, Sql(g.Db, "select count(*) from schema_migrations"));
+        Assert.Equal(3L, Sql(g.Db, "select count(*) from schema_migrations"));
         Assert.Equal("ok", Sql(g.Db, "pragma integrity_check"));
         Assert.Null(Sql(g.Db, "pragma foreign_key_check"));
         var other = Directory.CreateDirectory(Path.Combine(g.Root, "other")).FullName;

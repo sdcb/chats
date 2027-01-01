@@ -59,6 +59,7 @@ export function Home({
   preview = false,
   icon,
   signed = false,
+  children,
 }: {
   site: Site
   t: Translate
@@ -66,6 +67,7 @@ export function Home({
   preview?: boolean
   icon?: string
   signed?: boolean
+  children?: ReactNode
 }) {
   const [copied, copy] = useState(false)
   const url = site.baseUrl || location.origin
@@ -79,53 +81,57 @@ export function Home({
         </a>
       </div>
       <div className="portal-inner">
-        <div className="hero">
-          <h1>
-            {site.title || site.brand}
-            <span>{site.subtitle || t('模型网关', 'AI Gateway')}</span>
-          </h1>
-          <p>
-            {site.description ||
-              t(
-                '将客户端的 Base URL 设置为以下地址，即可访问已授权的模型。',
-                'Use this base URL in your client to access your models.',
-              )}
-          </p>
-          <div className="endpoint">
-            <input aria-label="Base URL" readOnly value={url} onClick={(e) => e.currentTarget.select()} />
-            <button
-              title={t('复制地址', 'Copy URL')}
-              onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(url)
-                  copy(true)
-                  setTimeout(() => copy(false), 1800)
-                } catch {
-                  const input = document.querySelector<HTMLInputElement>('.endpoint input')
-                  input?.select()
-                }
-              }}
-            >
-              {copied ? <Check /> : <Copy />}
-            </button>
-          </div>
-          <div className="hero-actions">
-            <a className="primary" href="/keys">
-              <KeyRound />
-              {t('获取 API 密钥', 'Get API key')}
-            </a>
-            <a href="/playground">
-              <MessageSquareText />
-              Playground
-            </a>
-          </div>
-        </div>
-        {site.content && (
-          <div className="site-copy">
-            <Suspense fallback="…">
-              <Rich text={site.content} />
-            </Suspense>
-          </div>
+        {children ?? (
+          <>
+            <div className="hero">
+              <h1>
+                {site.title || site.brand}
+                <span>{site.subtitle || t('模型网关', 'AI Gateway')}</span>
+              </h1>
+              <p>
+                {site.description ||
+                  t(
+                    '将客户端的 Base URL 设置为以下地址，即可访问已授权的模型。',
+                    'Use this base URL in your client to access your models.',
+                  )}
+              </p>
+              <div className="endpoint">
+                <input aria-label="Base URL" readOnly value={url} onClick={(e) => e.currentTarget.select()} />
+                <button
+                  title={t('复制地址', 'Copy URL')}
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(url)
+                      copy(true)
+                      setTimeout(() => copy(false), 1800)
+                    } catch {
+                      const input = document.querySelector<HTMLInputElement>('.endpoint input')
+                      input?.select()
+                    }
+                  }}
+                >
+                  {copied ? <Check /> : <Copy />}
+                </button>
+              </div>
+              <div className="hero-actions">
+                <a className="primary" href="/keys">
+                  <KeyRound />
+                  {t('获取 API 密钥', 'Get API key')}
+                </a>
+                <a href="/playground">
+                  <MessageSquareText />
+                  Playground
+                </a>
+              </div>
+            </div>
+            {site.content && (
+              <div className="site-copy">
+                <Suspense fallback="…">
+                  <Rich text={site.content} />
+                </Suspense>
+              </div>
+            )}
+          </>
         )}
         <div className="portal-foot">{site.footer || site.brand}</div>
       </div>
@@ -139,12 +145,25 @@ export function SiteEditor({ t, publish }: { site: Site; t: Translate; publish: 
     const controller = new AbortController()
     request('site/editor', undefined, controller.signal)
       .then((response) => response.json())
-      .then((data) => setSettings({ ...data, iconSvg: data.iconSvg ?? '', iconBackground: data.iconBackground ?? false }))
-      .catch((e) => { if (!controller.signal.aborted) fail(e.message) })
+      .then((data) =>
+        setSettings({ ...data, iconSvg: data.iconSvg ?? '', iconBackground: data.iconBackground ?? false }),
+      )
+      .catch((e) => {
+        if (!controller.signal.aborted) fail(e.message)
+      })
     return () => controller.abort()
   }, [])
   if (!settings) return <p role="status">{error || t('加载中…', 'Loading…')}</p>
-  return <Editor site={settings} t={t} publish={(next) => { setSettings(next); publish(next) }} />
+  return (
+    <Editor
+      site={settings}
+      t={t}
+      publish={(next) => {
+        setSettings(next)
+        publish(next)
+      }}
+    />
+  )
 }
 function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
   // Preserve existing preference IDs and exported site JSON across languages.
@@ -173,8 +192,8 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
       const imported = JSON.parse(await file.text())
       const obj = {
         ...imported,
-        currency: site.currencyLocked ? site.currency : imported.currency ?? site.currency,
-        decimals: site.decimalsLocked ? site.decimals : imported.decimals ?? site.decimals,
+        currency: site.currencyLocked ? site.currency : (imported.currency ?? site.currency),
+        decimals: site.decimalsLocked ? site.decimals : (imported.decimals ?? site.decimals),
         currencyLocked: site.currencyLocked,
         decimalsLocked: site.decimalsLocked,
       }
@@ -182,8 +201,11 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
       obj.iconBackground ??= site.iconBackground
       if (
         !Object.keys(initialSite).every((k) => typeof obj[k] === typeof initialSite[k as keyof Site]) ||
-        !Number.isInteger(obj.decimals) || obj.decimals < 0 || obj.decimals > 6 ||
-        !obj.currency.trim() || obj.currency.length > 10 ||
+        !Number.isInteger(obj.decimals) ||
+        obj.decimals < 0 ||
+        obj.decimals > 6 ||
+        !obj.currency.trim() ||
+        obj.currency.length > 10 ||
         (!Object.hasOwn(accents, obj.accent) && !hex.test(obj.accent))
       )
         throw Error()
@@ -195,7 +217,10 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
     }
   }
   function field(
-    key: Exclude<keyof Site, 'iconBackground' | 'revision' | 'accent' | 'currencyLocked' | 'decimalsLocked' | 'decimals'>,
+    key: Exclude<
+      keyof Site,
+      'iconBackground' | 'revision' | 'accent' | 'currencyLocked' | 'decimalsLocked' | 'decimals'
+    >,
     label: string,
     max: number,
     placeholder = '',
@@ -288,29 +313,50 @@ function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: S
             <div className="currency-fields">
               <label>
                 {t('货币符号', 'Currency symbol')}
-                <input name="currency" required maxLength={10} disabled={site.currencyLocked}
-                  value={draft.currency} onChange={(e) => update({ currency: e.target.value })}
-                  placeholder={t('自定义符号', 'Custom symbol')} />
+                <input
+                  name="currency"
+                  required
+                  maxLength={10}
+                  disabled={site.currencyLocked}
+                  value={draft.currency}
+                  onChange={(e) => update({ currency: e.target.value })}
+                  placeholder={t('自定义符号', 'Custom symbol')}
+                />
               </label>
               <label>
                 {t('最多小数位', 'Max decimals')}
-                <select name="decimals" disabled={site.decimalsLocked} value={draft.decimals}
-                  onChange={(e) => update({ decimals: Number(e.target.value) })}>
-                  {[0, 1, 2, 3, 4, 5, 6].map((n) => <option key={n}>{n}</option>)}
+                <select
+                  name="decimals"
+                  disabled={site.decimalsLocked}
+                  value={draft.decimals}
+                  onChange={(e) => update({ decimals: Number(e.target.value) })}
+                >
+                  {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+                    <option key={n}>{n}</option>
+                  ))}
                 </select>
               </label>
             </div>
             <div className="currency-presets">
               {['$', '￥', '€', '¤'].map((symbol) => (
-                <button key={symbol} type="button" disabled={site.currencyLocked}
-                  aria-pressed={draft.currency === symbol} onClick={() => update({ currency: symbol })}>
+                <button
+                  key={symbol}
+                  type="button"
+                  disabled={site.currencyLocked}
+                  aria-pressed={draft.currency === symbol}
+                  onClick={() => update({ currency: symbol })}
+                >
                   {symbol}
                 </button>
               ))}
             </div>
-            <small>{t('全站生效，仅改变显示，不换算金额。', 'Applies site-wide. Amounts stay unchanged.')}</small>
+            <small>
+              {t('全站生效，仅改变显示，不换算金额。', 'Applies site-wide. Amounts stay unchanged.')}
+            </small>
             {(site.currencyLocked || site.decimalsLocked) && (
-              <small>{t('禁用项由服务器配置指定。', 'Disabled fields are set by server configuration.')}</small>
+              <small>
+                {t('禁用项由服务器配置指定。', 'Disabled fields are set by server configuration.')}
+              </small>
             )}
           </section>
           {field('title', t('首页标题', 'Headline'), 120, draft.brand)}

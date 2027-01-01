@@ -55,7 +55,7 @@ type Bill = Cursor & {
   model?: string
   usage?: number
 }
-type Product = { name: string; display?: string; context: number; capabilities: string[]; prices: Price[] }
+
 
 function useRows<T>(s: State, path: string) {
   const [data, set] = useState<{ path: string; rows: T[]; error?: string }>()
@@ -684,138 +684,6 @@ export function Workspace({
           )}
         </>
       )}
-    </div>
-  )
-}
-
-function Examples({ product: p, t }: { product: Product; t: Translate }) {
-  const [language, select] = useState('cURL')
-  const chat = p.capabilities.includes('chat'),
-    messages = p.capabilities.includes('messages'),
-    responses = p.capabilities.includes('responses')
-  const [protocol, pick] = useState(chat ? 'chat' : responses ? 'responses' : 'messages')
-  const base = location.origin + '/v1',
-    url = base + '/' + (protocol === 'chat' ? 'chat/completions' : protocol)
-  const body = JSON.stringify({
-    model: p.name,
-    ...(protocol === 'responses'
-      ? { input: 'Hello' }
-      : { messages: [{ role: 'user', content: 'Hello' }], max_tokens: 256 }),
-  })
-  const examples: Record<string, string> = {
-    cURL:
-      'curl ' +
-      url +
-      ' -H "Authorization: Bearer $CHATS_KEY" -H "Content-Type: application/json" -d \'' +
-      body.replaceAll("'", "'\\''") +
-      "'",
-    Python:
-      'import os, requests\nprint(requests.post("' +
-      url +
-      '", headers={"Authorization": "Bearer "+os.environ["CHATS_KEY"]}, json=' +
-      body +
-      ').json())',
-    'C#':
-      'using System.Net.Http.Headers;\nusing System.Text;\nusing var http = new HttpClient();\nhttp.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", Environment.GetEnvironmentVariable("CHATS_KEY"));\nvar response = await http.PostAsync("' +
-      url +
-      '", new StringContent(' +
-      JSON.stringify(body) +
-      ', Encoding.UTF8, "application/json"));\nConsole.WriteLine(await response.Content.ReadAsStringAsync());',
-    JavaScript:
-      'const response = await fetch("' +
-      url +
-      '", {method:"POST", headers:{"Authorization":"Bearer "+process.env.CHATS_KEY,"Content-Type":"application/json"}, body: JSON.stringify(' +
-      body +
-      ')});\nconsole.log(await response.json());',
-  }
-  const quote = (x: string) => "'" + x.replaceAll("'", "'\\''") + "'"
-  if (messages)
-    examples['Claude Code'] =
-      'ANTHROPIC_BASE_URL=' +
-      location.origin +
-      ' ANTHROPIC_AUTH_TOKEN="$CHATS_KEY" claude --model ' +
-      quote(p.name)
-  if (responses)
-    examples.Codex =
-      'model = ' +
-      JSON.stringify(p.name) +
-      '\nmodel_provider = "chats"\n[model_providers.chats]\nname = "Chats"\nbase_url = "' +
-      base +
-      '"\nenv_key = "CHATS_KEY"\nwire_api = "responses"'
-  if (!chat && !messages && !responses) return null
-  return (
-    <details>
-      <summary>{t('接入示例', 'Examples')}</summary>
-      <div className="row">
-        <select value={protocol} onChange={(e) => pick(e.target.value)}>
-          {['chat', 'responses', 'messages']
-            .filter((n) => p.capabilities.includes(n))
-            .map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-        </select>
-        {Object.keys(examples).map((k) => (
-          <button key={k} aria-pressed={language === k} onClick={() => select(k)}>
-            {k}
-          </button>
-        ))}
-        <CopyValue value={examples[language]} t={t} />
-      </div>
-      <pre>{examples[language]}</pre>
-    </details>
-  )
-}
-export function Catalog({ s, t, play }: Props & { play: (model: string) => void }) {
-  const { rows, error } = useRows<Product>(s, 'catalog')
-  return (
-    <div className="personal">
-      <p>
-        {t(
-          '按每百万 Token 计价，按次费用单列。多个价格表示不同路由。',
-          'Per million tokens plus any per-call fee. Multiple rates reflect route differences.',
-        )}
-      </p>
-      {!rows.length && <p>{error || t('暂无可用模型', 'No models available')}</p>}
-      {rows.map((p) => (
-        <section className="panel padded" key={p.name}>
-          <div className="row between">
-            <div className="row">
-              <h3>{p.name}</h3>
-              <CopyValue value={p.name} t={t} />
-              {p.display} {p.context > 0 && <small>{num(p.context)} context</small>}
-            </div>
-            {p.capabilities.some((x) => ['chat', 'responses', 'messages'].includes(x)) && (
-              <button onClick={() => play(p.name)}>
-                Playground <ArrowRight />
-              </button>
-            )}
-          </div>
-          <div className="row">
-            {p.capabilities.map((c) => (
-              <span className="badge" key={c}>
-                {c}
-              </span>
-            ))}
-          </div>
-          {p.prices.map((r, i) => (
-            <div className="row prices" key={i}>
-              {[
-                t('输入', 'Input'),
-                t('输出', 'Output'),
-                t('缓存读', 'Cache read'),
-                t('缓存写', 'Cache write'),
-                t('按次', 'Per call'),
-              ].map((v, j) => (
-                <div key={v}>
-                  <small>{v}</small>
-                  <strong>{money([r.input, r.output, r.read, r.write, r.fee][j])}</strong>
-                </div>
-              ))}
-            </div>
-          ))}
-          <Examples product={p} t={t} />
-        </section>
-      ))}
     </div>
   )
 }

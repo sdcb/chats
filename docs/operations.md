@@ -158,3 +158,11 @@ Age and size pruning run in bounded batches. The cap is a target for SQLite page
 In Site settings, upload a file, drop it on the icon panel or paste SVG source. Try [Aurora](../examples/site-icons/aurora.svg) and [Mandarin](../examples/site-icons/mandarin.svg) as supplied. Enable the rounded accent background for [White Kite](../examples/site-icons/white-kite.svg). Restore default returns to the Chats bubble in the site accent. Publish to update the homepage, login, sidebar, empty Playground and favicon.
 
 Use a static SVG up to 64 KiB with a viewBox or numeric dimensions. Convert text to paths and CSS to presentation attributes before upload. Shapes and local gradients are supported. Scripts, links, external resources, embedded images, style rules, animation and DTDs are rejected. Treat all icon content as public. The gateway stores the source in the site preference and caches the rendered image in memory. Clients revalidate the image with an ETag.
+
+## Public model catalog
+
+Visitors can open `/catalog` or read `GET /api/catalog` without signing in. Only enabled models with effective capabilities on enabled channels outside maintenance are eligible. By default, models with a user allowlist are hidden. An explicit **Show in public model catalog** setting overrides this default even if the allowlist later changes. Check unrestricted model names and prices before making the site accessible. Keep descriptions free of internal information.
+
+The catalog combines capabilities across eligible routes and lists distinct customer prices. A single route may support only a subset of those capabilities. Base indicates the ordinary protocol endpoint. WebSocket and Compact can be available independently. Identical cache and input rates are shown once. Zero per-call fees are omitted. Listing a model does not authorize calls. Use `/v1/models` with your own key to check access.
+
+This update adds model metadata in gateway schema 3. Back up your data and stop the previous server before upgrading from schema 2. Same-port takeover requires matching schema versions.

@@ -2,7 +2,7 @@ namespace Chats;
 
 sealed partial class Store
 {
-    public const int Schema = 2;
+    public const int Schema = 3;
     public static string Playground(string path) => Path.Combine(Path.GetDirectoryName(path)!, "chats.db");
     public static void Initialize(string path)
     {

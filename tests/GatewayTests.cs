@@ -1,6 +1,45 @@
 public class GatewayTests
 {
     [Fact]
+    public async Task PublicCatalog()
+    {
+        using var g = new Gateway();
+        await using var mock = new Upstream();
+        await mock.Start();
+        await g.Start();
+        JsonArray Catalog() => g.Call("/api/catalog").AsArray();
+        var user = g.Add("users", ("name", "Developer"));
+        var key = g.Key(user);
+        var model = Obj(("name", "Demo"), ("description", "**Fast**"), ("rates", Obj(("expenseInput", 42))));
+        var id = g.Manage("models", model).Number("id");
+        Assert.Empty(Catalog());
+        foreach (var name in new[] { "internalA", "internalB", "internalC" })
+        {
+            var cid = g.Add("channels", ("name", name), ("baseUrl", mock.Url), ("secret", Secret),
+                ("protocols", name == "internalB" ? "messages" : "chat"));
+            var binding = Obj(("modelId", id), ("channelId", cid), ("upstream", name), ("priority", 10));
+            if (name == "internalC") binding["rates"] = Obj(("fee", 125));
+            g.Manage("bindings", binding);
+        }
+        var product = Assert.Single(Catalog())!;
+        CheckRedaction(product.ToJsonString(), Secret, mock.Url, "internal", "expense", "priority", "grants");
+        Assert.Equal("**Fast**", product.Text("description"));
+        Assert.Equal(2, product.Items("prices").Count);
+        Assert.Contains(product.Items("capabilities"), item => item!.ToString() == "messages");
+        model = model.With(("id", id), ("grants", new JsonArray(1)));
+        g.Manage("models", model);
+        Assert.Empty(Catalog());
+        g.Manage("models", model.With(("listed", true)));
+        Assert.Single(Catalog());
+        Assert.Empty(g.Call("/v1/models", key).Items("data"));
+        g.Manage("models", model.With(("listed", false), ("grants", new JsonArray())));
+        Assert.Empty(Catalog());
+        Assert.Single(g.Call("/v1/models", key).Items("data"));
+        g.Manage("models", model.With(("listed", true), ("enabled", false)));
+        Assert.Empty(Catalog());
+    }
+
+    [Fact]
     public async Task PricingReservationsAndFairAdmission()
     {
         using var g = new Gateway();
