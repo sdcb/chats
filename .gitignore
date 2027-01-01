@@ -12,3 +12,4 @@ data/
 __pycache__/
 *.log
 .DS_Store
+/src/Chats/Properties/launchSettings.json
