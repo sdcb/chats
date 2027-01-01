@@ -128,14 +128,15 @@ sealed partial class Store : IDisposable
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
     public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "", bool activity = true) => new(
-        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url,capability_revision FROM channels ORDER BY id",
+        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url,capability_revision,(SELECT latency FROM probes WHERE channel=channels.id AND status BETWEEN 200 AND 299 ORDER BY created DESC,protocol LIMIT 1) FROM channels ORDER BY id",
             r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9), r.GetInt64(10),
- Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)))),
+ Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)), Optional(r, 11))),
         Read("SELECT id,name,input_price,output_price,enabled,rates,context,display,description,listed FROM models ORDER BY id",
             r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4), Rates.Parse(Str(r, 5)), r.GetInt32(6), Str(r, 7),
                 Read("SELECT user_id FROM grants WHERE model_id=$p0", g => g.GetInt64(0), r.GetInt64(0)), Str(r, 8), r.IsDBNull(9) ? null : r.GetBoolean(9))),
-        Read("SELECT model_id,channel_id,upstream,priority,weight,protocols,rates FROM channel_models ORDER BY priority DESC,channel_id",
-            r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), Rates.Parse(Str(r, 6)))),
+        Read("SELECT b.model_id,b.channel_id,b.upstream,b.priority,b.weight,b.protocols,b.rates,c.protocols FROM channel_models b JOIN channels c ON b.channel_id=c.id ORDER BY b.priority DESC,b.channel_id,b.model_id",
+            r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), Rates.Parse(Str(r, 6)),
+                Effective(r.GetInt64(1), r.GetString(2), r.GetString(7), r.GetString(5)))),
         Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id", AccountRow),
         [],
         !activity ? [] : Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
@@ -201,6 +202,18 @@ sealed partial class Store : IDisposable
         switch (resource)
         {
             case "policy": return SetPolicy(x);
+            case "channel-status":
+            case "channel-maintenance":
+                var sql = resource == "channel-status"
+                    ? "UPDATE channels SET enabled=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2"
+                    : "UPDATE channels SET maintenance=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2";
+                if (Run(sql, resource == "channel-status" ? x.Enabled : x.Maintenance, x.Id, x.Revision) != 1)
+                    throw new ArgumentException("Channel changed. Refresh and retry.");
+                return new(x.Id);
+            case "model-status":
+                if (Run("UPDATE models SET enabled=$p0 WHERE id=$p1 AND enabled<>$p0", x.Enabled, x.Id) != 1)
+                    throw new ArgumentException("Model changed. Refresh and retry.");
+                return new(x.Id);
             case "channels":
                 string url = DraftChecks.Endpoint(x.BaseUrl, x.Secret);
                 if (x.Id != 0 && x.Secret == null && Number("SELECT count(*) FROM channels WHERE id=$p0 AND base_url<>$p1 AND secret<>''", x.Id, url) > 0)

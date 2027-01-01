@@ -15,7 +15,6 @@ import {
   EyeOff,
   Globe2,
   KeyRound,
-  Layers3,
   LogOut,
   Menu,
   MessageSquareText,
@@ -40,6 +39,7 @@ import {
   type State,
   type Translate,
 } from './api'
+import { Routes } from './routes'
 import { Resources, Editor, type Edit } from './resources'
 import { Catalog } from './catalog'
 import { Workspace } from './workspace'
@@ -58,8 +58,7 @@ const icons = {
   logs: ScrollText,
   stats: Activity,
   ledger: Wallet,
-  channels: Network,
-  models: Layers3,
+  routes: Network,
   users: UsersRound,
   monitor: Activity,
   diagnostics: Terminal,
@@ -69,6 +68,7 @@ const icons = {
 type Page = keyof typeof icons
 const pages = Object.keys(icons) as Page[]
 function current(): Page {
+  if (['/models', '/channels'].includes(location.pathname)) return 'routes'
   const p = location.pathname.slice(1) as Page
   return pages.includes(p) ? p : 'overview'
 }
@@ -235,8 +235,7 @@ function App() {
     site: t('站点设置', 'Site settings'),
     overview: t('概览', 'Overview'),
     playground: 'Playground',
-    channels: t('渠道', 'Channels'),
-    models: t('模型', 'Models'),
+    routes: t('模型路由', 'Model routing'),
     keys: t('API 密钥', 'API keys'),
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
@@ -411,7 +410,7 @@ function App() {
                 <div key={p}>
                   {p === 'overview' && <small>{t('工作区', 'Workspace')}</small>}
                   {p === 'logs' && <small>{t('用量与计费', 'Usage & billing')}</small>}
-                  {p === 'channels' && <small>{t('网关管理', 'Gateway')}</small>}
+                  {p === 'routes' && <small>{t('网关管理', 'Gateway')}</small>}
                   {p === 'diagnostics' && <small>{t('系统管理', 'System')}</small>}
                   <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
                     <Icon />
@@ -466,7 +465,7 @@ function App() {
                   <RefreshCw className={busy ? 'spin' : ''} />
                 </button>
               )}
-              {['users', 'channels', 'models', 'keys'].includes(page) && (
+              {['users', 'keys'].includes(page) && (
                 <button className="primary" onClick={() => editor({ resource: page })}>
                   <Plus />
                   {t('新建', 'New')}
@@ -520,7 +519,7 @@ function App() {
             />
           )}
           {page === 'playground' && (
-            <Playground icon={iconUrl(site)} state={s} t={t} setup={() => go('models')} />
+            <Playground icon={iconUrl(site)} state={s} t={t} setup={() => go('routes')} />
           )}
           {page === 'account' && (
             <form
@@ -561,9 +560,8 @@ function App() {
             <SiteEditor site={site} publish={publishSite} t={t} />
           )}
           {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
-          {s.me.admin && ['users', 'channels', 'models'].includes(page) && (
-            <Resources page={page} s={s} t={t} edit={editor} save={save} />
-          )}
+          {s.me.admin && page === 'routes' && <Routes s={s} t={t} edit={editor} refresh={refresh} />}
+          {s.me.admin && page === 'users' && <Resources page={page} s={s} t={t} edit={editor} save={save} />}
         </main>
       </div>
       {edit && <Editor edit={edit} s={s} t={t} close={() => editor(null)} save={save} />}

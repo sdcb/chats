@@ -2,9 +2,10 @@ using System.Text.Json.Serialization;
 
 namespace Chats;
 
-record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry, bool Maintenance, string? HealthPath, long Revision, string[] ReviewedModels);
+record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecret, string Protocols, int Timeout, bool Retry, bool Maintenance, string? HealthPath, long Revision, string[] ReviewedModels, long? LastProbeMs);
 record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled, Rates? Rates = null, int Context = 0, string? Display = null, long[]? Grants = null, string? Description = null, bool? Listed = null);
-record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates);
+record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates, string[] Effective);
+record RouteLoad(long Channel, int Active, int? Capacity);
 record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, bool Admin = false, string? Email = null);
 record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires, long? Budget, string? Models, string? Suffix, long? Created, bool Copyable, bool Restricted, long Spent, long? LastUsed);
 record Hour(long HourStart, long Requests, long Errors, long Input, long Output, long Cost, long DurationMs);
@@ -66,6 +67,7 @@ sealed class Meter
 [JsonSerializable(typeof(SocketError))]
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(AnthropicFailure))]
+[JsonSerializable(typeof(RouteLoad[]))]
 [JsonSerializable(typeof(Dashboard))]
 [JsonSerializable(typeof(Conversation))]
 [JsonSerializable(typeof(Conversation[]))]

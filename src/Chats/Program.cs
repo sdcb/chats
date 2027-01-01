@@ -269,6 +269,16 @@ app.MapPost("/api/pools", new RequestDelegate(async ctx =>
     engine.Modify(() => db.ConfigurePool(input, actor.UserId));
     ctx.Response.StatusCode = 204;
 }));
+app.MapGet("/api/route-load", new RequestDelegate(async ctx =>
+{
+    if (!Access.Current(ctx)!.Admin) { await WebError.Send(ctx, 403, "Forbidden."); return; }
+    var limits = engine.Data.Policies.Where(p => p.Scope == "channel" && p.Mode == "enforce")
+        .ToDictionary(p => p.Target, p => (int?)p.Capacity);
+    var counts = Admission.Snapshot().Item1.CountBy(r => r.Channel).ToDictionary();
+    var loads = counts.Keys.Union(limits.Keys)
+        .Select(id => new RouteLoad(id, counts.GetValueOrDefault(id), limits.GetValueOrDefault(id))).ToArray();
+    await ctx.Response.WriteAsJsonAsync(loads, Wire.Default.RouteLoadArray);
+}));
 app.MapGet("/api/monitor", new RequestDelegate(async ctx =>
 {
     if (!Access.Current(ctx)!.Admin) { await WebError.Send(ctx, 403, "Forbidden."); return; }

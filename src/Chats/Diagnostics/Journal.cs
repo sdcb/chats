@@ -82,7 +82,7 @@ sealed partial class Journal : IAsyncDisposable
             {
                 var template = (ctx.GetEndpoint() as RouteEndpoint)?.RoutePattern.RawText;
                 if (template == "/api/manage/{resource}" && ctx.Request.RouteValues["resource"] is string resource &&
-                    resource is "users" or "channels" or "models" or "bindings" or "keys" or "credit" or "revoke" or "unbind") template = "/api/manage/" + resource;
+                    resource is "channel-maintenance" or "channel-status" or "model-status" or "users" or "channels" or "models" or "bindings" or "keys" or "credit" or "revoke" or "unbind") template = "/api/manage/" + resource;
                 var action = ctx.Request.Method is "POST" or "GET" or "DELETE" or "PATCH" or "PUT" or "HEAD" or "OPTIONS" ? ctx.Request.Method : "OTHER";
                 var id = ctx.Response.Headers["X-Request-Id"].ToString();
                 Emit(new("http", action + " " + (template ?? "unmatched"), ctx.RequestAborted.IsCancellationRequested ? 499 : ctx.Response.StatusCode,

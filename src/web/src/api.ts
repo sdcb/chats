@@ -17,6 +17,7 @@ export type Rates = Partial<
 export type Channel = {
   revision: number
   reviewedModels: string[]
+  lastProbeMs?: number
   protocols: string
   timeout: number
   maintenance: boolean
@@ -42,6 +43,7 @@ export type Model = {
   enabled: boolean
 }
 export type Binding = {
+  effective: string[]
   weight: number
   protocols: string
   rates?: Rates

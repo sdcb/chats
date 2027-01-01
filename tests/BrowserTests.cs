@@ -4,6 +4,47 @@ using static Microsoft.Playwright.Assertions;
 public partial class BrowserTests
 {
     [Fact(Explicit = true)]
+    public async Task MultiModelRouting()
+    {
+        using var g = new Gateway();
+        await using var mock = new Upstream();
+        await mock.Start();
+        await g.Start();
+        var channel = g.Add("channels", ("name", "Shared"), ("baseUrl", mock.Url), ("secret", Secret));
+        for (int i = 0; i < 6; i++)
+        {
+            var id = g.Add("models", ("name", $"Public-{i}"));
+            g.Add("bindings", ("modelId", id), ("channelId", channel), ("upstream", $"remote-{i}"), ("priority", 100));
+        }
+        using var playwright = await Playwright.CreateAsync();
+        await using var browser = await playwright.Chromium.LaunchAsync();
+        var page = await browser.NewPageAsync(new() { Locale = "en-US" });
+        page.SetDefaultTimeout(7000);
+        await page.GotoAsync(g.Url + "/channels");
+        await page.Locator("input[name=key]").FillAsync(g.Admin);
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync();
+        var wires = page.Locator(".route-wires g");
+        await Expect(wires).ToHaveCountAsync(6);
+        await page.GetByText("6 bindings", new() { Exact = true }).ClickAsync();
+        await Expect(page.Locator("[data-channel] i[data-port]")).ToHaveCountAsync(6);
+        await Expect(page.Locator(".route-power").First).ToHaveCSSAsync("height", "18px");
+        var folder = Directory.CreateDirectory(Path.Combine(Gateway.Repo, "artifacts", "screenshots")).FullName;
+        await page.ScreenshotAsync(new() { Path = Path.Combine(folder, "multi-model.png"), FullPage = true });
+        await page.Locator(".route-tools input").FillAsync("remote-4");
+        await Expect(wires).ToHaveCountAsync(1);
+        await Expect(page.Locator(".route-name").First).ToHaveTextAsync("Public-4");
+        await wires.Locator("path.hit").ClickAsync();
+        await Expect(page.Locator("[name=upstream]")).ToHaveValueAsync("remote-4");
+        await page.GetByText("Discover models", new() { Exact = true }).ClickAsync();
+        await Expect(page.Locator("#binding-options option[value=draft-model]")).ToHaveCountAsync(1);
+        await page.Keyboard.PressAsync("Escape");
+        await page.Locator(".route-tools input").ClearAsync();
+        await page.SetViewportSizeAsync(390, 844);
+        await Expect(page.Locator(".linear .upstream")).ToHaveCountAsync(6);
+        Assert.True(await page.EvaluateAsync<bool>("document.documentElement.scrollWidth<=innerWidth"));
+    }
+
+    [Fact(Explicit = true)]
     public async Task PlaygroundAndAdministration()
     {
         using var g = new Gateway();
@@ -54,12 +95,12 @@ public partial class BrowserTests
         await Expect(Find(".secret")).ToBeVisibleAsync();
         await Button("Done").ClickAsync();
         await Expect(Find(".start")).ToHaveCountAsync(0);
-        await Nav("Models");
+        await Nav("Model routing");
         await Expect(Button("Bind")).ToHaveCountAsync(1);
         await Button("Bind").ClickAsync();
         await Expect(Find("input[name=upstream]")).ToHaveValueAsync("upstream-model");
         await page.Keyboard.PressAsync("Escape");
-        await Button("Edit").ClickAsync();
+        await Button("Example").ClickAsync();
         await Find("textarea[name=description]").FillAsync("For **coding**");
         await Find("dialog .primary").ClickAsync();
         await Expect(Find("dialog")).ToHaveCountAsync(0);
@@ -192,12 +233,12 @@ public partial class BrowserTests
         await Expect(Find("html")).ToHaveAttributeAsync("data-theme", "light");
         await page.EmulateMediaAsync(new() { ColorScheme = ColorScheme.Light });
         await Expect(Find("html")).ToHaveAttributeAsync("data-theme", "light");
-        await Nav("Channels");
+        await Nav("Model routing");
         var drawer = Find("dialog.drawer");
         async Task EditCapabilities()
         {
             await Expect(Button("Capabilities")).ToHaveCountAsync(0);
-            await Button("Edit").ClickAsync();
+            await Button("Lab").ClickAsync();
             await drawer.GetByText("Models & capabilities").ClickAsync();
         }
         await EditCapabilities();
@@ -232,7 +273,7 @@ public partial class BrowserTests
         await Expect(compact).ToHaveValueAsync("on");
         await page.Keyboard.PressAsync("Escape");
         await Expect(drawer).ToHaveCountAsync(0);
-        await Button("New").ClickAsync();
+        await Button("New channel").ClickAsync();
         await drawer.Locator("[name=name]").FillAsync("Uncommitted");
         await drawer.Locator("[name=url]").FillAsync(mock.Url);
         await drawer.GetByText("Models & capabilities").ClickAsync();
@@ -250,18 +291,18 @@ public partial class BrowserTests
         await Expect(drawer).ToHaveCountAsync(0);
         page.Dialog -= Accept;
         Assert.Single(g.Overview().Items("channels"));
-        await Button("Edit").ClickAsync();
+        await Button("Lab").ClickAsync();
         await drawer.GetByText("Advanced", new() { Exact = true }).ClickAsync();
         await drawer.Locator("[name=maintenance]").CheckAsync();
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
         await Expect(Find(".badge.maintenance")).ToHaveTextAsync("Maintenance");
         Assert.Empty(g.Call("/api/catalog").AsArray());
-        await Expect(Find("tbody .badge.healthy")).ToHaveCountAsync(0);
-        await Button("Edit").ClickAsync();
+        await Expect(Find(".route-wires .maintenance")).ToHaveCountAsync(1);
+        await Button("Lab").ClickAsync();
         await drawer.GetByText("Advanced", new() { Exact = true }).ClickAsync();
         await drawer.Locator("[name=maintenance]").UncheckAsync();
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
-        await Expect(Find("tbody .badge.healthy")).ToHaveCountAsync(1);
+        await Expect(Find(".route-wires .primary-link")).ToHaveCountAsync(1);
         await Nav("Overview");
         var second = g.Add("channels", ("name", "Secondary"), ("baseUrl", mock.Url));
         await page.GotoAsync(g.Url + "/models");
@@ -273,6 +314,32 @@ public partial class BrowserTests
         await channels.SelectOptionAsync(first);
         await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("upstream-model");
         await page.Keyboard.PressAsync("Escape");
+        var target = Find($"[data-channel='{second}']");
+        await Find(".route-port").ClickAsync();
+        await target.Locator(".route-target").ClickAsync();
+        await Expect(channels).ToHaveValueAsync(second.ToString());
+        await drawer.Locator("[name=upstream]").FillAsync("fallback");
+        await drawer.Locator("[name=priority]").FillAsync("10");
+        await drawer.Locator(".primary").ClickAsync();
+        await Expect(Find(".route-wires .backup")).ToHaveCountAsync(1);
+        await target.Locator(".route-power").ClickAsync();
+        await Expect(Find(".route-wires .disabled")).ToHaveCountAsync(1);
+        await target.Locator(".route-power").ClickAsync();
+        await Expect(Find(".route-wires .backup")).ToHaveCountAsync(1);
+        await target.GetByText("Maintenance", new() { Exact = true }).ClickAsync();
+        await Expect(Find(".route-wires .maintenance")).ToHaveCountAsync(1);
+        await target.GetByText("Resume").ClickAsync();
+        await Expect(Find(".route-wires .backup")).ToHaveCountAsync(1);
+        await Find(".route-port").DragToAsync(target);
+        await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("fallback");
+        await page.Keyboard.PressAsync("Escape");
+        await Shot("model-routing");
+        await Button("List").ClickAsync();
+        await Expect(Find(".linear .upstream")).ToHaveCountAsync(2);
+        await Button("Graph").ClickAsync();
+        await Find(".route-tools input").FillAsync("fallback");
+        await Expect(Find(".route-wires g")).ToHaveCountAsync(1);
+        await Find(".route-tools input").ClearAsync();
         await Nav("Overview");
         await Find("header button").Last.ClickAsync();
         await page.GetByText("中文").ClickAsync();
@@ -287,7 +354,7 @@ public partial class BrowserTests
             await Title(title);
             await Expect(palette).ToContainTextAsync(title);
         }
-        foreach (var name in new[] { "模型", "渠道", "用户", "API 密钥", "账单明细", "用量统计", "使用日志", "运行日志", "概览" })
+        foreach (var name in new[] { "模型路由", "用户", "API 密钥", "账单明细", "用量统计", "使用日志", "运行日志", "概览" })
         {
             await Find("header .mobile").ClickAsync();
             await Nav(name);

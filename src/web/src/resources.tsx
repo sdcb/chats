@@ -1,8 +1,9 @@
 import { Capabilities, ProtocolFields, collect, type Reviews } from './capabilities'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, ChevronRight, Link2, Pencil, Plus, Unlink, X } from 'lucide-react'
+import { Check, ChevronRight, Pencil, Plus, X } from 'lucide-react'
 import {
   money,
+  request,
   type Rates,
   type Account,
   type Binding,
@@ -48,109 +49,7 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
   }
   const op = t('操作', 'Actions'),
     status = t('状态', 'Status'),
-    name = t('名称', 'Name'),
     user = t('用户', 'User')
-  if (page === 'channels')
-    return (
-      <>
-        <p className="subtitle">
-          {t(
-            '配置可信的 OpenAI 兼容地址。密钥只在服务端使用。',
-            'Configure trusted OpenAI-compatible endpoints. Secrets stay on the server.',
-          )}
-        </p>
-        {table(
-          [name, 'Base URL', t('上游密钥', 'Credential'), status, op],
-          s.channels.map((c) => (
-            <tr key={c.id}>
-              <td>
-                <strong>{c.name}</strong>
-              </td>
-              <td>
-                {c.baseUrl}
-                <p>
-                  {c.protocols
-                    .split(',')
-                    .filter((v) => !v.includes('-'))
-                    .join(' · ')}
-                </p>
-              </td>
-              <td>{c.hasSecret ? '••••••••' : '—'}</td>
-              <td>
-                {(!c.maintenance || !c.enabled) && badge(c.enabled)}
-                {c.maintenance && <span className="badge maintenance">{t('维护', 'Maintenance')}</span>}
-              </td>
-              <td>{editBtn(c)}</td>
-            </tr>
-          )),
-          t('新建渠道以连接上游服务。', 'Add your first upstream channel.'),
-        )}
-      </>
-    )
-  if (page === 'models')
-    return (
-      <>
-        <p className="subtitle">
-          {t(
-            '客户端使用模型名。网关选择优先级最高的可用渠道，同优先级按权重选择。',
-            'Clients use the public name. The highest enabled priority wins, then weighted selection.',
-          )}
-        </p>
-        {table(
-          [
-            t('模型', 'Model'),
-            t('输入 / 输出 · 每百万', 'In / out · per million'),
-            status,
-            t('渠道', 'Channel'),
-            t('上游模型', 'Upstream model'),
-            t('优先级 × 权重', 'Priority × weight'),
-            op,
-          ],
-          s.models.flatMap((m) => {
-            const bindings = s.bindings.filter((b) => b.modelId === m.id)
-            return (bindings.length ? bindings : [undefined]).map((b, i) => {
-              const c = s.channels.find((a) => a.id === b?.channelId)
-              return (
-                <tr key={m.id + '-' + (c?.id ?? 0)}>
-                  <td>
-                    <strong>{m.name}</strong>
-                  </td>
-                  <td>
-                    {money(m.inputPrice)} / {money(m.outputPrice)}
-                  </td>
-                  <td>{badge(m.enabled)}</td>
-                  <td>
-                    {c?.name ?? '—'} {c && (!c.enabled || c.maintenance) && badge(false)}
-                  </td>
-                  <td>{b?.upstream ?? '—'}</td>
-                  <td>{b ? b.priority + ' × ' + b.weight : '—'}</td>
-                  <td>
-                    <div className="row">
-                      {!i && editBtn(m)}
-                      <button onClick={() => edit({ resource: 'bindings', item: b ?? { modelId: m.id } })}>
-                        <Link2 />
-                        {t('绑定', 'Bind')}
-                      </button>
-                      {b && (
-                        <>
-                          <button
-                            title={t('解绑', 'Unbind')}
-                            onClick={() => edit({ resource: 'unbind', item: b })}
-                          >
-                            <Unlink />
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </td>
-                </tr>
-              )
-            })
-          }),
-          t('请创建模型', 'Add your first model'),
-        )}
-      </>
-    )
   if (page === 'users')
     return (
       <>
@@ -191,13 +90,59 @@ export function Editor({
   close,
 }: Props & { edit: Edit; close: () => void }) {
   const [channel, pickChannel] = useState(initial.channelId ?? s.channels[0]?.id)
-  const selectBinding = r === 'bindings' && !!initial.modelId
+  const selectBinding = r === 'bindings'
+  const [model, pickModel] = useState(
+    initial.modelId ??
+      s.models.find((m) => m.name === initial.upstream)?.id ??
+      s.models.find((m) => !s.bindings.some((b) => b.modelId === m.id && b.channelId === channel))?.id ??
+      s.models[0]?.id,
+  )
+  const bound = s.bindings.find((b) => b.modelId === model && b.channelId === channel)
+  const target = s.channels.find((c) => c.id === channel)
+  const [discovered, remember] = useState<Record<number, string[]>>({})
+  const known = [
+    ...new Set([
+      ...(target?.reviewedModels ?? []),
+      ...s.bindings.filter((b) => b.channelId === channel).map((b) => b.upstream),
+    ]),
+  ]
+  const match = s.models.find((m) => m.id === model)?.name
   const x: Item = selectBinding
-    ? (s.bindings.find((b) => b.modelId === initial.modelId && b.channelId === channel) ?? {
-        modelId: initial.modelId,
+    ? (bound ?? {
+        modelId: model,
         channelId: channel,
+        upstream:
+          initial.channelId === channel && initial.upstream && !initial.modelId
+            ? initial.upstream
+            : (known.find((n) => n === match) ?? discovered[channel]?.find((n) => n === match)),
       })
     : initial
+  async function discover() {
+    if (!target) return
+    const abort = (controller.current = new AbortController())
+    run(true)
+    fail('')
+    try {
+      const response = await request(
+        'channels/discover',
+        { channel: target.id, revision: target.revision, baseUrl: target.baseUrl },
+        abort.signal,
+      )
+      const items: string[] = await response.json()
+      remember((prev) => ({ ...prev, [target.id]: items }))
+      const input = form.current?.elements.namedItem('upstream') as HTMLInputElement
+      if (input && !input.value && match && items.includes(match)) {
+        input.value = match
+        mark()
+      }
+      if (!items.length) fail(t('没有发现模型', 'No models discovered'))
+    } catch (e) {
+      if (!abort.signal.aborted) fail((e as Error).message)
+    } finally {
+      run(false)
+      controller.current = null
+    }
+  }
   const [listed, setListed] = useState(x.listed)
   const [restricted, restrict] = useState(!!x.grants?.length)
   const [error, fail] = useState(''),
@@ -246,14 +191,15 @@ export function Editor({
     const input = e.target as HTMLInputElement
     if (!input.name) return
     if (input.name === 'grant') restrict(!!form.current?.querySelector('[name=grant]:checked'))
-    if (selectBinding && input.name === 'channel') {
+    if (selectBinding && ['channel', 'model'].includes(input.name)) {
       if (dirty.current && !window.confirm(t('放弃未保存的修改？', 'Discard unsaved changes?'))) {
-        input.value = String(channel)
+        input.value = String(input.name === 'channel' ? channel : model)
         return
       }
       fail('')
       dirty.current = false
-      pickChannel(Number(input.value))
+      if (input.name === 'channel') pickChannel(Number(input.value))
+      else pickModel(Number(input.value))
       return
     }
     mark()
@@ -348,7 +294,9 @@ export function Editor({
           name={name}
           defaultValue={id}
           required
-          disabled={!!id && !(selectBinding && name === 'channel')}
+          disabled={
+            running || (name === 'model' ? !!initial.modelId : !!initial.channelId && !initial.modelId)
+          }
         >
           {!items.length && <option value="">{t('请先创建', 'Create first')}</option>}
           {items.map((i) => (
@@ -449,7 +397,7 @@ export function Editor({
             ))}
           </div>
         )}
-        <div className="editor-body" key={selectBinding ? channel : undefined}>
+        <div className="editor-body" key={selectBinding ? channel + '-' + model : undefined}>
           <div hidden={section !== 0}>
             {['channels', 'models', 'users', 'keys'].includes(r) && (
               <label>
@@ -534,8 +482,23 @@ export function Editor({
                 {selector(t('渠道', 'Channel'), 'channel', s.channels, x.channelId)}
                 <label>
                   {t('上游模型 ID', 'Upstream model ID')}
-                  <input name="upstream" defaultValue={x.upstream} required />
+                  <input
+                    name="upstream"
+                    list="binding-options"
+                    maxLength={256}
+                    defaultValue={x.upstream}
+                    required
+                  />
+                  <datalist id="binding-options">
+                    {[...new Set([...known, ...(discovered[channel] ?? [])])].map((n) => (
+                      <option key={n} value={n} />
+                    ))}
+                  </datalist>
                 </label>
+                <button type="button" disabled={!target || running} onClick={discover}>
+                  {running ? t('发现中…', 'Discovering…') : t('发现模型', 'Discover models')}
+                  {discovered[channel] && ' · ' + discovered[channel].length}
+                </button>
                 <label>
                   {t('优先级', 'Priority')}
                   <input name="priority" type="number" defaultValue={x.priority ?? 100} required />

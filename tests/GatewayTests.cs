@@ -1,6 +1,37 @@
 public class GatewayTests
 {
     [Fact]
+    public async Task RoutingSwitchesPreserveConfiguration()
+    {
+        using var g = new Gateway();
+        await using var mock = new Upstream();
+        await mock.Start();
+        await g.Start();
+        var c = g.Add("channels", ("name", "Fixture"), ("baseUrl", mock.Url), ("secret", Secret),
+            ("timeout", 91), ("protocols", "chat,messages"));
+        var m = g.Add("models", ("name", "Public"), ("description", "Persistent"), ("inputPrice", 42000));
+        g.Add("bindings", ("modelId", m), ("channelId", c), ("upstream", "first"));
+        var rev = g.Overview()["channels"]![0]!.Number("revision");
+        var maintenance = Obj(("id", c), ("revision", rev), ("maintenance", true));
+        g.Manage("channel-maintenance", maintenance);
+        g.Manage("channel-status", maintenance.With(("enabled", false)), 400);
+        Assert.Empty(g.Call("/api/catalog").AsArray());
+        var channel = g.Overview()["channels"]![0]!;
+        Assert.True(channel.Flag("enabled") && channel.Flag("maintenance") && channel.Flag("hasSecret"));
+        Assert.Equal(91, channel.Number("timeout"));
+        Assert.Contains("messages", channel.Text("protocols"));
+        g.Manage("channel-maintenance", maintenance.With(("revision", rev + 1), ("maintenance", false)));
+        g.Manage("model-status", Obj(("id", m), ("enabled", false)));
+        Assert.Empty(g.Call("/api/catalog").AsArray());
+        g.Manage("model-status", Obj(("id", m), ("enabled", true)));
+        var item = Assert.Single(g.Call("/api/catalog").AsArray())!;
+        Assert.Equal("Persistent", item.Text("description"));
+        Assert.Equal(42000, item["prices"]![0]!.Number("input"));
+        g.Raw("/api/route-load", status: 401);
+        g.Call("/api/route-load", g.Admin);
+    }
+
+    [Fact]
     public async Task PublicCatalog()
     {
         using var g = new Gateway();

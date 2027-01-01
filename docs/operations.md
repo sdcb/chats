@@ -166,3 +166,9 @@ Visitors can open `/catalog` or read `GET /api/catalog` without signing in. Only
 The catalog combines capabilities across eligible routes and lists distinct customer prices. A single route may support only a subset of those capabilities. Base indicates the ordinary protocol endpoint. WebSocket and Compact can be available independently. Identical cache and input rates are shown once. Zero per-call fees are omitted. Listing a model does not authorize calls. Use `/v1/models` with your own key to check access.
 
 This update adds model metadata in gateway schema 3. Back up your data and stop the previous server before upgrading from schema 2. Same-port takeover requires matching schema versions.
+
+## Model routing
+
+Use the administrator's **Model routing** page at `/routes`. Existing `/models` and `/channels` bookmarks open the same view. Drag a model port to a channel or click the port and then the channel. Click a name for the full editor. Click a line or an upstream ID to edit that pair. **Discover models** fetches suggestions without creating bindings. Each public model can map to one upstream ID per channel. Channels with more than five bindings start collapsed. Search expands matching rows. List mode is the default on phones.
+
+Solid lines show the highest eligible priority by configuration. Actual selection also depends on caller access, required capabilities and runtime health. A channel supplies defaults, each upstream model can override them, and a binding can narrow them further. Status and maintenance switches take effect immediately for new routing decisions. The admin-only load endpoint returns aggregate active counts and enforced channel limits every five seconds while this view is visible. Probe time shows the most recent successful measurement on refresh. No schema change is needed.
