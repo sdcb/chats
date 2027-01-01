@@ -1,6 +1,6 @@
 import { Capabilities, ProtocolFields, collect, type Reviews } from './capabilities'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Check, ChevronRight, Pencil, Plus, X } from 'lucide-react'
+import { Check, ChevronRight, Pencil, Plus, Unlink, X } from 'lucide-react'
 import {
   money,
   request,
@@ -82,13 +82,32 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
   return null
 }
 
-export function Editor({
+type EditorProps = Props & { edit: Edit; close: () => void }
+
+export function Editor(props: EditorProps) {
+  const [removing, remove] = useState<Binding>()
+  return (
+    <>
+      <ResourceDialog {...props} onUnbind={remove} />
+      {removing && (
+        <ResourceDialog
+          {...props}
+          edit={{ resource: 'unbind', item: removing }}
+          close={() => remove(undefined)}
+        />
+      )}
+    </>
+  )
+}
+
+function ResourceDialog({
   edit: { resource: r, item: initial = {}, tab = 0 },
   s,
   t,
   save,
   close,
-}: Props & { edit: Edit; close: () => void }) {
+  onUnbind,
+}: EditorProps & { onUnbind?: (binding: Binding) => void }) {
   const [channel, pickChannel] = useState(initial.channelId ?? s.channels[0]?.id)
   const selectBinding = r === 'bindings'
   const [model, pickModel] = useState(
@@ -751,7 +770,9 @@ export function Editor({
               {r === 'revoke'
                 ? t('撤销后客户端将无法再使用此密钥。', 'Clients will lose access with this key.')
                 : t('确认移除此渠道绑定？', 'Remove this channel binding?')}{' '}
-              {x.name || x.upstream}
+              {r === 'unbind'
+                ? [s.models.find((m) => m.id === x.modelId)?.name, target?.name, x.upstream].join(' → ')
+                : x.name}
             </p>
           )}
         </div>
@@ -761,6 +782,17 @@ export function Editor({
           </p>
         )}
         <div className="actions">
+          {selectBinding && bound && onUnbind && (
+            <button
+              type="button"
+              className="unbind-action"
+              disabled={busy || running}
+              onClick={() => onUnbind(bound)}
+            >
+              <Unlink />
+              {t('解除绑定', 'Remove binding')}
+            </button>
+          )}
           <button type="button" disabled={busy} onClick={dismiss}>
             {t('取消', 'Cancel')}
           </button>

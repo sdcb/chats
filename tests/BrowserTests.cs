@@ -311,6 +311,7 @@ public partial class BrowserTests
         var first = await channels.InputValueAsync();
         await channels.SelectOptionAsync(second.ToString());
         await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("");
+        await Expect(drawer.Locator(".unbind-action")).ToHaveCountAsync(0);
         await channels.SelectOptionAsync(first);
         await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("upstream-model");
         await page.Keyboard.PressAsync("Escape");
@@ -340,6 +341,19 @@ public partial class BrowserTests
         await Find(".route-tools input").FillAsync("fallback");
         await Expect(Find(".route-wires g")).ToHaveCountAsync(1);
         await Find(".route-tools input").ClearAsync();
+        await Button("Bind").ClickAsync();
+        await channels.SelectOptionAsync(second.ToString());
+        await drawer.Locator("[name=upstream]").FillAsync("unsaved");
+        await Button("Remove binding").ClickAsync();
+        var confirm = Find("dialog:not(.drawer)");
+        await Expect(confirm).ToContainTextAsync("Example → Secondary → fallback");
+        await confirm.GetByText("Cancel", new() { Exact = true }).ClickAsync();
+        await Expect(drawer.Locator("[name=upstream]")).ToHaveValueAsync("unsaved");
+        await Button("Remove binding").ClickAsync();
+        await confirm.GetByText("Confirm", new() { Exact = true }).ClickAsync();
+        await Expect(Find("dialog")).ToHaveCountAsync(0);
+        await Expect(Find(".route-wires g")).ToHaveCountAsync(1);
+        Assert.Equal("upstream-model", Assert.Single(g.Overview().Items("bindings"))!.Text("upstream"));
         await Nav("Overview");
         await Find("header button").Last.ClickAsync();
         await page.GetByText("中文").ClickAsync();

@@ -1540,6 +1540,14 @@ progress {
   margin: 0;
   background: var(--bg);
 }
+.drawer .unbind-action {
+  margin-right: auto;
+  color: var(--red);
+  border-color: currentColor;
+}
+.drawer .unbind-action:hover:not(:disabled) {
+  background: var(--warn);
+}
 .drawer .editor-body {
   flex: 1;
   overflow: auto;
