@@ -31,7 +31,7 @@ try
     var columns = Inspection.CheckSchema(source, tx);
     using var db = new SqliteConnection("Data Source=:memory:");
     db.Open();
-    int accounts = 0, keys = 0, channels = 0, bindings = 0, disabledKeys = 0, paused = 0, disabledModels = 0;
+    int accounts = 0, keys = 0, channels = 0, bindings = 0, disabledKeys = 0, reviewChannels = 0, disabledModels = 0;
     var warnings = new List<string>();
     long total = 0;
     void Require(bool ok, string reason)
@@ -162,23 +162,23 @@ try
         int kind = r.IsDBNull(8) ? 0 : r.GetInt32(8);
         string url = r[2].ToString()!.Trim().TrimEnd('/');
         string secret = r[3].ToString()!;
-        bool maintenance = false;
-        void Pause(string reason)
+        bool needsReview = false;
+        void Disable(string reason)
         {
-            warnings.Add($"Channel {id} in maintenance: {reason}.");
-            maintenance = true;
+            warnings.Add($"Channel {id} disabled for review: {reason}.");
+            needsReview = true;
         }
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http") ||
             uri.Query != "" || uri.UserInfo != "" || uri.Fragment != "")
         {
-            Pause("configure a valid base URL");
+            Disable("configure a valid base URL");
             url = "https://unconfigured.invalid/v1";
         }
         else if (!url.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)) url += "/v1";
-        if (r.GetBoolean(6)) Pause("request overrides require review");
+        if (r.GetBoolean(6)) Disable("request overrides require review");
         if (Inspection.MultiKey(r[7].ToString()) || secret.Any(char.IsControl))
         {
-            Pause("multiple keys cannot be combined, configure one key");
+            Disable("multiple keys cannot be combined, configure one key");
             secret = "";
         }
         string protocols = kind switch
@@ -187,16 +187,16 @@ try
             14 => "messages,messages-stream,count",
             _ => ""
         };
-        if (protocols == "") Pause("verify protocol capabilities");
+        if (protocols == "") Disable("verify protocol capabilities");
         try
         {
             string mapping = r[5].ToString()!;
             mappings[id] = string.IsNullOrWhiteSpace(mapping) ? new() : JsonSerializer.Deserialize(mapping, MigrationJson.Default.DictionaryStringString) ?? new();
         }
-        catch (JsonException) { mappings[id] = new(); Pause("invalid model mapping"); }
-        if (maintenance) paused++;
-        Run("INSERT INTO channels(id,name,base_url,secret,enabled,protocols,maintenance) VALUES($0,$1,$2,$3,$4,$5,$6)",
-            id, r.GetString(1), url, secret, r.GetInt32(4) == 1, protocols, maintenance);
+        catch (JsonException) { mappings[id] = new(); Disable("invalid model mapping"); }
+        if (needsReview) reviewChannels++;
+        Run("INSERT INTO channels(id,name,base_url,secret,enabled,protocols) VALUES($0,$1,$2,$3,$4,$5)",
+            id, r.GetString(1), url, secret, r.GetInt32(4) == 1 && !needsReview, protocols);
         Link("channel", id, id);
         channels++;
     });
@@ -256,7 +256,7 @@ try
             Require(!right.Read(), "unexpected " + table);
         }
     }
-    var report = new Report(accounts, keys, modelIds.Count, channels, bindings, disabledKeys, disabledModels, paused, total, site.Currency!, warnings, totals);
+    var report = new Report(accounts, keys, modelIds.Count, channels, bindings, disabledKeys, disabledModels, reviewChannels, total, site.Currency!, warnings, totals);
     var replace = wizard.Confirm(report);
     Console.Error.WriteLine("Writing and verifying Chats data...");
     var backup = DestinationStore.Install(wizard.Destination, replace, db, (target, stage) =>
@@ -291,7 +291,7 @@ catch (Exception ex)
 }
 sealed class ImportError(string reason) : Exception(reason);
 record Report(int Accounts, int Keys, int Models, int Channels, int Bindings, int RestrictedKeys, int DisabledModels,
-    int MaintenanceChannels, long TotalMicroUnits, string Currency, List<string> Warnings, HistoryTotals History, string? Destination = null, string? Backup = null);
+    int ChannelsForReview, long TotalMicroUnits, string Currency, List<string> Warnings, HistoryTotals History, string? Destination = null, string? Backup = null);
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(Report))]

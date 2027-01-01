@@ -31,7 +31,7 @@ To run every case with the prerequisites installed use `dotnet test --project te
 | GatewayTests | Native usage formats, multiline events, cache pricing, protocol grants, fallback, contested funds, missing usage, manual settlement, shadow and enforced limits, two-user fairness, 48 streamed requests with eight workers |
 | DraftTests | Incremental NDJSON, concurrency, draft credentials, rollback, unbound models and independent compaction routes |
 | CapabilityTests | Discovery, separate model scopes, dry probe, override, conflict, throttle, binding eligibility and credential rotation |
-| TransportTests | Two WS turns, cancellation, shared HTTP queue, overflow, timeout, RPM, gzip, zstd, compact, key budget, diagnostics, maintenance and circuit isolation |
+| TransportTests | Two WS turns, cancellation, shared HTTP queue, overflow, timeout, RPM, gzip, zstd, compact, key budget, diagnostics, disabled channels and circuit isolation |
 | StartupTests.MaintenanceAndSnapshotRotation | Scheduled HTTP health check, pruning and paired snapshot rotation on restart |
 | MigrationTests | Disposable SQLite and PostgreSQL 16, interactive and unattended import, cancellation, replacement and backup, active instance refusal, restricted identities and keys, homepage, pricing, login and balances |
 | WorkspaceTests | One million synthetic rows, cursor page, request lookup, personal and global summaries and rebuild |

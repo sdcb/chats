@@ -52,7 +52,7 @@ sealed partial class Store
     public Target[] Targets(long id = 0) => Read("""
         SELECT c.id,c.name,c.base_url,c.secret,coalesce((SELECT b.upstream FROM channel_models b
           WHERE b.channel_id=c.id ORDER BY priority DESC,model_id LIMIT 1),''),c.protocols,c.health_url,c.capability_revision
-        FROM channels c WHERE ($p0=0 AND enabled AND NOT maintenance AND health_url IS NOT NULL) OR c.id=$p0
+        FROM channels c WHERE ($p0=0 AND enabled AND health_url IS NOT NULL) OR c.id=$p0
         """, r => new Target(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), Str(r, 6), r.GetInt64(7)), id);
     public string ProbeModel(long channel, string protocol) => Read("""
         SELECT upstream FROM channel_models WHERE channel_id=$p0 AND

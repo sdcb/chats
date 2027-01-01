@@ -1454,13 +1454,6 @@ progress {
 .badge.healthy {
   background: color-mix(in srgb, var(--ok) 11%, var(--surface));
 }
-.badge.maintenance {
-  color: var(--warn-ink);
-  background: color-mix(in srgb, #f5b400 16%, var(--surface));
-}
-.badge + .badge.maintenance {
-  margin-inline-start: 5px;
-}
 .no {
   color: var(--red);
 }

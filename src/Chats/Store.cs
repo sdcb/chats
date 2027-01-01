@@ -128,9 +128,9 @@ sealed partial class Store : IDisposable
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
     public Overview Snapshot(long before = 0, string user = "", string model = "", string channel = "", bool activity = true) => new(
-        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,maintenance,health_url,capability_revision,(SELECT latency FROM probes WHERE channel=channels.id AND status BETWEEN 200 AND 299 ORDER BY created DESC,protocol LIMIT 1) FROM channels ORDER BY id",
-            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), r.GetBoolean(8), Str(r, 9), r.GetInt64(10),
- Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)), Optional(r, 11))),
+        Read("SELECT id,name,base_url,enabled,secret<>'',protocols,timeout,retry,health_url,capability_revision,(SELECT latency FROM probes WHERE channel=channels.id AND status BETWEEN 200 AND 299 ORDER BY created DESC,protocol LIMIT 1) FROM channels ORDER BY id",
+            r => new Channel(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetBoolean(4), r.GetString(5), r.GetInt32(6), r.GetBoolean(7), Str(r, 8), r.GetInt64(9),
+ Read("SELECT DISTINCT upstream FROM capabilities WHERE channel=$p0 ORDER BY upstream", q => q.GetString(0), r.GetInt64(0)), Optional(r, 10))),
         Read("SELECT id,name,input_price,output_price,enabled,rates,context,display,description,listed FROM models ORDER BY id",
             r => new Model(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt64(3), r.GetBoolean(4), Rates.Parse(Str(r, 5)), r.GetInt32(6), Str(r, 7),
                 Read("SELECT user_id FROM grants WHERE model_id=$p0", g => g.GetInt64(0), r.GetInt64(0)), Str(r, 8), r.IsDBNull(9) ? null : r.GetBoolean(9))),
@@ -203,11 +203,8 @@ sealed partial class Store : IDisposable
         {
             case "policy": return SetPolicy(x);
             case "channel-status":
-            case "channel-maintenance":
-                var sql = resource == "channel-status"
-                    ? "UPDATE channels SET enabled=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2"
-                    : "UPDATE channels SET maintenance=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2";
-                if (Run(sql, resource == "channel-status" ? x.Enabled : x.Maintenance, x.Id, x.Revision) != 1)
+                if (Run("UPDATE channels SET enabled=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2",
+                    x.Enabled, x.Id, x.Revision) != 1)
                     throw new ArgumentException("Channel changed. Refresh and retry.");
                 return new(x.Id);
             case "model-status":

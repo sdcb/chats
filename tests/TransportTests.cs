@@ -152,19 +152,19 @@ public class TransportTests
         g.Raw(path, key, body, 429);
         Assert.Equal("rpm:shared", g.Monitor()["decisions"]![0]!.Text("scope"));
         Policy(0);
-        void Route(bool maintenance, string upstream)
+        void Route(bool enabled, string upstream)
         {
-            g.Manage("channels", Obj(("id", second), ("name", "compact,responses"), ("baseUrl", http.Url), ("protocols", "compact,responses"), ("maintenance", maintenance)));
+            g.Manage("channels", Obj(("id", second), ("name", "compact,responses"), ("baseUrl", http.Url), ("protocols", "compact,responses"), ("enabled", enabled)));
             g.Manage("bindings", Obj(("modelId", model), ("channelId", second), ("upstream", upstream)));
         }
-        Route(true, "actual");
+        Route(false, "actual");
         g.Raw(path, key, body, 404);
-        Route(false, "busy");
+        Route(true, "busy");
         int before = http.Seen.Count;
         for (int i = 0; i < 4; i++) g.Raw(path, key, body, 503);
         Assert.Equal(before + 3, http.Seen.Count);
         Assert.Equal("responses", g.Monitor()["circuits"]![0]!.Text("protocol"));
-        Route(false, "actual");
+        Route(true, "actual");
         g.Raw(compact, key, body);
     }
 }

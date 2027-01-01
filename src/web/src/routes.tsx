@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Activity, Cable, ChevronDown, ChevronUp, GitFork, List, Plus, Unlink, Wrench, X } from 'lucide-react'
+import { Activity, Cable, ChevronDown, ChevronUp, GitFork, List, Plus, Unlink, X } from 'lucide-react'
 import {
   manage,
   money,
@@ -145,44 +145,28 @@ export function Routes({ s, t, edit, refresh }: Props) {
   const byModel = groupLinks(s.bindings, (b) => b.modelId)
   const byChannel = groupLinks(s.bindings, (b) => b.channelId)
   const usable = (b: Binding) =>
-    mm.get(b.modelId)?.enabled &&
-    cc.get(b.channelId)?.enabled &&
-    !cc.get(b.channelId)?.maintenance &&
-    b.effective.length > 0
+    mm.get(b.modelId)?.enabled && cc.get(b.channelId)?.enabled && b.effective.length > 0
   const top = new Map([...byModel].map(([id, rows]) => [id, rows.find(usable)?.priority]))
   function status(b: Binding) {
     const c = cc.get(b.channelId)!
     if (!mm.get(b.modelId)?.enabled || !c.enabled) return 'disabled'
-    if (c.maintenance) return 'maintenance'
     if (!b.effective.length) return 'invalid'
     return top.get(b.modelId) === b.priority ? 'primary-link' : 'backup'
   }
   const term = query.trim().toLowerCase()
   const matches = (name: string) => name.toLowerCase().includes(term)
   const links = s.bindings.filter((b) => {
-    if (
-      filter === 'free' ||
-      (filter === 'down' && usable(b)) ||
-      (filter === 'maintenance' && !cc.get(b.channelId)?.maintenance)
-    )
-      return false
+    if (filter === 'free' || (filter === 'down' && usable(b))) return false
     return matches(b.upstream) || matches(mm.get(b.modelId)!.name) || matches(cc.get(b.channelId)!.name)
   })
   const visible = new Set(links)
   const left = new Set(links.map((b) => b.modelId)),
     right = new Set(links.map((b) => b.channelId))
   const channels = s.channels.filter(
-    (c) =>
-      right.has(c.id) ||
-      (matches(c.name) &&
-        (filter === 'all' ||
-          (filter === 'maintenance' && c.maintenance) ||
-          (filter !== 'maintenance' && !byChannel.has(c.id)))),
+    (c) => right.has(c.id) || (matches(c.name) && (filter === 'all' || !byChannel.has(c.id))),
   )
   const models = s.models.filter(
-    (m) =>
-      left.has(m.id) ||
-      (matches(m.name) && (filter === 'all' || (filter !== 'maintenance' && !byModel.has(m.id)))),
+    (m) => left.has(m.id) || (matches(m.name) && (filter === 'all' || !byModel.has(m.id))),
   )
   const order = new Map(channels.map((c, i) => [c.id, i]))
   const rank = (id: number) =>
@@ -207,15 +191,14 @@ export function Routes({ s, t, edit, refresh }: Props) {
     drag.current = undefined
     open({ modelId, channelId: c.id })
   }
-  async function toggle(resource: string, node: Channel | Model) {
+  async function toggle(node: Channel | Model) {
     pending(true)
     fail('')
     try {
-      await manage(resource, {
+      await manage('revision' in node ? 'channel-status' : 'model-status', {
         id: node.id,
         revision: 'revision' in node ? node.revision : undefined,
         enabled: !node.enabled,
-        maintenance: 'maintenance' in node ? !node.maintenance : undefined,
       })
     } catch (e) {
       fail((e as Error).message)
@@ -234,7 +217,7 @@ export function Routes({ s, t, edit, refresh }: Props) {
         aria-label={text}
         title={text}
         disabled={busy}
-        onClick={() => toggle('revision' in node ? 'channel-status' : 'model-status', node)}
+        onClick={() => toggle(node)}
       >
         <i />
       </button>
@@ -370,7 +353,6 @@ export function Routes({ s, t, edit, refresh }: Props) {
           >
             {c.name}
           </button>
-          {c.maintenance && <span className="badge maintenance">{t('维护', 'Maintenance')}</span>}
           {power(c)}
         </div>
         <div className="route-meta">
@@ -449,15 +431,6 @@ export function Routes({ s, t, edit, refresh }: Props) {
             <Activity />
             {t('协议探测', 'Probe')}
           </button>
-          <button
-            className="bare"
-            aria-pressed={c.maintenance}
-            disabled={busy}
-            onClick={() => toggle('channel-maintenance', c)}
-          >
-            <Wrench />
-            {c.maintenance ? t('结束维护', 'Resume') : t('维护', 'Maintenance')}
-          </button>
         </div>
         {source && !linear && (
           <button className="route-target" onClick={() => attach(source, c)}>
@@ -481,7 +454,6 @@ export function Routes({ s, t, edit, refresh }: Props) {
           <option value="all">{t('全部', 'All')}</option>
           <option value="free">{t('未绑定', 'Unbound')}</option>
           <option value="down">{t('不可用', 'Unavailable')}</option>
-          <option value="maintenance">{t('维护中', 'Maintenance')}</option>
         </select>
         {!small && (
           <button
@@ -521,7 +493,6 @@ export function Routes({ s, t, edit, refresh }: Props) {
               <span>{t('主路由', 'Primary')}</span>
               <span className="backup">{t('备用', 'Backup')}</span>
               <span className="disabled">{t('停用', 'Disabled')}</span>
-              <span className="maintenance">{t('维护', 'Maintenance')}</span>
               <span className="invalid">{t('无协议', 'No protocol')}</span>
               <small>
                 {t(

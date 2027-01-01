@@ -83,7 +83,7 @@ sealed partial class Store
             SELECT c.name,c.base_url,c.secret,b.upstream,m.input_price,m.output_price,m.id,c.id,b.priority,b.weight,c.timeout,c.retry,
             coalesce(b.rates,m.rates),c.protocols,b.protocols,m.name
             FROM models m JOIN channel_models b ON b.model_id=m.id JOIN channels c ON c.id=b.channel_id
-            WHERE m.enabled AND c.enabled AND NOT c.maintenance
+            WHERE m.enabled AND c.enabled
             """, r =>
         {
             var p = Rates.Parse(Str(r, 12)) ?? new Rates();

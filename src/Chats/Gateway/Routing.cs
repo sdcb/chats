@@ -20,7 +20,7 @@ sealed partial class Store
 {
     const string Routes = """
         FROM models m JOIN channel_models b ON b.model_id=m.id JOIN channels c ON c.id=b.channel_id
-        WHERE m.enabled AND c.enabled AND NOT c.maintenance AND (NOT EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id)
+        WHERE m.enabled AND c.enabled AND (NOT EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id)
           OR EXISTS(SELECT 1 FROM grants g WHERE g.model_id=m.id AND g.user_id=$p0))
         """;
     public ModelList Models(long user)
@@ -65,7 +65,7 @@ sealed partial class Store
         {
             case "channels":
                 if (!string.IsNullOrEmpty(x.HealthPath) && (!x.HealthPath.StartsWith('/') || x.HealthPath.StartsWith("//") || x.HealthPath.Any(c => !(char.IsAsciiLetterOrDigit(c) || "/_-.".Contains(c))))) throw new ArgumentException("Use a local health path.");
-                Run("UPDATE channels SET maintenance=$p0,health_url=nullif($p1,'') WHERE id=$p2", x.Maintenance, x.HealthPath, result.Id);
+                Run("UPDATE channels SET health_url=nullif($p0,'') WHERE id=$p1", x.HealthPath, result.Id);
                 int timeout = x.Timeout ?? 120;
                 if (timeout is < 1 or > 1800) throw new ArgumentException("Timeout out of range.");
                 Run("UPDATE channels SET protocols=$p0,timeout=$p1,retry=$p2 WHERE id=$p3", Protocols(x), timeout, x.Retry, result.Id);

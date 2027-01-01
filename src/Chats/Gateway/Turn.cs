@@ -121,7 +121,7 @@ sealed class Turn(Identity caller, string name, Meter meter) : IAsyncDisposable
 
 sealed partial class Store
 {
-    public bool Ready(long id) => Number("SELECT count(*) FROM channels WHERE id=$p0 AND enabled AND NOT maintenance", id) == 1;
+    public bool Ready(long id) => Number("SELECT count(*) FROM channels WHERE id=$p0 AND enabled", id) == 1;
     public bool KeyAllows(Identity caller, string model) => caller.KeyId == null || Number("""
         SELECT count(*) FROM api_keys WHERE id=$p0 AND user_id=$p1 AND enabled AND (expires IS NULL OR expires>unixepoch())
         AND (models IS NULL OR EXISTS (SELECT 1 FROM json_each(models) WHERE value=$p2))

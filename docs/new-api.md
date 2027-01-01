@@ -39,7 +39,7 @@ After staging and verification the entire previous directory moves to a sibling 
 - Successful top-ups with explicit credit quotas, redemptions and consumption feed the historical ledger. An opening adjustment reconciles these events to the current balance without charging again. Historical running balances marked ≈ are estimates. Raw HTTP statuses, error bodies, ambiguous credits and separate logging databases are excluded.
 - Back up workspace.key or the external CHATS_MASTER_KEY after import. See [recovery instructions](operations.md#storage-backup-and-rollback).
 - Channels, active default-group bindings, upstream aliases, priorities and weights. Fixed fees, token ratios and single linear tier expressions are supported. Models with uncertain prices are disabled. Check cache prices and group multipliers.
-- Types 1, 62 and 63 start with Chat Completions and streaming. Type 14 starts with Messages, streaming and token counting. Unknown types, multiple keys and request overrides require review in maintenance mode. Probe Responses, WebSocket and other capabilities before enabling them.
+- Types 1, 62 and 63 start with Chat Completions and streaming. Type 14 starts with Messages, streaming and token counting. Unknown types, multiple keys and request overrides are disabled pending review. Probe Responses, WebSocket and other capabilities before enabling them.
 
 ## Homepage
 

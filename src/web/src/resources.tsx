@@ -266,7 +266,6 @@ function ResourceDialog({
           reviews: r === 'channels' ? collect(reviews.current) : undefined,
           timeout: n('timeout') || 120,
           retry: data.has('retry'),
-          maintenance: data.has('maintenance'),
           healthPath: data.get('healthPath'),
           previousBudget: r === 'keys' ? x.budget : undefined,
           budget: data.get('budget') ? amount('budget') : null,
@@ -639,10 +638,6 @@ function ResourceDialog({
               <label>
                 {t('首字及空闲超时（秒）', 'First byte and idle timeout (s)')}
                 <input type="number" min={1} max={1800} name="timeout" defaultValue={x.timeout ?? 120} />
-              </label>
-              <label className="check">
-                <input type="checkbox" name="maintenance" defaultChecked={x.maintenance} />
-                {t('维护模式（暂停路由）', 'Maintenance (pause routing)')}
               </label>
               <label>
                 {t('定时健康检查路径（留空关闭）', 'Periodic health path (blank to disable)')}

@@ -215,10 +215,10 @@ public class MigrationTests
             Assert.Equal(240L, Sql(g.Db, "select sum(delta) from ledger"));
             Execute("UPDATE channels SET type=58 WHERE id=1; DELETE FROM options WHERE key='ModelPrice';");
             var overwrite = JsonNode.Parse(Check(true, "new-api", "--overwrite").Stdout)!;
-            Assert.Equal(1, overwrite.Number("maintenanceChannels"));
+            Assert.Equal(1, overwrite.Number("channelsForReview"));
             Assert.Equal(1, overwrite.Number("disabledModels"));
             Assert.True(File.Exists(Path.Combine(overwrite.Text("backup"), "chats.db")));
-            Assert.Equal(1L, Sql(g.Db, "select maintenance from channels where id=1"));
+            Assert.Equal(0L, Sql(g.Db, "select enabled from channels where id=1"));
             Assert.Equal(0L, Sql(g.Db, "select enabled from models where name='Beta'"));
             Execute("""INSERT INTO options VALUES ('billing_setting.billing_mode','{"Beta":"tiered_expr"}'), ('billing_setting.billing_expr','{"Beta":"tier(\"base\", p * 1 + c * 4 + cr * 0.02)"}');""");
             Check(true);

@@ -240,7 +240,7 @@ sealed partial class Store
             case ["users", "list"]: return Rows("SELECT id,name,enabled,balance,unlimited FROM users ORDER BY id LIMIT 1000");
             case ["users", "balance", var name]: return Rows("SELECT id,name,balance,unlimited FROM users WHERE name=$p0", name);
             case ["keys", "list", "--user", var name]: return Rows("SELECT id,name,prefix,enabled,budget,expires FROM api_keys WHERE deleted IS NULL AND user_id=(SELECT id FROM users WHERE name=$p0)", name);
-            case ["channels", "list"]: return Rows("SELECT id,name,enabled,maintenance FROM channels");
+            case ["channels", "list"]: return Rows("SELECT id,name,enabled FROM channels");
             case ["users", "credit", var name, var text] when long.TryParse(text, out var amount) && amount is not 0 and >= -1000000000000 and <= 1000000000000:
                 Atomic(() =>
                 {

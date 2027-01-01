@@ -20,7 +20,6 @@ export type Channel = {
   lastProbeMs?: number
   protocols: string
   timeout: number
-  maintenance: boolean
   healthPath?: string
   retry: boolean
   id: number

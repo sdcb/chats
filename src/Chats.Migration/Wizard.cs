@@ -73,7 +73,7 @@ sealed class Wizard(MigrateCommand command)
         Console.Error.WriteLine($"New API → {Destination}");
         Console.Error.WriteLine($"{report.Accounts} users, {report.Keys} keys, {report.Models} models, {report.Channels} channels, {report.Bindings} bindings and site settings.");
         Console.Error.WriteLine($"Opening balance: {report.TotalMicroUnits / 1000000m} {report.Currency}. {report.History.Requests:N0} historical requests, {report.History.Errors:N0} errors included.");
-        Console.Error.WriteLine($"Review before going live: {report.RestrictedKeys} restricted keys, {report.DisabledModels} unpriced models disabled, {report.MaintenanceChannels} channels in maintenance.");
+        Console.Error.WriteLine($"Review before going live: {report.RestrictedKeys} restricted keys, {report.DisabledModels} unpriced models disabled, {report.ChannelsForReview} channels disabled for review.");
         foreach (var warning in report.Warnings.Take(12)) Console.Error.WriteLine("  ! " + warning);
         if (report.Warnings.Count > 12) Console.Error.WriteLine($"  ... {report.Warnings.Count - 12} more warnings in the result.");
         bool existing = DestinationStore.Check(Destination);

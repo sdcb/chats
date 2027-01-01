@@ -1,9 +1,5 @@
 .route-manager {
-  --amber: #a36200;
   --wire: var(--brand);
-}
-[data-theme='dark'] .route-manager {
-  --amber: #ffc059;
 }
 .route-tools,
 .route-key,
@@ -54,9 +50,6 @@
 }
 .route-manager .disabled {
   --wire: color-mix(in srgb, var(--muted) 48%, var(--bg));
-}
-.route-manager .maintenance {
-  --wire: var(--amber);
 }
 .route-manager .invalid {
   --wire: var(--red);
@@ -178,9 +171,6 @@
 .upstream svg {
   width: 14px;
   height: 14px;
-}
-.route-foot button[aria-pressed='true'] {
-  color: var(--amber);
 }
 .route-alert {
   color: var(--red);

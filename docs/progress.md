@@ -13,7 +13,7 @@
 | P0.9 | Shared lifecycle for HTTP and WebSocket turns |
 | P0.10 | Native Responses WebSockets, continuation, cancellation and per-turn billing |
 | P0.11 | gzip and zstd input, compact, configurable request limits |
-| P0.12 | Maintenance, bounded HTTP failover, protocol circuits and health checks |
+| P0.12 | Channel switches, bounded HTTP failover, protocol circuits and health checks |
 | P0.13 | Shared pools, queue bounds, fair admission, user caps and RPM |
 | P0.14 | Key budgets and model restrictions, currency, missing usage policy and evidence |
 | P0.15 | [SQLite and PostgreSQL New API import](new-api.md), interactive and unattended modes, automatic verification |
