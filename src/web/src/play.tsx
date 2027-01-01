@@ -30,7 +30,7 @@ async function api<T>(path: string, body?: unknown, method?: string): Promise<T>
 }
 const parts = (text: string) => [{ type: 'text', text }]
 
-export function Playground({ state, t, setup }: { state: State; t: Translate; setup: () => void }) {
+export function Playground({ icon, state, t, setup }: { icon: string; state: State; t: Translate; setup: () => void }) {
   const models = available(state)
   function compatible(model: string, protocol: Settings['protocol']) {
     const options =
@@ -422,7 +422,7 @@ export function Playground({ state, t, setup }: { state: State; t: Translate; se
       <div className="messages" ref={area}>
         {!branch.length && (
           <div className="empty">
-            <img src="/mark.svg" width="44" alt="" />
+            <img src={icon} width="44" alt="" />
             <h2>
               {models.length ? t('试试你的模型', 'Try your model') : t('暂无可用模型', 'No models available')}
             </h2>

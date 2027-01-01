@@ -1,0 +1,43 @@
+.icon-editor {
+  display: grid;
+  gap: 8px;
+  font-size: 13px;
+  min-width: 0;
+}
+.icon-line, .icon-samples {
+  display: flex;
+  gap: 8px;
+}
+.icon-samples {
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.icon-samples span {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+}
+.icon-samples .light { background: #fff; }
+.icon-samples .dark { background: #181923; }
+.icon-editor .icon-drop {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  border: 1px dashed var(--border);
+  color: var(--brand);
+  background: var(--bg);
+}
+.icon-editor .icon-drop.dragging { border-color: var(--brand); }
+.site-form .icon-bg {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+.site-form .icon-bg input { width: auto; margin: 0; }
+.icon-editor summary { color: var(--muted); cursor: pointer; }
+.icon-editor textarea { font: 12px/1.5 monospace; margin-top: 6px; }
+.icon-editor small { overflow-wrap: anywhere; }

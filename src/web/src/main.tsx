@@ -39,7 +39,7 @@ import { Playground } from './play'
 import { Diagnostics } from './diagnostics'
 import { Appearance } from './appearance'
 import { Monitor } from './monitor'
-import { Home, SiteEditor, initialSite, Brand, colors } from './site'
+import { Home, SiteEditor, initialSite, Brand, colors, iconUrl } from './site'
 import './style.css'
 import './site.css'
 
@@ -84,7 +84,7 @@ function Login({
   return (
     <div className="login">
       <section>
-        <Brand name={site.brand} />
+        <Brand site={site} />
         <div className="intro">
           <span className="overline">AI GATEWAY &nbsp; / &nbsp; 02</span>
           <h1>
@@ -190,9 +190,11 @@ function App() {
   }, [])
   useEffect(() => {
     const el = document.documentElement
+    const icon = document.querySelector<HTMLLinkElement>('link[rel="icon"]')
+    if (icon && siteLoaded) icon.href = iconUrl(site)
     el.dataset.accent = site.accent
     for (const [key, value] of Object.entries(colors(site.accent))) el.style.setProperty(key, String(value))
-  }, [site.accent])
+  }, [site.accent, site.revision, siteLoaded])
 
   const [lang, language] = useState(localStorage.lang || (navigator.language.startsWith('zh') ? 'zh' : 'en'))
   const [compact, density] = useState(localStorage.density !== 'standard')
@@ -381,7 +383,7 @@ function App() {
       {opened && <div className="shade" onClick={() => open(false)} />}
       <aside>
         <div className="row between">
-          <Brand name={site.brand} />
+          <Brand site={site} />
           <button className="bare desktop" title={t('收起', 'Collapse')} onClick={() => collapse(!collapsed)}>
             <PanelLeftClose />
           </button>
@@ -509,7 +511,7 @@ function App() {
           {page === 'catalog' && (
             <Catalog s={s} t={t} play={(name) => go('playground', '?model=' + encodeURIComponent(name))} />
           )}
-          {page === 'playground' && <Playground state={s} t={t} setup={() => go('models')} />}
+          {page === 'playground' && <Playground icon={iconUrl(site)} state={s} t={t} setup={() => go('models')} />}
           {page === 'account' && (
             <form
               className="panel padded"

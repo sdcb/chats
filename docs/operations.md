@@ -148,3 +148,9 @@ Stats count HTTP and inference completions by default. Top errors groups those f
 A single background writer batches up to 256 records approximately every 100 ms in WAL mode. The queue is bounded. Full queues and failed writes can lose diagnostics. The dashboard reports pending events, drops and write failures since startup. The writer retries automatically. On shutdown it gets up to three seconds to flush. A forced exit may lose the tail. The console queue can also drop messages under backpressure.
 
 Age and size pruning run in bounded batches. The cap is a target for SQLite pages, not a hard filesystem quota. The WAL and long-running readers can increase actual space. Size pressure can expire rows before the age limit. Reserve disk space for all databases. Paired backups omit logs.db. Retain a separate export if needed. Treat usernames, channel names, usage and IDs as sensitive. Request and response bodies, headers and query strings are excluded from the journal. Health, static assets and the log viewer's own polling do not generate routine access entries.
+
+## Site icon
+
+In Site settings, upload a file, drop it on the icon panel or paste SVG source. Try [Aurora](../examples/site-icons/aurora.svg) and [Mandarin](../examples/site-icons/mandarin.svg) as supplied. Enable the rounded accent background for [White Kite](../examples/site-icons/white-kite.svg). Restore default returns to the Chats bubble in the site accent. Publish to update the homepage, login, sidebar, empty Playground and favicon.
+
+Use a static SVG up to 64 KiB with a viewBox or numeric dimensions. Convert text to paths and CSS to presentation attributes before upload. Shapes and local gradients are supported. Scripts, links, external resources, embedded images, style rules, animation and DTDs are rejected. Treat all icon content as public. The gateway stores the source in the site preference and caches the rendered image in memory. Clients revalidate the image with an ETag.

@@ -1,6 +1,6 @@
 namespace Chats;
 
-sealed record Site(string Brand = "Chats", string Accent = ".NET", string Title = "", string Subtitle = "", string Description = "", string BaseUrl = "", string Content = "", string Footer = "", long Revision = 0)
+sealed record Site(string Brand = "Chats", string Accent = ".NET", string Title = "", string Subtitle = "", string Description = "", string BaseUrl = "", string Content = "", string Footer = "", long Revision = 0, string? IconSvg = null, bool? IconBackground = null)
 {
     public static bool ValidUrl(string? url) => url == "" || (url is { Length: <= 512 } && !url.Any(char.IsWhiteSpace)
         && Uri.TryCreate(url, UriKind.Absolute, out var u) && u.Scheme is "http" or "https" && u.UserInfo == "" && u.Query == "" && u.Fragment == "" && !url.Contains('\\'));

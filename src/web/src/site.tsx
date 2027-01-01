@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState, type ReactNode, type CSSProperties } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode, type CSSProperties } from 'react'
 import { ArrowRight, Check, Copy, KeyRound, MessageSquareText, Upload } from 'lucide-react'
 import { request, type Translate } from './api'
+import { IconEditor } from './icon-editor'
 import { accents } from './appearance'
 const Rich = lazy(() => import('./markdown'))
 export const initialSite = {
@@ -12,6 +13,8 @@ export const initialSite = {
   baseUrl: '',
   content: '',
   footer: '',
+  iconSvg: '',
+  iconBackground: false,
   revision: 0,
 }
 export type Site = typeof initialSite
@@ -34,10 +37,12 @@ export function colors(name: string) {
     : accents[Object.hasOwn(accents, name) ? (name as keyof typeof accents) : '.NET']
   return { '--accent-light': light, '--accent-dark': dark } as CSSProperties
 }
-export function Brand({ name }: { name: string }) {
+export const iconUrl = (site: Site) => '/api/site/icon.svg?v=' + site.revision
+export function Brand({ site, icon }: { site: Site; icon?: string }) {
+  const name = site.brand
   return (
     <a className="brand" href="/" title={name}>
-      <img src="/mark.svg" alt="" />
+      <img src={icon || iconUrl(site)} alt="" />
       <span>{name}</span>
       {name === 'Chats' && <small>v2</small>}
     </a>
@@ -48,12 +53,14 @@ export function Home({
   t,
   tools,
   preview = false,
+  icon,
   signed = false,
 }: {
   site: Site
   t: Translate
   tools?: ReactNode
   preview?: boolean
+  icon?: string
   signed?: boolean
 }) {
   const [copied, copy] = useState(false)
@@ -61,7 +68,7 @@ export function Home({
   return (
     <div className={'portal' + (preview ? ' preview' : '')} style={colors(site.accent)}>
       <div className="portal-bar">
-        <Brand name={site.brand} />
+        <Brand site={site} icon={icon} />
         {tools}
         <a className="portal-link" href="/overview">
           {signed ? t('控制台', 'Console') : t('登录', 'Sign in')} <ArrowRight />
@@ -121,7 +128,21 @@ export function Home({
     </div>
   )
 }
-export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
+export function SiteEditor({ t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
+  const [settings, setSettings] = useState<Site>()
+  const [error, fail] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    request('site/editor', undefined, controller.signal)
+      .then((response) => response.json())
+      .then((data) => setSettings({ ...data, iconSvg: data.iconSvg ?? '', iconBackground: data.iconBackground ?? false }))
+      .catch((e) => { if (!controller.signal.aborted) fail(e.message) })
+    return () => controller.abort()
+  }, [])
+  if (!settings) return <p role="status">{error || t('加载中…', 'Loading…')}</p>
+  return <Editor site={settings} t={t} publish={(next) => { setSettings(next); publish(next) }} />
+}
+function Editor({ site, t, publish }: { site: Site; t: Translate; publish: (s: Site) => void }) {
   // Preserve existing preference IDs and exported site JSON across languages.
   const names: Record<keyof typeof accents, string> = {
     '.NET': t('鸢尾紫', 'Iris'),
@@ -133,6 +154,7 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
     Cyan: t('湖青', 'Cyan'),
   }
   const accentLabel = (value: string) => names[value as keyof typeof accents] ?? value
+  const [icon, preview] = useState(iconUrl(site))
   const [draft, set] = useState(site),
     [error, fail] = useState(''),
     [busy, wait] = useState(false),
@@ -145,6 +167,8 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
   async function load(file: File) {
     try {
       const obj = JSON.parse(await file.text())
+      obj.iconSvg ??= site.iconSvg
+      obj.iconBackground ??= site.iconBackground
       if (
         !Object.keys(initialSite).every((k) => typeof obj[k] === typeof initialSite[k as keyof Site]) ||
         (!Object.hasOwn(accents, obj.accent) && !hex.test(obj.accent))
@@ -158,7 +182,7 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
     }
   }
   function field(
-    key: Exclude<keyof Site, 'revision' | 'accent'>,
+    key: Exclude<keyof Site, 'iconBackground' | 'revision' | 'accent'>,
     label: string,
     max: number,
     placeholder = '',
@@ -209,6 +233,7 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
         </p>
         <fieldset disabled={busy}>
           {field('brand', t('品牌名', 'Brand name'), 80)}
+          <IconEditor draft={draft} update={update} draftPreview={icon} preview={preview} t={t} />
           <div className="palette">
             <strong>
               {t('站点强调色', 'Site accent')} · {accentLabel(draft.accent)}
@@ -289,7 +314,7 @@ export function SiteEditor({ site, t, publish }: { site: Site; t: Translate; pub
           </a>
         </div>
         <div inert>
-          <Home t={t} site={draft} preview />
+          <Home t={t} site={draft} icon={icon} preview />
         </div>
       </div>
     </div>

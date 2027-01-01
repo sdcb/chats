@@ -9,7 +9,14 @@ sealed partial class Store
     {
         if (!actor.Admin) throw new UnauthorizedAccessException();
         site.Validate();
-        if (GetSite().Revision != site.Revision) throw new ArgumentException("Site changed. Reload before publishing.");
+        var previous = GetSite();
+        if (previous.Revision != site.Revision) throw new ArgumentException("Site changed. Reload before publishing.");
+        site = site with
+        {
+            IconSvg = site.IconSvg ?? previous.IconSvg ?? "",
+            IconBackground = site.IconBackground ?? previous.IconBackground ?? false
+        };
+        _ = SiteIcon.Render(site);
         var next = site with { Revision = site.Revision + 1, Brand = site.Brand.Trim(), BaseUrl = site.BaseUrl.TrimEnd('/') };
         Run("INSERT INTO preferences(name,value) VALUES('site',$p0) ON CONFLICT(name) DO UPDATE SET value=excluded.value", JsonSerializer.Serialize(next, Wire.Default.Site));
         Audit(actor.UserId, "site:publish", next.Revision);
@@ -21,10 +28,13 @@ static class SiteApi
 {
     public static void Map(WebApplication app, string path)
     {
+        Site current;
+        using (var db = new Store(path, true)) current = db.GetSite();
+        var sync = new Lock();
+        SiteIcon.Map(app, () => Volatile.Read(ref current));
         app.MapGet("/api/site", new RequestDelegate(async ctx =>
         {
-            using var db = new Store(path, true);
-            await ctx.Response.WriteAsJsonAsync(db.GetSite(), Wire.Default.Site);
+            await ctx.Response.WriteAsJsonAsync(Volatile.Read(ref current) with { IconSvg = null }, Wire.Default.Site);
         }));
         app.MapPost("/api/site", new RequestDelegate(async ctx =>
         {
@@ -33,7 +43,13 @@ static class SiteApi
             if (!ctx.Request.HasJsonContentType()) throw new ArgumentException("Expected JSON.");
             var site = await ctx.Request.ReadFromJsonAsync(Wire.Default.Site, ctx.RequestAborted) ?? throw new ArgumentException("Missing settings.");
             using var db = new Store(path);
-            await ctx.Response.WriteAsJsonAsync(db.PublishSite(site, actor), Wire.Default.Site);
+            Site published;
+            lock (sync)
+            {
+                published = db.PublishSite(site, actor);
+                Volatile.Write(ref current, published);
+            }
+            await ctx.Response.WriteAsJsonAsync(published, Wire.Default.Site);
         }));
     }
 }
