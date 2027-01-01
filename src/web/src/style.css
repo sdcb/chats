@@ -1289,7 +1289,7 @@ nav .active {
   box-shadow: inset 3px 0 var(--brand);
 }
 @media (min-width: 901px) {
-  :root[data-density='compact'] {
+  :root {
     font-size: 13px;
     .shell:not(.compact) {
       --rail: 184px;
@@ -1399,9 +1399,6 @@ nav .active {
   }
 }
 @media (max-width: 900px) {
-  .density {
-    display: none;
-  }
   .tabs button {
     min-height: 40px;
   }

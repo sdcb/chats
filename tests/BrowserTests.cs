@@ -1,7 +1,7 @@
 using Microsoft.Playwright;
 using static Microsoft.Playwright.Assertions;
 
-public class BrowserTests
+public partial class BrowserTests
 {
     [Fact(Explicit = true)]
     public async Task PlaygroundAndAdministration()
@@ -111,9 +111,8 @@ public class BrowserTests
         await Title("Inspect");
         await Expect(Find(".inspect")).ToContainTextAsync("/v1/messages");
         await Nav("Overview");
-        await Title("Standard density");
-        await Expect(Find("html")).ToHaveAttributeAsync("data-density", "standard");
-        await Title("Compact density");
+        await Expect(Find(".density, html[data-density]")).ToHaveCountAsync(0);
+        await Expect(Find("header").First).ToHaveCSSAsync("height", "46px");
         await Nav("Site settings");
         await Find("[name=brand]").FillAsync("Demo Lab");
         await Find("[name=title]").FillAsync("Welcome");

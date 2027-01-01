@@ -1,10 +1,11 @@
 using Microsoft.Playwright;
+using static SiteIconTests;
 using static Microsoft.Playwright.Assertions;
 
 public class SiteIconTests
 {
-    static string Example(string name) => Path.Combine(Gateway.Repo, "examples", "site-icons", name + ".svg");
-    const string Icon = "/api/site/icon.svg";
+    internal static string Example(string name) => Path.Combine(Gateway.Repo, "examples", "site-icons", name + ".svg");
+    internal const string Icon = "/api/site/icon.svg";
 
     [Fact]
     public async Task IconValidationAndCaching()
@@ -44,6 +45,10 @@ public class SiteIconTests
         Assert.Equal(original, g.Raw(Icon));
     }
 
+}
+
+public partial class BrowserTests
+{
     [Fact(Explicit = true)]
     public async Task IconEditor()
     {

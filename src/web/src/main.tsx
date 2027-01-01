@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import {
   Settings,
   Terminal,
-  ListCollapse,
   Activity,
   ArrowRight,
   Boxes,
@@ -196,10 +195,6 @@ function App() {
   }, [site.accent, site.revision, siteLoaded])
 
   const [lang, language] = useState(localStorage.lang || (navigator.language.startsWith('zh') ? 'zh' : 'en'))
-  const [compact, density] = useState(localStorage.density !== 'standard')
-  useEffect(() => {
-    document.documentElement.dataset.density = localStorage.density = compact ? 'compact' : 'standard'
-  }, [compact])
   const [mode, theme] = useState(localStorage.theme || 'system')
   const [systemDark, detect] = useState(matchMedia('(prefers-color-scheme: dark)').matches)
   useEffect(() => {
@@ -328,14 +323,6 @@ function App() {
   }
   const tools = (
     <>
-      <button
-        className="bare density"
-        aria-pressed={compact}
-        title={compact ? t('标准密度', 'Standard density') : t('紧凑密度', 'Compact density')}
-        onClick={() => density(!compact)}
-      >
-        <ListCollapse />
-      </button>
       <button className="bare" title={t('切换语言', 'Language')} onClick={() => language(t('en', 'zh'))}>
         <Globe2 />
         {t('EN', '中文')}
