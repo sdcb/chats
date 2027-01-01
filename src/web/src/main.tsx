@@ -545,7 +545,9 @@ function App() {
                 {t('新密码（至少 12 个字符）', 'New password (12+ characters)')}
                 <input type="password" name="password" autoComplete="new-password" minLength={12} required />
               </label>
-              <button className="primary">{t('修改密码并重新登录', 'Change password and sign out')}</button>
+              <div className="actions" style={{ marginTop: 16 }}>
+                <button className="primary">{t('修改密码并重新登录', 'Change password and sign out')}</button>
+              </div>
             </form>
           )}
           {page === 'monitor' && s.me.admin && (
