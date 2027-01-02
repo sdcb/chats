@@ -26,17 +26,26 @@ sealed partial class Store
     public ModelList Models(long user)
     {
         var rows = Read("SELECT m.name,c.protocols,b.protocols,c.id,b.upstream " + Routes + " ORDER BY m.name", r =>
-            (Name: r.GetString(0), Available: Effective(r.GetInt64(3), r.GetString(4), r.GetString(1), r.GetString(2))), user);
+            (Name: r.GetString(0), Policy: PolicyFor(r.GetInt64(3), r.GetString(4), r.GetString(1), r.GetString(2))), user);
         return new(rows.GroupBy(x => x.Name).Select(group => new ModelItem(group.Key,
-            group.SelectMany(x => x.Available).Distinct().ToArray()))
-            .Where(x => x.Capabilities.Length > 0).ToArray());
+            group.SelectMany(x => x.Policy.Confirmed).Distinct().ToArray(),
+            group.SelectMany(x => x.Policy.Allowed).Distinct().ToArray()))
+            .Where(x => x.Allowed.Length > 0).ToArray());
     }
-    static string Protocols(Change input, bool inherit = false)
+    // Channel defaults are sparse: plain IDs mean supported, !id is a hard ban.
+    // Binding IDs remain a strict allowlist. Empty means inherit.
+    static string Protocols(Change input, bool binding = false)
     {
-        var names = input.CapabilityList ?? Capabilities.Legacy(input.Protocols ?? (inherit ? "" : "chat"));
-        if ((names.Length == 0 && !inherit) || names.Any(n => !Capabilities.Names.Contains(n) || !names.Contains(Capabilities.Parent(n))))
-            throw new ArgumentException("Invalid protocol or missing parent.");
-        return string.Join(',', names.Distinct());
+        var names = input.CapabilityList ?? Capabilities.Legacy(input.Protocols ?? "");
+        var seen = new HashSet<string>();
+        foreach (string token in names)
+        {
+            if (string.IsNullOrEmpty(token)) throw new ArgumentException("Empty capability.");
+            var id = !binding && token.StartsWith('!') ? token[1..] : token;
+            if (!Capabilities.Names.Contains(id) || !seen.Add(id) || binding && !names.Contains(Capabilities.Parent(id)))
+                throw new ArgumentException("Invalid or conflicting capability, or missing parent.");
+        }
+        return string.Join(',', names);
     }
     public Destination[] Resolve(string name, long user, string[] required)
     {
@@ -47,7 +56,8 @@ sealed partial class Store
              AND m.name=$p1
             """, r =>
         {
-            if (required.Except(Effective(r.GetInt64(7), r.GetString(3), r.GetString(13), r.GetString(14))).Any()) return null;
+            var policy = PolicyFor(r.GetInt64(7), r.GetString(3), r.GetString(13), r.GetString(14));
+            if (policy.Allowed.Length == 0 || policy.Rank(required) == null) return null;
             var price = Rates.Parse(r.IsDBNull(12) ? null : r.GetString(12)) ?? new Rates();
             long input = price.Input ?? r.GetInt64(4), output = price.Output ?? r.GetInt64(5);
             return new Destination(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), input, output,
@@ -68,7 +78,8 @@ sealed partial class Store
                 Run("UPDATE channels SET health_url=nullif($p0,'') WHERE id=$p1", x.HealthPath, result.Id);
                 int timeout = x.Timeout ?? 120;
                 if (timeout is < 1 or > 1800) throw new ArgumentException("Timeout out of range.");
-                Run("UPDATE channels SET protocols=$p0,timeout=$p1,retry=$p2 WHERE id=$p3", Protocols(x), timeout, x.Retry, result.Id);
+                Run("UPDATE channels SET protocols=coalesce($p0,protocols),timeout=$p1,retry=$p2 WHERE id=$p3",
+                    x.Protocols == null && x.CapabilityList == null ? null : Protocols(x), timeout, x.Retry, result.Id);
                 break;
             case "models":
                 if (x.Context < 0) throw new ArgumentException("Invalid context.");
@@ -83,9 +94,6 @@ sealed partial class Store
                 int weight = x.Weight ?? 1;
                 if (weight is < 1 or > 10000) throw new ArgumentException("Invalid weight.");
                 string protocols = Protocols(x, true);
-                var config = Read("SELECT protocols FROM channels WHERE id=$p0", r => r.GetString(0), x.ChannelId).Single();
-                var allowed = Effective(x.ChannelId, Text(x.Upstream), config, "");
-                if (protocols != "" && Capabilities.Expand(protocols).Except(allowed).Any()) throw new ArgumentException("Unsupported channel capability.");
                 Run("UPDATE channel_models SET weight=$p0,protocols=$p1,rates=$p2 WHERE model_id=$p3 AND channel_id=$p4",
                     weight, protocols, x.Rates?.Serialize(), x.ModelId, x.ChannelId);
                 break;

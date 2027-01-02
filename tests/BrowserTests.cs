@@ -82,7 +82,7 @@ public partial class BrowserTests
                 await Expect(Find("dialog select[aria-label=Configure]")).ToHaveValueAsync("defaults");
                 await Expect(Find("dialog input[name=enabled]")).ToBeHiddenAsync();
                 foreach (var protocol in new[] { "responses", "responses-stream", "messages", "messages-stream" })
-                    await Find($"dialog input[value={protocol}]").CheckAsync();
+                    await Find($"dialog select[aria-label={protocol}]").SelectOptionAsync("on");
             }
             await Find("dialog .primary").ClickAsync();
             await Expect(Find("dialog")).ToHaveCountAsync(0);
@@ -118,7 +118,8 @@ public partial class BrowserTests
         await visitor.Locator("a[href='/catalog']").ClickAsync();
         var card = visitor.Locator(".catalog article");
         await Expect(card.Locator(".site-copy strong")).ToHaveTextAsync("coding");
-        await Expect(card).ToContainTextAsync("Chat Completions");
+        await Expect(card).ToContainTextAsync("Responses");
+        await Expect(card).Not.ToContainTextAsync("Chat Completions"); // Auto is usable below without advertising support.
         await Expect(card).ToContainTextAsync("$1.50");
         await Expect(card.Locator("dt")).ToHaveCountAsync(2);
         await Expect(card.Locator("pre, details")).ToHaveCountAsync(0);
@@ -279,14 +280,14 @@ public partial class BrowserTests
         await Expect(drawer.Locator("[data-check=responses-tool-search]")).ToContainTextAsync("Tool Search");
         var scope = drawer.Locator("select[aria-label=Configure]");
         await scope.SelectOptionAsync("defaults");
-        await drawer.Locator("input[value=count]").CheckAsync();
+        await drawer.Locator("select[aria-label=count]").SelectOptionAsync("on");
         await Shot("channel-defaults");
         await scope.SelectOptionAsync("manual");
         await drawer.Locator("input[aria-label='Upstream model']").FillAsync("another-model");
         await Expect(compact).ToHaveValueAsync("auto");
         await scope.SelectOptionAsync("model:upstream-model");
         await Expect(compact).ToHaveValueAsync("on");
-        await Expect(drawer.Locator("[data-check=count] td").Nth(1)).ToHaveTextAsync("✓");
+        await Expect(drawer.Locator("[data-check=count] option:checked")).ToHaveTextAsync("Auto · Supported");
         void Dismiss(object? sender, IDialog dialog) => _ = dialog.DismissAsync();
         page.Dialog += Dismiss;
         await page.Keyboard.PressAsync("Escape");
@@ -321,7 +322,7 @@ public partial class BrowserTests
         await Expect(truncated).ToContainTextAsync("Truncated");
         await Expect(compact).ToHaveValueAsync("on");
         await scope.SelectOptionAsync("defaults");
-        await Expect(drawer.Locator("input[value=count]")).ToBeCheckedAsync();
+        await Expect(drawer.Locator("select[aria-label=count]")).ToHaveValueAsync("on");
         await page.Keyboard.PressAsync("Escape");
         await Button("Probe").ClickAsync();
         await Expect(scope).ToHaveValueAsync("model:upstream-model");

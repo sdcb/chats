@@ -78,14 +78,15 @@ public class DraftTests
         CheckRedaction(saved.ToJsonString(), Secret, "private-id", "private-param");
         JsonNode Row(string id) => saved.Items("rows").Single(x => x!.Text("id") == id)!;
         Assert.True(JsonNode.DeepEquals(Diagnostic("messages"), Row("messages")["diagnostic"]));
-        Assert.False(Row("messages").Flag("effective"));
+        Assert.True(Row("messages").Flag("effective"));
         Assert.True(Row("chat").Flag("effective"));
-        Assert.False(Row("compact").Flag("effective"));
+        Assert.True(Row("compact").Flag("effective"));
         Assert.True(Row("count").Flag("effective"));
         var mid = g.Add("models", ("name", "demo"));
         g.Add("bindings", ("modelId", mid), ("channelId", cid), ("upstream", "demo"));
         var key = g.Key(g.Add("users", ("name", "Viewer"), ("unlimited", true)));
-        g.Raw("/v1/messages", key, Obj(("model", "demo")), 404);
+        server.Handler = (ctx, body) => server.Respond(ctx, body, false);
+        g.Raw("/v1/messages", key, Obj(("model", "demo")));
         g.Raw("/v1/messages/count_tokens", key, Obj(("model", "demo")));
     }
 
@@ -230,9 +231,9 @@ public class DraftTests
             g.Manage("bindings", Obj(("modelId", mid), ("channelId", cid), ("upstream", name)));
             var req = Obj(("model", name));
             g.Raw("/v1/responses", key, req.With(("input", "hello")));
-            g.Raw("/v1/responses/compact", key, req, 404);
+            g.Raw("/v1/responses/compact", key, req, 405);
             foreach (var kind in new[] { "compaction_trigger", "compaction" })
-                g.Raw("/v1/responses", key, req.With(("input", new JsonArray(Obj(("type", kind))))), name == "alpha" ? 200 : 404);
+                g.Raw("/v1/responses", key, req.With(("input", new JsonArray(Obj(("type", kind))))), 200);
         }
     }
 }

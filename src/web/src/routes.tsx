@@ -179,7 +179,11 @@ export function Routes({ s, t, edit, refresh }: Props) {
     [
       mm.get(b.modelId)!.name + ' → ' + cc.get(b.channelId)!.name + ' / ' + b.upstream,
       t('优先级', 'Priority') + ' ' + b.priority + ' · ' + t('权重', 'Weight') + ' ' + b.weight,
-      b.effective.map(id => caption(id, t)).join(' · ') || t('无有效协议', 'No protocol'),
+      !b.effective.length
+        ? t('无有效协议', 'No protocol')
+        : b.protocols
+          ? b.effective.map((id) => caption(id, t)).join(' · ')
+          : t('按能力选路', 'Capability routing'),
       b.rates ? t('绑定定价', 'Binding pricing') : t('继承模型定价', 'Model pricing'),
     ].join('\n')
   function open(item: Partial<Binding>) {
@@ -356,7 +360,7 @@ export function Routes({ s, t, edit, refresh }: Props) {
           {power(c)}
         </div>
         <div className="route-meta">
-          {families.join(' · ')}
+          {families.join(' · ') || (c.protocols ? t('有限制', 'Restricted') : t('自动选路', 'Auto'))}
           {c.lastProbeMs != null && (
             <span title={t('最近成功探测耗时', 'Last successful probe')}>
               {t('探测 ', 'Probe ')}
@@ -386,9 +390,7 @@ export function Routes({ s, t, edit, refresh }: Props) {
             )}
             {!collapse &&
               rows.map((b) => {
-                const custom =
-                  b.effective.length !== c.protocols.split(',').length ||
-                  b.effective.some((p) => !c.protocols.split(',').includes(p))
+                const custom = b.protocols || c.reviewedModels.includes(b.upstream)
                 return (
                   <div className={'upstream ' + status(b)} key={key(b)}>
                     <i data-port={key(b)} />

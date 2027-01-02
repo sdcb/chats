@@ -27,7 +27,7 @@ chats serve --urls http://127.0.0.1:5000
 Server logs default to text. Use `chats serve --log-format json` for structured logs.
 
 1. Open http://127.0.0.1:5000 and sign in as `Admin` with the value from `./data/admin.key`. Set a password under **My account**. This retires the setup key. Sign in again.
-2. Add a trusted **channel**. Include the version prefix in its base URL, such as `https://api.openai.com/v1`. Select the native protocols the upstream supports.
+2. Add a trusted **channel**. Include the version prefix in its base URL, such as `https://api.openai.com/v1`. Automatic routing works without probes. Set explicit bans or a binding allowlist for strict protocol isolation.
 3. Add a public **model**, for example `coding`. Bind it to the channel with the upstream model ID. An empty user allowlist permits every enabled account.
 4. Try **Playground**. Editing a prompt or regenerating an answer creates a branch. Use Inspect to compare the request with the raw response and copy a cURL example.
 5. Create a separate API key per client. Manage, copy, disable or delete your own keys from **API keys**. Credit prepaid users before sending paid traffic.

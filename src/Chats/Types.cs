@@ -30,9 +30,9 @@ record AnthropicFailure(string Type, Problem Error);
 record Failure(Problem Error);
 record Health(string Status, string Version, bool Embedded);
 record Settlement(long? Amount);
-record ModelItem(string Id, string[] Capabilities, string Object = "model", long Created = 0, string Owned_by = "chats")
+record ModelItem(string Id, string[] Capabilities, string[] Allowed, string Object = "model", long Created = 0, string Owned_by = "chats")
 {
-    public string[] Protocols => Capabilities.Where(x => x is "chat" or "responses" or "messages").ToArray();
+    public string[] Protocols => Allowed.Where(x => x is "chat" or "responses" or "messages").ToArray();
 }
 record ModelList(ModelItem[] Data, string Object = "list");
 record Identity(long UserId, long? KeyId, bool CanSpend, bool Admin = false, string Name = "Admin");

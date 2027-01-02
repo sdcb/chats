@@ -1639,7 +1639,12 @@ progress {
   padding: 2px 6px;
   font-size: 16px;
 }
+.drawer .matrix td select + small {
+  display: block;
+  white-space: normal;
+}
 :root .dialog.drawer .matrix td select {
+  display: block;
   min-width: 76px;
   padding: 4px;
 }

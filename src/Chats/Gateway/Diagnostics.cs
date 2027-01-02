@@ -97,9 +97,12 @@ static class Diagnostics
             db.Audit(actor, "probe", target.Id);
         }
         var configured = Capabilities.Expand(target.Protocols);
+        if (!configured.Any(Capabilities.Names.Contains))
+            foreach (var family in Capabilities.Families.Keys)
+                if (!configured.Contains("!" + family)) configured.Add(family);
         string[] checks = input.Suite switch
         {
-            "full" => Capabilities.Definitions.Values.Where(d => d.Probe == null && d.Id != "stateful" &&
+            "full" => Capabilities.Definitions.Values.Where(d => d.Probe == null && d.Id != "stateful" && !configured.Contains("!" + d.Id) &&
                 (configured.Contains(d.Parent ?? d.Id) ||
                  d.Id == "count" && configured.Contains("messages"))).Select(d => d.Id).ToArray(),
             null or "light" => [input.Protocol ?? "health"],

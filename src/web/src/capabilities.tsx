@@ -14,17 +14,7 @@ export function caption(id: string, t?: Translate) {
   return def?.label ?? id
 }
 
-export function ProtocolFields({
-  value,
-  t,
-  inherit,
-  changed,
-}: {
-  changed?: (values: string[]) => void
-  value: string
-  t: Translate
-  inherit: boolean
-}) {
+export function ProtocolFields({ value, t }: { value: string; t: Translate }) {
   const [selected, set] = useState(value.split(',').filter(Boolean))
   function toggle(id: string, family: string, enabled: boolean) {
     const next = new Set(selected)
@@ -36,13 +26,10 @@ export function ProtocolFields({
       if (id === family) for (const sub of groups[id]) if (!independent.has(sub)) next.delete(sub)
     }
     set([...next])
-    changed?.([...next])
   }
   return (
     <fieldset>
-      <legend>
-        {inherit ? t('允许的协议能力', 'Allowed capabilities') : t('渠道默认能力', 'Channel defaults')}
-      </legend>
+      <legend>{t('允许的协议能力', 'Allowed capabilities')}</legend>
       {Object.entries(groups).map(([family, keys]) => (
         <div key={family} className="family">
           {keys.map((id) => (
@@ -60,15 +47,10 @@ export function ProtocolFields({
         </div>
       ))}
       <p>
-        {inherit
-          ? t(
-              '留空继承该上游模型的有效能力。勾选后仅允许选中项。',
-              'Leave all blank to inherit. Selection restricts routing.',
-            )
-          : t(
-              '未单独配置的能力使用渠道默认值。选择上游模型可探测或覆盖这些默认值。',
-              'Models inherit these defaults unless a saved probe or manual override applies. Select a model to probe it.',
-            )}
+        {t(
+          '留空不限制。勾选后只允许所选能力，不能解除渠道或模型的禁令。',
+          'Leave blank for no restriction. Selected capabilities form an allowlist and cannot lift bans.',
+        )}
       </p>
     </fieldset>
   )
@@ -112,8 +94,6 @@ type Row = {
   id: string
   detected: string
   override: string
-  effective: boolean
-  applied?: boolean | null
   status?: number
   latency?: number
   checked?: number
@@ -195,7 +175,7 @@ export function Capabilities({
   }
   const rows = baseline?.name === name ? baseline.rows : []
   useEffect(() => {
-    if (!active || !name || reset || !id) return
+    if (!active || !name || !id) return
     const abort = new AbortController()
     const timer = setTimeout(async () => {
       try {
@@ -204,7 +184,12 @@ export function Capabilities({
         ).json()
         if (report.revision !== revision)
           throw Error(t('渠道已更新，请重新打开', 'Channel changed. Reopen the editor.'))
-        if (!abort.signal.aborted) set({ name, rows: report.rows })
+        if (!abort.signal.aborted) {
+          const rows = reset
+            ? report.rows.map(({ id, override }: Row) => ({ id, override, detected: 'unknown' }))
+            : report.rows
+          set({ name, rows })
+        }
       } catch (e) {
         if (!abort.signal.aborted) fail((e as Error).message)
       }
@@ -326,10 +311,21 @@ export function Capabilities({
     const before = rows.find((r) => r.id === k)
     const observation = review?.observed.get(k)?.result
     const detection = observation?.detected ?? before?.detected ?? 'unknown'
-    const override = review?.edits.get(k) ?? before?.override ?? 'auto'
-    const auto =
-      observation && detection !== 'unknown' ? detection === 'yes' : (before?.applied ?? defaults.includes(k))
-    return { before, observation, detection, override, next: override === 'auto' ? auto : override === 'on' }
+    const base = defaults.includes('!' + k) ? 'off' : defaults.includes(k) ? 'on' : 'auto'
+    const override = scope === 'defaults' ? base : (review?.edits.get(k) ?? before?.override ?? 'auto')
+    const policy = base === 'off' || override === 'off' ? 'off' : override === 'on' ? 'on' : base
+    return { before, observation, detection, override, base, policy }
+  }
+  const channel = scope === 'defaults'
+  const setPolicy = (id: string, mode: string) => {
+    if (!channel) {
+      record(name).edits.set(id, mode)
+      return
+    }
+    const values = defaults.filter((x) => x !== id && x !== '!' + id)
+    if (mode !== 'auto') values.push(mode === 'on' ? id : '!' + id)
+    changeDefaults(values)
+    dirty()
   }
   return (
     <section className="matrix">
@@ -346,7 +342,7 @@ export function Capabilities({
             else choose(value.slice(6))
           }}
         >
-          <option value="defaults">{t('渠道默认能力', 'Channel defaults')}</option>
+          <option value="defaults">{t('渠道默认策略', 'Channel defaults')}</option>
           <option value="manual">{t('手动输入模型 ID…', 'Enter model ID…')}</option>
           {!!options.length && (
             <optgroup label={t('上游模型', 'Upstream models')}>
@@ -373,8 +369,13 @@ export function Capabilities({
           )
         )}
       </div>
-      {scope === 'defaults' && (
-        <ProtocolFields t={t} inherit={false} value={defaults.join(',')} changed={changeDefaults} />
+      {channel && (
+        <p>
+          {t(
+            '默认自动选路，无需先探测。渠道禁令对所有模型生效。选择上游模型可探测或单独设置。',
+            'Automatic routing needs no probes. Channel bans apply to all models. Select a model to probe or set its policy.',
+          )}
+        </p>
       )}
       {scope === 'manual' && (
         <input
@@ -435,8 +436,8 @@ export function Capabilities({
       {scope !== 'defaults' && (
         <p>
           {t(
-            '探测会产生用量，可能保存测试响应。部分 400 和 V2 压缩瞬时故障会复测一次。保存后自动关闭不支持或不兼容项，其余失败保留原值。',
-            'Probes may cost money and store test responses. Some 400s and transient V2 compaction failures retry once. On save, Auto disables unsupported or incompatible capabilities and preserves other failures.',
+            '探测会产生用量，可能保存测试响应。部分 400 和 V2 压缩瞬时故障会复测一次。探测结果只影响排序。',
+            'Probes may cost money and store test responses. Some 400s and transient V2 compaction failures retry once. Probes only affect route preference.',
           )}
         </p>
       )}
@@ -468,7 +469,7 @@ export function Capabilities({
           notice
         )}
       </div>
-      {name && (
+      {(channel || name) && (
         <>
           <div className="tablewrap">
             <table>
@@ -476,14 +477,9 @@ export function Capabilities({
                 <tr>
                   {[
                     t('协议能力', 'Capability'),
-                    t('默认', 'Default'),
-                    t('探测', 'Detected'),
-                    t('状态码', 'Status'),
-                    t('耗时', 'Time'),
-                    t('覆盖', 'Override'),
-                    t('当前', 'Now'),
-                    t('保存后', 'After'),
-                    '',
+                    ...(channel ? [] : [t('探测结果', 'Detected'), t('状态码', 'Status'), t('耗时', 'Time')]),
+                    t('路由策略', 'Routing policy'),
+                    ...(channel ? [] : ['']),
                   ].map((k) => (
                     <th key={k}>{k}</th>
                   ))}
@@ -498,34 +494,29 @@ export function Capabilities({
                   })
                   const collapsed =
                     folds[key] ??
-                    (!hasIssue &&
+                    (!channel &&
+                      !hasIssue &&
                       !ids.some(
                         (id) =>
-                          defaults.includes(id) ||
-                          state(id).before?.effective ||
-                          state(id).next ||
-                          review?.edits.has(id),
+                          state(id).policy !== 'auto' || state(id).before?.checked || state(id).observation,
                       ))
-                  const count = ids.filter(
-                    (id) => state(id).next && (independent.has(id) || state(family).next),
-                  ).length
+                  const count = ids.filter((id) => state(id).override !== 'auto').length
                   return (collapsed ? [family] : ids).map((k) => {
-                    const { before, observation, detection, override, next } = state(k)
-                    const enabled = next && (independent.has(k) || state(family).next)
-                    const old = before?.effective ?? false
+                    const { before, observation, detection, override, base, policy } = state(k)
+                    const parentBlocked = !independent.has(k) && state(family).policy === 'off'
+                    const banned = parentBlocked || policy === 'off'
                     const progress = pending.get(token(name, k))
                     const checked = observation?.created ?? before?.checked
                     const issue = observation ? observation.diagnostic : before?.diagnostic
                     const label = issue?.kind ?? (checked ? detection : 'untested')
                     const show = expanded === token(name, k)
-                    const decision =
-                      override === 'on'
-                        ? t('手动强制开', 'Override on')
-                        : override === 'off'
-                          ? t('手动强制关', 'Override off')
-                          : detection === 'no'
-                            ? t('自动关闭', 'Auto disables')
-                            : t('自动保留原值', 'Auto retains prior value')
+                    const decision = banned
+                      ? t('禁止使用', 'Blocked')
+                      : policy === 'on'
+                        ? t('视为支持', 'Treat as supported')
+                        : detection === 'no'
+                          ? t('最后尝试', 'Last resort')
+                          : t('自动选路', 'Automatic routing')
                     const explanation = issue
                       ? [
                           probeSource(issue.source, t),
@@ -552,7 +543,7 @@ export function Capabilities({
                                 onClick={() => fold((old) => ({ ...old, [key]: !collapsed }))}
                               >
                                 {collapsed ? '▸' : '▾'} {caption(k)}{' '}
-                                <small title={t('保存后启用数量', 'Enabled after save')}>
+                                <small title={t('非自动策略数', 'Explicit policies')}>
                                   {count}/{ids.length}
                                 </small>
                                 {collapsed && hasIssue && (
@@ -566,81 +557,89 @@ export function Capabilities({
                               '└ ' + caption(k, t)
                             )}
                           </td>
-                          <td>{defaults.includes(k) ? '✓' : '—'}</td>
-                          <td
-                            title={[
-                              checked ? time(checked) : '',
-                              explanation || observation?.detail || '',
-                              before?.checked ? t('上次 ', 'Previous ') + states[before.detected] : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          >
-                            {progress ? (
-                              <span className="activity">
-                                {progress === 'running' ? t('进行中', 'Running') : t('等待', 'Queued')}
-                              </span>
-                            ) : (
-                              <span className={'signal ' + (label === 'untested' ? 'muted' : detection)}>
-                                {byId.get(k)?.probe === 'manual' ? t('手动', 'Manual') : states[label]}
-                                {observation && before?.checked && before.detected !== detection ? ' *' : ''}
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            {issue ? (
-                              <button
-                                className="bare probe-status"
-                                type="button"
-                                title={explanation}
-                                aria-expanded={show}
-                                onClick={() => expand(show ? '' : token(name, k))}
+                          {!channel && (
+                            <>
+                              <td
+                                title={[
+                                  checked ? time(checked) : '',
+                                  explanation || observation?.detail || '',
+                                  before?.checked ? t('上次 ', 'Previous ') + states[before.detected] : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}
                               >
-                                {codeLabel(issue, t)} ⓘ
-                              </button>
-                            ) : (
-                              (observation?.status ?? before?.status ?? '—')
-                            )}
-                          </td>
-                          <td>{elapsed(observation?.latency ?? before?.latency ?? null)}</td>
+                                {progress ? (
+                                  <span className="activity">
+                                    {progress === 'running' ? t('进行中', 'Running') : t('等待', 'Queued')}
+                                  </span>
+                                ) : (
+                                  <span className={'signal ' + (label === 'untested' ? 'muted' : detection)}>
+                                    {byId.get(k)?.probe === 'manual' ? t('手动', 'Manual') : states[label]}
+                                    {observation && before?.checked && before.detected !== detection
+                                      ? ' *'
+                                      : ''}
+                                  </span>
+                                )}
+                              </td>
+                              <td>
+                                {issue ? (
+                                  <button
+                                    className="bare probe-status"
+                                    type="button"
+                                    title={explanation}
+                                    aria-expanded={show}
+                                    onClick={() => expand(show ? '' : token(name, k))}
+                                  >
+                                    {codeLabel(issue, t)} ⓘ
+                                  </button>
+                                ) : (
+                                  (observation?.status ?? before?.status ?? '—')
+                                )}
+                              </td>
+                              <td>{elapsed(observation?.latency ?? before?.latency ?? null)}</td>
+                            </>
+                          )}
                           <td>
                             <select
                               aria-label={k}
                               value={override}
-                              onChange={(e) => record(name).edits.set(k, e.target.value)}
+                              onChange={(e) => setPolicy(k, e.target.value)}
                             >
-                              <option value="auto">{t('自动', 'Auto')}</option>
-                              <option value="on">{t('强制开', 'On')}</option>
-                              <option value="off">{t('强制关', 'Off')}</option>
+                              <option value="auto">
+                                {!channel && base === 'on'
+                                  ? t('自动 · 继承支持', 'Auto · Supported')
+                                  : t('自动', 'Auto')}
+                              </option>
+                              <option value="on" disabled={!channel && base === 'off'}>
+                                {t('视为支持', 'Treat as supported')}
+                              </option>
+                              <option value="off">{t('禁止使用', 'Block')}</option>
                             </select>
+                            {parentBlocked ? (
+                              <small className="no">{t('父协议禁止', 'Parent blocked')}</small>
+                            ) : !channel && base === 'off' ? (
+                              <small className="no">{t('渠道禁止', 'Channel blocked')}</small>
+                            ) : null}
                           </td>
-                          <td>{old ? '✓' : '—'}</td>
-                          <td>
-                            {enabled === old ? (
-                              '—'
-                            ) : (
-                              <span className={enabled ? 'yes' : 'no'}>
-                                {enabled ? t('→ 开', '→ On') : t('→ 关', '→ Off')}
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            {byId.get(k)?.probe !== 'manual' && (
-                              <button
-                                type="button"
-                                className="bare"
-                                disabled={!!busy}
-                                title={t('单项重测 ', 'Retest ') + k}
-                                onClick={() => start('probe', [name], [k])}
-                              >
-                                ↻
-                              </button>
-                            )}
-                          </td>
+                          {!channel && (
+                            <td>
+                              {byId.get(k)?.probe !== 'manual' && (
+                                <button
+                                  type="button"
+                                  className="bare"
+                                  disabled={!!busy}
+                                  title={t('单项重测 ', 'Retest ') + k}
+                                  onClick={() => start('probe', [name], [k])}
+                                >
+                                  ↻
+                                </button>
+                              )}
+                            </td>
+                          )}
                         </tr>
-                        {issue && show && (
+                        {!channel && issue && show && (
                           <tr className="probe-explanation">
-                            <td colSpan={9}>
+                            <td colSpan={6}>
                               <div>{explanation}</div>
                             </td>
                           </tr>
@@ -654,13 +653,15 @@ export function Capabilities({
           </div>
           <p>
             {t(
-              '自动模式优先使用已确认的探测结果，否则继承渠道默认值。* 表示探测结果变化。并行工具仅供参考。',
-              'Auto uses confirmed probes first, then channel defaults. * marks a changed detection. Parallel tools are advisory.',
+              '自动选路依次尝试支持、未知、不支持的渠道。禁止使用和绑定限制始终生效。并行工具仅供参考。',
+              'Prefer supported, then unknown, then unsupported routes. Bans and binding limits always apply. Parallel tools are advisory.',
             )}
           </p>
-          <button className="bare" type="button" disabled={!!busy} onClick={() => bind(name)}>
-            {t('保存后绑定到逻辑模型', 'Save and bind to a logical model')} →
-          </button>
+          {!channel && (
+            <button className="bare" type="button" disabled={!!busy} onClick={() => bind(name)}>
+              {t('保存后绑定到逻辑模型', 'Save and bind to a logical model')} →
+            </button>
+          )}
         </>
       )}
     </section>

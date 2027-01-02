@@ -176,7 +176,7 @@ function ResourceDialog({
   const [section, select] = useState(tab),
     [running, run] = useState(false),
     [generation, reset] = useState(0)
-  const [defaults, updateDefaults] = useState((x.protocols ?? 'chat,chat-stream').split(',').filter(Boolean))
+  const [defaults, updateDefaults] = useState((x.protocols ?? '').split(',').filter(Boolean))
   const drawer = ['models', 'channels', 'bindings', 'keys', 'users'].includes(r)
   const widthKey = 'drawer.' + r
   const [width, resize] = useState(
@@ -254,11 +254,6 @@ function ResourceDialog({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy || running) return
-    if (r === 'channels' && !defaults.length) {
-      select(1)
-      fail(t('请至少选择一项渠道默认能力。', 'Select at least one channel default.'))
-      return
-    }
     fail('')
     pending(true)
     const data = new FormData(e.currentTarget)
@@ -611,7 +606,7 @@ function ResourceDialog({
                   {t('高级设置 · 协议限制', 'Advanced · Protocol restrictions')}
                   {x.protocols && ' · ' + t('已限制', 'Restricted')}
                 </summary>
-                <ProtocolFields value={x.protocols ?? ''} inherit t={t} />
+                <ProtocolFields value={x.protocols ?? ''} t={t} />
               </details>
             )}
           </div>

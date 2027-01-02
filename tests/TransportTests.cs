@@ -56,7 +56,7 @@ public class TransportTests
         long Channel(Upstream server, string protocols)
         {
             var cid = g.Add("channels", ("name", protocols), ("baseUrl", server.Url), ("secret", Secret), ("protocols", protocols));
-            g.Manage("bindings", Obj(("modelId", model), ("channelId", cid), ("upstream", "actual")));
+            g.Manage("bindings", Obj(("modelId", model), ("channelId", cid), ("upstream", "actual"), ("protocols", protocols)));
             return cid;
         }
         long first = Channel(ws, "ws"), second = Channel(http, "compact,responses");

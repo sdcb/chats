@@ -19,8 +19,9 @@ sealed class Turn(Identity caller, string name, Meter meter) : IAsyncDisposable
     {
         var start = Stopwatch.GetTimestamp();
         requirements = required;
-        var candidates = Engine.Live.Data.Match(caller, name, required).OrderByDescending(x => x.Priority)
-            .ThenBy(x => -Math.Log(1 - Random.Shared.NextDouble()) / x.Weight).ToArray();
+        var candidates = Engine.Live.Data.Match(caller, name, required)
+            .OrderBy(x => x.Rank).ThenByDescending(x => x.Route.Priority)
+            .ThenBy(x => -Math.Log(1 - Random.Shared.NextDouble()) / x.Route.Weight).Select(x => x.Route).ToArray();
         Perf.Mark("routing", start);
         var ready = candidates.Where(r => Circuits.CanTry(r.ChannelId, Usage.Protocol)).ToArray();
         if (candidates.Length > 0) Usage.ModelName = Journal.Clean(name);

@@ -136,7 +136,7 @@ sealed partial class Store : IDisposable
                 Read("SELECT user_id FROM grants WHERE model_id=$p0", g => g.GetInt64(0), r.GetInt64(0)), Str(r, 8), r.IsDBNull(9) ? null : r.GetBoolean(9))),
         Read("SELECT b.model_id,b.channel_id,b.upstream,b.priority,b.weight,b.protocols,b.rates,c.protocols FROM channel_models b JOIN channels c ON b.channel_id=c.id ORDER BY b.priority DESC,b.channel_id,b.model_id",
             r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), Rates.Parse(Str(r, 6)),
-                Effective(r.GetInt64(1), r.GetString(2), r.GetString(7), r.GetString(5)))),
+                PolicyFor(r.GetInt64(1), r.GetString(2), r.GetString(7), r.GetString(5)).Allowed)),
         Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id", AccountRow),
         [],
         !activity ? [] : Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
@@ -188,7 +188,7 @@ sealed partial class Store : IDisposable
                 foreach (var review in x.Reviews)
                 {
                     var probes = DraftChecks.Read(review, saved, x.Id, x.Revision!.Value, actor.UserId);
-                    SaveRules(new(result.Id, review.Model, "apply", saved.Revision, review.Overrides), review.Model, probes, actor.UserId, true);
+                    SaveRules(new(result.Id, review.Model, "apply", saved.Revision, review.Overrides), review.Model, probes, actor.UserId);
                 }
             }
             Run("UPDATE channels SET capability_revision=capability_revision+1 WHERE id=$p0", result.Id);
@@ -216,7 +216,7 @@ sealed partial class Store : IDisposable
                 if (x.Id != 0 && x.Secret == null && Number("SELECT count(*) FROM channels WHERE id=$p0 AND base_url<>$p1 AND secret<>''", x.Id, url) > 0)
                     throw new ArgumentException("Replace or clear the key when changing endpoint.");
                 return new Result(Save(x.Id,
-                    "INSERT INTO channels(name,base_url,secret,enabled) VALUES($p0,$p1,coalesce($p2,''),$p3)",
+                    "INSERT INTO channels(name,base_url,secret,enabled,protocols) VALUES($p0,$p1,coalesce($p2,''),$p3,'')",
                     "UPDATE channels SET name=$p0,base_url=$p1,secret=coalesce($p2,secret),enabled=$p3 WHERE id=$p4",
                     Text(x.Name), url, x.Secret, x.Enabled));
             case "models":

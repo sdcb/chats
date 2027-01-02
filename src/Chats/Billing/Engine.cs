@@ -135,7 +135,7 @@ sealed partial class Engine : IDisposable
         {
             if (Draining || !Healthy || Depth >= 8000) return Task.FromResult(503);
             var catalog = Data;
-            if (!catalog.Match(owner, model, needed).Contains(route)) return Task.FromResult(403);
+            if (!catalog.Match(owner, model, needed).Any(x => x.Route == route)) return Task.FromResult(403);
             var user = catalog.Users[owner.UserId];
             var key = owner.KeyId is long id ? catalog.ById[id] : null;
             long hold = Store.Hold(route.Price, meter.Protocol);

@@ -50,7 +50,7 @@ export function Playground({ icon, state, t, setup }: { icon: string; state: Sta
   }
   const [requested, configure] = useState(initial),
     canStream = state.available.some(
-      (x) => x.id === requested.model && x.capabilities.includes(requested.protocol + '-stream'),
+      (x) => x.id === requested.model && (x.allowed ?? x.capabilities).includes(requested.protocol + '-stream'),
     ),
     s = canStream ? requested : { ...requested, stream: false },
     [threads, list] = useState<Conversation[]>([]),

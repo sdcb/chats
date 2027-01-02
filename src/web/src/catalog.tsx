@@ -17,6 +17,7 @@ type Product = {
 }
 
 function Protocols({ ids, t }: { ids: string[]; t: Translate }) {
+  if (!ids.length) return <small>{t('协议能力待确认','Capabilities unconfirmed')}</small>
   function label(id: string) {
     if (id.endsWith('-stream')) return t('流式', 'Streaming')
     if (id.endsWith('-tools')) return t('并行工具', 'Parallel tools')
