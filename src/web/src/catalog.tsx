@@ -23,7 +23,7 @@ function Protocols({ ids, t }: { ids: string[]; t: Translate }) {
     if (id === 'count') return t('Token 计数', 'Count tokens')
     if (id === 'stateful') return t('有状态 HTTP', 'Stateful HTTP')
     if (id === 'background') return t('后台执行', 'Background')
-    return caption(id)
+    return caption(id, t)
   }
   return (
     <div className="protocols">

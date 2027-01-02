@@ -1,0 +1,20 @@
+[
+  {"id":"chat","family":"chat","label":"Chat Completions"},
+  {"id":"chat-stream","family":"chat","label":"Streaming","parent":"chat"},
+  {"id":"chat-tools","family":"chat","label":"Parallel tools","parent":"chat"},
+  {"id":"responses","family":"responses","label":"Responses"},
+  {"id":"responses-stream","family":"responses","label":"Streaming","parent":"responses"},
+  {"id":"ws","family":"responses","label":"WebSocket"},
+  {"id":"compact","family":"responses","label":"Compact API"},
+  {"id":"compact-v2","family":"responses","label":"Remote Compaction V2"},
+  {"id":"stateful","family":"responses","label":"Stateful HTTP","parent":"responses"},
+  {"id":"background","family":"responses","label":"Background","parent":"responses","probe":"manual"},
+  {"id":"responses-web-search","family":"responses","label":"Web Search","parent":"responses","probe":"paid","search":"web"},
+  {"id":"responses-tool-search","family":"responses","label":"Tool Search","parent":"responses","search":"tool"},
+  {"id":"messages","family":"messages","label":"Messages"},
+  {"id":"messages-stream","family":"messages","label":"Streaming","parent":"messages"},
+  {"id":"count","family":"messages","label":"Count tokens"},
+  {"id":"messages-tools","family":"messages","label":"Parallel tools","parent":"messages"},
+  {"id":"messages-web-search","family":"messages","label":"Web Search","parent":"messages","probe":"paid","search":"web"},
+  {"id":"messages-tool-search","family":"messages","label":"Tool Search","parent":"messages","search":"tool"}
+]

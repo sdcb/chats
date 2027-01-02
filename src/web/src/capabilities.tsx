@@ -1,27 +1,18 @@
 import { Fragment, useEffect, useRef, useState } from 'react'
 import { request, elapsed, time, type Translate, type Channel } from './api'
 
-export const groups: Record<string, string[]> = {
-  chat: ['chat', 'chat-stream', 'chat-tools'],
-  responses: ['responses', 'responses-stream', 'ws', 'compact', 'compact-v2', 'stateful', 'background'],
-  messages: ['messages', 'messages-stream', 'count', 'messages-tools'],
-}
-const labels: Record<string, string> = {
-  chat: 'Chat Completions',
-  responses: 'Responses',
-  messages: 'Messages',
-  ws: 'WebSocket',
-  compact: 'Compact API',
-  'compact-v2': 'Remote Compaction V2',
-  stateful: 'Stateful HTTP',
-  background: 'Background',
-  count: 'Count tokens',
-}
-export function caption(id: string) {
-  return labels[id] ?? (id.endsWith('-stream') ? 'Streaming' : 'Parallel tools')
-}
+import definitions from './capability-definitions.json'
 
-const independent = new Set(['ws', 'compact', 'compact-v2', 'count'])
+const byId = new Map(definitions.map((d) => [d.id, d]))
+export const groups: Record<string, string[]> = {}
+for (const d of definitions) (groups[d.family] ??= []).push(d.id)
+const independent = new Set(definitions.filter((d) => !d.parent).map((d) => d.id))
+export function caption(id: string, t?: Translate) {
+  const def = byId.get(id)
+  if (t && def?.search === 'web') return t('联网搜索', 'Web Search')
+  if (t && def?.search === 'tool') return t('工具搜索', 'Tool Search')
+  return def?.label ?? id
+}
 
 export function ProtocolFields({
   value,
@@ -63,7 +54,7 @@ export function ProtocolFields({
                 checked={selected.includes(id)}
                 onChange={(e) => toggle(id, family, e.target.checked)}
               />
-              {caption(id)}
+              {caption(id, t)}
             </label>
           ))}
         </div>
@@ -145,9 +136,6 @@ export function collect(reviews: Reviews) {
     receipts: Array.from(value.observed.values(), (x) => x.receipt),
   }))
 }
-const checks = Object.values(groups)
-  .flat()
-  .filter((x) => x !== 'background')
 const token = (m: string, k: string) => JSON.stringify([m, k])
 export function Capabilities({
   c,
@@ -180,6 +168,9 @@ export function Capabilities({
   startOnModel: boolean
   bind: (model: string) => void
 }) {
+  const [folds, fold] = useState<Record<string, boolean>>({})
+  const [paid, setPaid] = useState(false)
+  const checks = definitions.filter((d) => !d.probe || (paid && d.probe === 'paid')).map((d) => d.id)
   const [scope, setScope] = useState<'defaults' | 'model' | 'manual'>(
     startOnModel ? (known.length ? 'model' : 'manual') : 'defaults',
   )
@@ -433,7 +424,7 @@ export function Capabilities({
                   {m}
                 </button>
                 <small>
-                  {reviews.get(m)?.observed.size ?? 0}/{checks.length}
+                  {checks.filter((k) => reviews.get(m)?.observed.has(k)).length}/{checks.length}
                 </small>
               </div>
             ))}
@@ -447,6 +438,20 @@ export function Capabilities({
             'Probes may cost money and store test responses. Some 400s retry once. On save, Auto disables unsupported or incompatible capabilities and preserves other failures.',
           )}
         </p>
+      )}
+      {scope !== 'defaults' && (
+        <label className="check search-opt">
+          <input
+            type="checkbox"
+            checked={paid}
+            disabled={!!busy}
+            onChange={(e) => setPaid(e.target.checked)}
+          />
+          {t(
+            '批量包含联网搜索（可能额外收费，单项重测直接执行）',
+            'Include Web Search in batches (may cost extra, individual retests run directly)',
+          )}
+        </label>
       )}
       <div role="status" className="progress-line">
         {error ? (
@@ -484,8 +489,26 @@ export function Capabilities({
                 </tr>
               </thead>
               <tbody>
-                {Object.entries(groups).flatMap(([family, ids]) =>
-                  ids.map((k) => {
+                {Object.entries(groups).flatMap(([family, ids]) => {
+                  const key = token(name, family)
+                  const hasIssue = ids.some((id) => {
+                    const { before, observation } = state(id)
+                    return observation ? observation.diagnostic : before?.diagnostic
+                  })
+                  const collapsed =
+                    folds[key] ??
+                    (!hasIssue &&
+                      !ids.some(
+                        (id) =>
+                          defaults.includes(id) ||
+                          state(id).before?.effective ||
+                          state(id).next ||
+                          review?.edits.has(id),
+                      ))
+                  const count = ids.filter(
+                    (id) => state(id).next && (independent.has(id) || state(family).next),
+                  ).length
+                  return (collapsed ? [family] : ids).map((k) => {
                     const { before, observation, detection, override, next } = state(k)
                     const enabled = next && (independent.has(k) || state(family).next)
                     const old = before?.effective ?? false
@@ -519,7 +542,28 @@ export function Capabilities({
                       <Fragment key={k}>
                         <tr data-check={k}>
                           <td className={k === family ? 'family-' + family : ''}>
-                            {k === family ? <strong>{caption(k)}</strong> : '└ ' + caption(k)}
+                            {k === family ? (
+                              <button
+                                type="button"
+                                className="bare family-toggle"
+                                aria-expanded={!collapsed}
+                                aria-label={caption(k)}
+                                onClick={() => fold((old) => ({ ...old, [key]: !collapsed }))}
+                              >
+                                {collapsed ? '▸' : '▾'} {caption(k)}{' '}
+                                <small title={t('保存后启用数量', 'Enabled after save')}>
+                                  {count}/{ids.length}
+                                </small>
+                                {collapsed && hasIssue && (
+                                  <span className="no" title={t('有探测异常', 'Probe issues')}>
+                                    {' '}
+                                    !
+                                  </span>
+                                )}
+                              </button>
+                            ) : (
+                              '└ ' + caption(k, t)
+                            )}
                           </td>
                           <td>{defaults.includes(k) ? '✓' : '—'}</td>
                           <td
@@ -537,7 +581,7 @@ export function Capabilities({
                               </span>
                             ) : (
                               <span className={'signal ' + (label === 'untested' ? 'muted' : detection)}>
-                                {k === 'background' ? t('手动', 'Manual') : states[label]}
+                                {byId.get(k)?.probe === 'manual' ? t('手动', 'Manual') : states[label]}
                                 {observation && before?.checked && before.detected !== detection ? ' *' : ''}
                               </span>
                             )}
@@ -580,7 +624,7 @@ export function Capabilities({
                             )}
                           </td>
                           <td>
-                            {k !== 'background' && (
+                            {byId.get(k)?.probe !== 'manual' && (
                               <button
                                 type="button"
                                 className="bare"
@@ -602,8 +646,8 @@ export function Capabilities({
                         )}
                       </Fragment>
                     )
-                  }),
-                )}
+                  })
+                })}
               </tbody>
             </table>
           </div>

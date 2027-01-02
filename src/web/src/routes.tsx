@@ -179,7 +179,7 @@ export function Routes({ s, t, edit, refresh }: Props) {
     [
       mm.get(b.modelId)!.name + ' → ' + cc.get(b.channelId)!.name + ' / ' + b.upstream,
       t('优先级', 'Priority') + ' ' + b.priority + ' · ' + t('权重', 'Weight') + ' ' + b.weight,
-      b.effective.map(caption).join(' · ') || t('无有效协议', 'No protocol'),
+      b.effective.map(id => caption(id, t)).join(' · ') || t('无有效协议', 'No protocol'),
       b.rates ? t('绑定定价', 'Binding pricing') : t('继承模型定价', 'Model pricing'),
     ].join('\n')
   function open(item: Partial<Binding>) {

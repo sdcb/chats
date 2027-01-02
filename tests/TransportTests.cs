@@ -131,10 +131,13 @@ public class TransportTests
             Assert.Equal("retained", http.Last.Body.Text("vendor"));
         }
         var results = g.Call("/api/probe", g.Admin, Obj(("channel", second), ("suite", "full"))).AsArray();
-        Assert.Equal(3, results.Count);
-        Assert.All(results, r => Assert.Equal(200, r!.Number("status")));
+        Assert.Equal(4, results.Count);
+        Assert.DoesNotContain(results, r => r!.Text("protocol").EndsWith("-web-search"));
+        foreach (var result in results)
+            if (result!.Text("protocol") == "responses-tool-search") Assert.Equal("unknown", result!.Text("detected"));
+            else Assert.Equal(200, result!.Number("status"));
         Assert.Equal(200, g.Command("probe", "channel", first.ToString(), "--suite", "full")[0]!.Number("status"));
-        Assert.Equal(4, g.Monitor().Items("probes").Count);
+        Assert.Equal(5, g.Monitor().Items("probes").Count);
         Assert.True(g.Command("stats").Number("samples") >= 1);
         var request = g.Command("logs", "usage")[0]!.Text("request");
         var attempts = g.Call("/api/attempts/" + request, g.Admin);

@@ -1688,3 +1688,19 @@ progress {
   line-height: 1.6;
   padding: 4px;
 }
+
+:root .dialog.drawer .matrix td button.family-toggle {
+  font-size: inherit;
+  font-weight: 650;
+  color: inherit;
+  padding: 0;
+  white-space: nowrap;
+}
+.family-toggle small {
+  color: var(--muted);
+  font-weight: 400;
+}
+.drawer .matrix label.search-opt {
+  margin: 4px 0;
+  font-size: 12px;
+}

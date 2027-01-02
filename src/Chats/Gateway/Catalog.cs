@@ -33,7 +33,7 @@ sealed class Credential(long id, long user, long? expires, long? budget, string[
     public bool Allows(string model) => Valid && (models == null || models.Contains(model));
 }
 
-record Choice(Destination Route, string[] Capabilities);
+record Choice(Destination Route, string[] Capabilities, List<string> Unverified);
 record Catalog(FrozenDictionary<string, Choice[]> Routes, FrozenDictionary<long, HashSet<long>> Grants,
     FrozenDictionary<long, Wallet> Users, FrozenDictionary<Digest, Credential> Keys,
     FrozenDictionary<long, Credential> ById, Policy[] Policies, Pool[] Pools, Product[] Published)
@@ -52,9 +52,18 @@ record Catalog(FrozenDictionary<string, Choice[]> Routes, FrozenDictionary<long,
     {
         if (!Users.TryGetValue(owner.UserId, out var user) || !user.Enabled || !Routes.TryGetValue(model, out var routes)) yield break;
         if (owner.KeyId is long id && (!ById.TryGetValue(id, out var key) || key.User != owner.UserId || !key.Allows(model))) yield break;
+        bool verified = false;
         foreach (var c in routes)
             if ((!Grants.TryGetValue(c.Route.ModelId, out var grant) || grant.Contains(owner.UserId)) &&
-                required.All(c.Capabilities.Contains)) yield return c.Route;
+                required.All(c.Capabilities.Contains))
+            {
+                verified = true;
+                yield return c.Route;
+            }
+        if (verified || !required.Any(Chats.Capabilities.IsSearch)) yield break;
+        foreach (var c in routes)
+            if ((!Grants.TryGetValue(c.Route.ModelId, out var grant) || grant.Contains(owner.UserId)) &&
+                required.All(id => c.Capabilities.Contains(id) || c.Unverified.Contains(id))) yield return c.Route;
     }
 }
 
@@ -91,7 +100,8 @@ sealed partial class Store
             var route = new Destination(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), input, output,
                 r.GetInt64(6), r.GetInt64(7), r.GetInt32(8), r.GetInt32(9), r.GetInt32(10), r.GetBoolean(11),
                 p with { Input = input, Output = output });
-            return (Model: r.GetString(15), Item: new Choice(route, Effective(route.ChannelId, route.Upstream, r.GetString(13), r.GetString(14))));
+            List<string> unverified = [];
+            return (Model: r.GetString(15), Item: new Choice(route, Effective(route.ChannelId, route.Upstream, r.GetString(13), r.GetString(14), unverified), unverified));
         }).GroupBy(x => x.Model).ToFrozenDictionary(g => g.Key, g => g.Select(x => x.Item).ToArray(), StringComparer.Ordinal);
         var published = Read("""
             SELECT name,display,context,description FROM models m

@@ -21,6 +21,7 @@
     <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.0" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
     <ProjectReference Include="../Chats.Transport/Chats.Transport.csproj" />
     <EmbeddedResource Include="Migrations/*.sql" />
+    <EmbeddedResource Include="../web/src/capability-definitions.json" LogicalName="capabilities.json" />
   </ItemGroup>
   <Target Name="PrepareFrontend" BeforeTargets="PrepareForBuild">
     <Exec Condition="'$(BuildFrontend)'=='true'" WorkingDirectory="../web" Command="npm ci --no-audit --no-fund &amp;&amp; npm run build" />

@@ -18,6 +18,7 @@ RUN npm run build
 FROM build AS publish
 COPY src/Chats.Transport src/Chats.Transport
 COPY src/Chats src/Chats
+COPY --from=web /web/src/capability-definitions.json src/web/src/capability-definitions.json
 COPY --from=web /web/dist src/web/dist
 RUN dotnet publish src/Chats -c Release -r linux-x64 --no-restore -p:BuildFrontend=false -p:EmbedFrontend=true -o /out
 

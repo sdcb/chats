@@ -103,6 +103,16 @@ Enable automatic paired backups by setting backupIntervalMinutes above zero. Sna
 
 ## Channel checks
 
+The protocol editor groups checks by family. The count includes the base capability and shows the proposed enabled total. Collapsing a family preserves edits and has no effect on which probes run. Web Search is opt-in for bulk tests and excluded from CLI full checks. Individual web checks send a public synthetic query and may incur search fees. Tool Search uses two deferred fixture tools and never invokes them. CLI examples follow.
+
+```sh
+chats probe channel 1 --protocol responses-tool-search
+chats probe channel 1 --protocol messages-tool-search
+# The next two perform billable web searches on supporting providers.
+chats probe channel 1 --protocol responses-web-search
+chats probe channel 1 --protocol messages-web-search
+```
+
 Gateway schema 5 adds nullable diagnostic summaries to probes and per-model capability results. Back up and stop the previous server before upgrading. Historical checks have no summary. Retest and save to populate one. The server uses local descriptions, recognized error codes, types and field names. It discards raw error messages. An HTTP status describes a received response, including a rejected WebSocket handshake. A socket event or local transport failure may have no HTTP status. Ambiguous base protocol rejections with HTTP 400 can incur one extra request.
 
 Admin POST /api/channels/discover lists models. POST /api/channels/probe streams newline-delimited JSON for up to 32 models, with three concurrent checks per process. Disable reverse proxy response buffering for this endpoint. Stop cancels outstanding work and keeps completed results in the editor. An upstream may still bill requests already sent.

@@ -96,22 +96,19 @@ static class Diagnostics
             target = db.Targets(input.Channel).SingleOrDefault() ?? throw new KeyNotFoundException();
             db.Audit(actor, "probe", target.Id);
         }
+        var configured = Capabilities.Expand(target.Protocols);
         string[] checks = input.Suite switch
         {
-            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws" or "count").SelectMany(p => p switch
-            {
-                "chat" => new[] { "chat", "chat-stream", "chat-tools" },
-                "messages" => new[] { "messages", "messages-stream", "messages-tools", "count" },
-                "responses" => new[] { "responses", "responses-stream" },
-                _ => new[] { p }
-            }).Distinct().ToArray(),
+            "full" => Capabilities.Definitions.Values.Where(d => d.Probe == null && d.Id != "stateful" &&
+                (configured.Contains(d.Parent ?? d.Id) ||
+                 d.Id == "count" && configured.Contains("messages"))).Select(d => d.Id).ToArray(),
             null or "light" => [input.Protocol ?? "health"],
             _ => throw new ArgumentException("Unknown suite.")
         };
         List<Probe> results = [];
         foreach (string check in checks)
         {
-            if (check is not ("health" or "models" or "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws" or "count" or "chat-stream" or "responses-stream" or "messages-stream" or "chat-tools" or "messages-tools"))
+            if (check is not ("health" or "models") && (!Capabilities.Definitions.TryGetValue(check, out var def) || def.Probe == "manual"))
                 throw new ArgumentException("Unsupported probe.");
             ct.ThrowIfCancellationRequested();
             using (var db = new Store(path))
@@ -158,6 +155,7 @@ static class Diagnostics
         {
             string protocol = check is "stateful" or "compact-v2" ? "responses" : check.Split('-')[0];
             bool stream = check.EndsWith("-stream", StringComparison.Ordinal);
+            var search = Capabilities.Definitions.GetValueOrDefault(check)?.Search;
             bool tools = check.EndsWith("-tools", StringComparison.Ordinal);
             using var req = new HttpRequestMessage();
             if (protocol == "health") req.RequestUri = new Uri(new Uri(t.BaseUrl), t.Health ?? "/health");
@@ -174,7 +172,9 @@ static class Diagnostics
                 {
                     if (t.Model == "") return Record(400, "no binding");
                     var body = new JsonObject { ["model"] = t.Model };
-                    var prompt = tools ? "Call ping twice, once for each of A and B." : "Reply OK";
+                    var prompt = search == "web" ? "Search the web once for the official SQLite website. Return only its URL." :
+                        search == "tool" ? "Use tool search to find lookup_station for train stations. Do not run the discovered tool." :
+                        tools ? "Call ping twice, once for each of A and B." : "Reply OK";
                     var input = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
                     if (check == "compact-v2")
                     {
@@ -188,6 +188,11 @@ static class Diagnostics
                     {
                         body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = 128;
                         body["stream"] = stream || protocol == "ws";
+                    }
+                    if (search != null)
+                    {
+                        body[protocol == "responses" ? "max_output_tokens" : "max_tokens"] = 1024;
+                        SearchChecks.Configure(body, protocol == "messages", search == "web");
                     }
                     if (minimal)
                     {
@@ -290,6 +295,9 @@ static class Diagnostics
                 if (root.ValueKind != JsonValueKind.Object) return Record(422, "Expected a JSON object");
                 if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
                     return Failure(422, ProbeDiagnostic.Describe(status, root, "format"));
+                if (search != null)
+                    return SearchChecks.Confirmed(root, protocol == "messages", search == "web")
+                        ? Record(status, "Search result verified") : Record(422, "No successful search result for the requested target");
             }
             if (check == "compact-v2")
             {

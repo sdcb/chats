@@ -269,6 +269,14 @@ public partial class BrowserTests
         Assert.True((await drawer.BoundingBoxAsync())!.Width >= 780);
         var compact = Find("select[aria-label=compact]");
         await compact.SelectOptionAsync("on");
+        var toggle = drawer.Locator("[data-check=responses] .family-toggle");
+        await toggle.ClickAsync();
+        await Expect(compact).ToHaveCountAsync(0);
+        await toggle.ClickAsync();
+        await Expect(compact).ToHaveValueAsync("on");
+        await Expect(drawer.Locator("label.search-opt input")).Not.ToBeCheckedAsync();
+        await Expect(drawer.Locator("[data-check=responses-web-search]")).ToContainTextAsync("Web Search");
+        await Expect(drawer.Locator("[data-check=responses-tool-search]")).ToContainTextAsync("Tool Search");
         var scope = drawer.Locator("select[aria-label=Configure]");
         await scope.SelectOptionAsync("defaults");
         await drawer.Locator("input[value=count]").CheckAsync();

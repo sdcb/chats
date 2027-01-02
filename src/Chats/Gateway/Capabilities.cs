@@ -4,22 +4,20 @@ namespace Chats;
 record CapabilityRequest(long Channel, string? Model, string Action, long Revision, Dictionary<string, string>? Overrides, bool Accept = false);
 record CapabilityRow(string Id, string Family, string Detected, string Override, bool Effective, bool Proposed, bool Automatic, bool? Applied, int? Status, long? Latency, long? Checked, ProbeDiagnostic? Diagnostic);
 record CapabilityReport(long Revision, string[] Models, CapabilityRow[] Rows);
+record CapabilityDefinition(string Id, string Family, string Label, string? Parent = null, string? Probe = null, string? Search = null);
 static class Capabilities
 {
-    public static readonly Dictionary<string, string[]> Families = new()
+    static CapabilityDefinition[] Load()
     {
-        ["chat"] = ["chat", "chat-stream", "chat-tools"],
-        ["responses"] = ["responses", "responses-stream", "ws", "compact", "compact-v2", "stateful", "background"],
-        ["messages"] = ["messages", "messages-stream", "count", "messages-tools"]
-    };
-    public static readonly string[] Names = Families.Values.SelectMany(x => x).ToArray();
-    public static string Parent(string id) => id switch
-    {
-        "chat-stream" or "chat-tools" => "chat",
-        "responses-stream" or "stateful" or "background" => "responses",
-        "messages-stream" or "messages-tools" => "messages",
-        _ => id
-    };
+        using var stream = typeof(Capabilities).Assembly.GetManifestResourceStream("capabilities.json")!;
+        return JsonSerializer.Deserialize(stream, Wire.Default.CapabilityDefinitionArray)!;
+    }
+    public static readonly Dictionary<string, CapabilityDefinition> Definitions = Load().ToDictionary(x => x.Id);
+    public static readonly Dictionary<string, string[]> Families = Definitions.Values.GroupBy(x => x.Family)
+        .ToDictionary(g => g.Key, g => g.Select(x => x.Id).ToArray());
+    public static readonly string[] Names = Definitions.Keys.ToArray();
+    public static string Parent(string id) => Definitions.GetValueOrDefault(id)?.Parent ?? id;
+    public static bool IsSearch(string id) => Definitions.GetValueOrDefault(id)?.Search != null;
     public static bool NeedsCompaction(JsonElement body) => body.TryGetProperty("input", out var input) && input.ValueKind == JsonValueKind.Array &&
         input.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Object && i.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() is "compaction_trigger" or "compaction");
     public static string[] Required(string protocol, JsonElement body)
@@ -34,6 +32,9 @@ static class Capabilities
                body.TryGetProperty("conversation", out var conversation) && conversation.ValueKind != JsonValueKind.Null) needs.Add("stateful");
             if (body.TryGetProperty("background", out var bg) && bg.ValueKind == JsonValueKind.True) needs.Add("background");
         }
+        if (protocol == "ws" && NeedsCompaction(body)) needs.Add("compact-v2");
+        if (protocol is "responses" or "ws" or "messages")
+            SearchChecks.Require(protocol == "ws" ? "responses" : protocol, body, needs);
         return needs.ToArray();
     }
     public static HashSet<string> Expand(string list) => list.Split(',', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
@@ -74,7 +75,7 @@ static class Capabilities
                 List<Probe> observations = [];
                 if (input.Action == "probe")
                 {
-                    foreach (string check in Names.Where(n => n != "background"))
+                    foreach (string check in Names.Where(n => Definitions[n].Probe == null))
                         observations.Add(await Diagnostics.Check(target with { Model = model }, check, http, ctx.RequestAborted));
                 }
                 Engine.Live.Modify(()=>db.ApplyCapabilities(input, model, observations, actor.UserId));
@@ -104,9 +105,16 @@ sealed partial class Store
         result.RemoveWhere(id => !result.Contains(Capabilities.Parent(id)));
         return result;
     }
-    public string[] Effective(long channel, string upstream, string config, string binding)
+    public string[] Effective(long channel, string upstream, string config, string binding, List<string>? unverified = null)
     {
-        var values = Evaluate(config, Rules(channel, upstream));
+        var rules = Rules(channel, upstream);
+        var values = Evaluate(config, rules);
+        // Preserve native pass-through for older channels with no search policy.
+        if (unverified != null && binding == "")
+            foreach (var id in Capabilities.Names.Where(Capabilities.IsSearch))
+                if (!values.Contains(id) && values.Contains(Capabilities.Parent(id)) &&
+                    (!rules.TryGetValue(id, out var rule) || rule is { Mode: "auto", Applied: null }))
+                    unverified.Add(id);
         if (binding != "") values.IntersectWith(Capabilities.Expand(binding));
         return values.Where(x => values.Contains(Capabilities.Parent(x))).ToArray();
     }

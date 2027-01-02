@@ -72,7 +72,7 @@ static class DraftChecks
             }
             if (ctx.Request.RouteValues["action"] as string != "probe") throw new KeyNotFoundException();
             if (input.Models is not { Length: > 0 and <= 32 } || input.Checks is not { Length: > 0 and <= 32 }
-              || input.Checks.Any(x => x == "background" || !Capabilities.Names.Contains(x))) throw new ArgumentException("Choose models and supported checks.");
+              || input.Checks.Any(x => !Capabilities.Definitions.TryGetValue(x, out var def) || def.Probe == "manual")) throw new ArgumentException("Choose models and supported checks.");
             foreach (var m in input.Models) CheckModel(m);
             var jobs = (from model in input.Models.Distinct() from check in input.Checks.Distinct() select (model, check)).ToArray();
             ctx.Response.ContentType = "application/x-ndjson";
