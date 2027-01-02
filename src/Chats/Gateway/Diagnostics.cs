@@ -127,6 +127,17 @@ static class Diagnostics
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timer.CancelAfter(TimeSpan.FromSeconds(check == "health" ? 5 : 35));
         var first = await Attempt(t, check, client, stop, timer.Token, clock, false);
+        if (check == "compact-v2" && first.Diagnostic is
+            { Source: "http", HttpStatus: 502 or 503 or 504 } or { Source: "connection", HttpStatus: null })
+        {
+            // Keep both attempts under the same deadline and never retry a truncated result.
+            try { await Task.Delay(300, timer.Token); }
+            catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return first; }
+            var next = await Attempt(t, check, client, stop, timer.Token, clock, false);
+            string cause = first.Diagnostic.HttpStatus is int status ? $"HTTP {status}" : "connection failure";
+            string detail = $"Retried after {cause}. {next.Detail}";
+            return next with { Detail = detail, Diagnostic = next.Diagnostic is { } d ? d with { Summary = detail } : null };
+        }
         // Only retry cheap, stateless base probes. A different error is not proof of incompatibility.
         if (first.Diagnostic is not { Source: "http", Kind: "unknown", HttpStatus: 400 } failure ||
             check is not ("messages" or "chat" or "responses") ||
@@ -172,13 +183,14 @@ static class Diagnostics
                 {
                     if (t.Model == "") return Record(400, "no binding");
                     var body = new JsonObject { ["model"] = t.Model };
-                    var prompt = search == "web" ? "Search the web once for the official SQLite website. Return only its URL." :
+                    var prompt = check == "compact-v2" ? "Remember project ORBIT-742. The next task is to update the launch checklist in docs/flight.md. Acknowledge only." :
+                        search == "web" ? "Search the web once for the official SQLite website. Return only its URL." :
                         search == "tool" ? "Use tool search to find lookup_station for train stations. Do not run the discovered tool." :
                         tools ? "Call ping twice, once for each of A and B." : "Reply OK";
                     var input = new JsonArray(new JsonObject { ["role"] = "user", ["content"] = prompt });
                     if (check == "compact-v2")
                     {
-                        input.Add((JsonNode)new JsonObject { ["role"] = "assistant", ["content"] = "OK" });
+                        input.Add((JsonNode)new JsonObject { ["role"] = "assistant", ["content"] = "Noted the project and the pending checklist update." });
                         input.Add((JsonNode)new JsonObject { ["type"] = "compaction_trigger" });
                         body["store"] = false;
                     }
@@ -186,7 +198,7 @@ static class Diagnostics
                     else body["messages"] = input;
                     if (protocol is not ("count" or "compact"))
                     {
-                        body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = 128;
+                        body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = check == "compact-v2" ? 1024 : 128;
                         body["stream"] = stream || protocol == "ws";
                     }
                     if (search != null)
@@ -295,17 +307,23 @@ static class Diagnostics
                 if (root.ValueKind != JsonValueKind.Object) return Record(422, "Expected a JSON object");
                 if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
                     return Failure(422, ProbeDiagnostic.Describe(status, root, "format"));
+                if (check == "compact-v2")
+                {
+                    var state = root.TryGetProperty("status", out var value) ? value.GetString() : null;
+                    if (state == "incomplete" && root.TryGetProperty("incomplete_details", out var details) &&
+                        details.ValueKind == JsonValueKind.Object && details.TryGetProperty("reason", out var reason) &&
+                        reason.GetString() == "max_output_tokens")
+                        return Failure(422, new ProbeDiagnostic("format", "truncated", "Compaction truncated at max_output_tokens", status));
+                    if (state != "completed") return Record(422, "Compaction did not report completed status");
+                    if (!root.TryGetProperty("output", out var items) || items.ValueKind != JsonValueKind.Array ||
+                        !items.EnumerateArray().Any(i => i.ValueKind == JsonValueKind.Object &&
+                            i.TryGetProperty("type", out var kind) && kind.GetString() == "compaction" &&
+                            i.TryGetProperty("encrypted_content", out var data) && !string.IsNullOrWhiteSpace(data.GetString())))
+                        return Record(422, "missing compaction item");
+                }
                 if (search != null)
                     return SearchChecks.Confirmed(root, protocol == "messages", search == "web")
                         ? Record(status, "Search result verified") : Record(422, "No successful search result for the requested target");
-            }
-            if (check == "compact-v2")
-            {
-                using var doc = JsonDocument.Parse(buffer.ToArray());
-                if (!doc.RootElement.TryGetProperty("output", out var items) || items.ValueKind != JsonValueKind.Array ||
-                    !items.EnumerateArray().Any(i => i.TryGetProperty("type", out var kind) && kind.GetString() == "compaction" &&
-                        i.TryGetProperty("encrypted_content", out var data) && !string.IsNullOrWhiteSpace(data.GetString())))
-                    return Record(422, "missing compaction item");
             }
             if (check == "stateful")
             {

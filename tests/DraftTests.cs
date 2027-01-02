@@ -90,6 +90,60 @@ public class DraftTests
     }
 
     [Fact]
+    public async Task CompactionNeedsCompletedSummaryAndRetriesOnlyTransientFailures()
+    {
+        using var g = new Gateway();
+        await using var server = new Upstream();
+        var calls = new ConcurrentDictionary<string, int>();
+        server.Handler = async (ctx, body) =>
+        {
+            var model = body.Text("model");
+            int n = calls.AddOrUpdate(model, 1, (_, old) => old + 1);
+            if (model == "down" || (model == "recover" && n == 1))
+            {
+                ctx.Response.StatusCode = 502;
+                return;
+            }
+            if (model == "limited") { ctx.Response.StatusCode = 429; return; }
+            var result = Obj(("usage", Obj(("input_tokens", 80), ("output_tokens", 64))),
+                ("output", new JsonArray(Obj(("type", "compaction"), ("encrypted_content", "fixture-private")))));
+            if (model != "missing") result["status"] = model is "truncated" or "partial" ? "incomplete" : "completed";
+            if (model == "truncated") result["incomplete_details"] = Obj(("reason", "max_output_tokens"));
+            if (model == "empty") result["output"] = new JsonArray();
+            await ctx.Response.WriteAsync(result.ToJsonString());
+        };
+        await server.Start();
+        await g.Start();
+        var models = new JsonArray("recover", "down", "limited", "truncated", "partial", "missing", "empty");
+        var raw = System.Text.Encoding.UTF8.GetString(g.Raw("/api/channels/probe", g.Admin,
+            Obj(("baseUrl", server.Url), ("secret", Secret), ("models", models), ("checks", new JsonArray("compact-v2")))));
+        CheckRedaction(raw, Secret, "fixture-private");
+        var done = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonNode.Parse(line)!)
+            .Where(e => e["result"] != null).ToDictionary(e => e.Text("model"), e => e["result"]!);
+        Assert.Equal(models.Count, done.Count);
+        foreach (var (model, result) in done)
+        {
+            Assert.Equal(model is "recover" or "down" ? 2 : 1, calls[model]);
+            Assert.Equal(model == "recover" ? "yes" : "unknown", result.Text("detected"));
+        }
+        Assert.Contains("502", done["recover"].Text("detail"));
+        Assert.Equal(502, done["down"].Number("status"));
+        Assert.Equal("truncated", done["truncated"]["diagnostic"]!.Text("kind"));
+        Assert.Equal(200, done["truncated"]["diagnostic"]!.Number("httpStatus"));
+        Assert.Equal("unknown", done["partial"]["diagnostic"]!.Text("kind"));
+        foreach (var req in server.Seen)
+        {
+            Assert.Equal("/v1/responses", req.Path);
+            Assert.Equal(1024, req.Body.Number("max_output_tokens"));
+            Assert.False(req.Body.Flag("store"));
+            var input = req.Body.Items("input");
+            Assert.Contains("ORBIT-742", input[0]!.Text("content"));
+            Assert.Equal("assistant", input[1]!.Text("role"));
+            Assert.Equal("compaction_trigger", input[^1]!.Text("type"));
+        }
+    }
+
+    [Fact]
     public async Task StreamAndCommitReviewedModels()
     {
         using var g = new Gateway();
@@ -116,6 +170,7 @@ public class DraftTests
                 {
                     var model = body.Text("model");
                     triggers[model] = true;
+                    result["status"] = "completed";
                     if (model == "alpha") result["output"] = new JsonArray(Obj(("type", "compaction"), ("encrypted_content", "mock-private-envelope")));
                 }
                 await ctx.Response.WriteAsync(result.ToJsonString());

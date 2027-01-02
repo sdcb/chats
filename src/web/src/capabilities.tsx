@@ -314,6 +314,7 @@ export function Capabilities({
     yes: t('支持', 'Supported'),
     no: t('不支持', 'Unsupported'),
     unknown: t('未确认', 'Unknown'),
+    truncated: t('输出截断', 'Truncated'),
     untested: t('未探测', 'Untested'),
     unsupported: t('不支持', 'Unsupported'),
     incompatible: t('不兼容', 'Incompatible'),
@@ -434,8 +435,8 @@ export function Capabilities({
       {scope !== 'defaults' && (
         <p>
           {t(
-            '探测会产生用量，可能保存测试响应。部分 400 会复测一次。保存后自动关闭不支持或不兼容项，其余失败保留原值。',
-            'Probes may cost money and store test responses. Some 400s retry once. On save, Auto disables unsupported or incompatible capabilities and preserves other failures.',
+            '探测会产生用量，可能保存测试响应。部分 400 和 V2 压缩瞬时故障会复测一次。保存后自动关闭不支持或不兼容项，其余失败保留原值。',
+            'Probes may cost money and store test responses. Some 400s and transient V2 compaction failures retry once. On save, Auto disables unsupported or incompatible capabilities and preserves other failures.',
           )}
         </p>
       )}

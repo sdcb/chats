@@ -294,6 +294,14 @@ public partial class BrowserTests
         page.Dialog -= Dismiss;
         await Title("Retest chat");
         await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
+        mock.Handler = (ctx, _) => ctx.Response.WriteAsync("""
+            {"status":"incomplete","incomplete_details":{"reason":"max_output_tokens"},
+             "output":[{"type":"compaction","encrypted_content":"fixture-private"}],"usage":{"input_tokens":1,"output_tokens":1024}}
+            """);
+        await Title("Retest compact-v2");
+        var truncated = drawer.Locator("[data-check=compact-v2]");
+        await Expect(truncated).ToContainTextAsync("Truncated");
+        await Expect(truncated.Locator(".probe-status")).ToContainTextAsync("HTTP 200");
         mock.Handler = async (ctx, _) =>
         {
             ctx.Response.StatusCode = 400;
@@ -310,6 +318,7 @@ public partial class BrowserTests
         await Expect(drawer).ToHaveCountAsync(0);
         await EditCapabilities();
         await Expect(failed).ToContainTextAsync("Incompatible");
+        await Expect(truncated).ToContainTextAsync("Truncated");
         await Expect(compact).ToHaveValueAsync("on");
         await scope.SelectOptionAsync("defaults");
         await Expect(drawer.Locator("input[value=count]")).ToBeCheckedAsync();
