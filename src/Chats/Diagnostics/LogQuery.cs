@@ -76,7 +76,7 @@ sealed partial class Journal
     }
     public void Map(WebApplication app) => app.MapGet("/api/diagnostics", new RequestDelegate(async ctx =>
     {
-        if (Access.Current(ctx)?.Admin != true) throw new UnauthorizedAccessException();
+        if (Access.Current(ctx)?.Root != true) throw new UnauthorizedAccessException();
         var filters = ctx.Request.Query.ToDictionary(x => x.Key, x => x.Value.ToString());
         long before = long.MaxValue;
         if (filters.Remove("before", out var cursor) && !long.TryParse(cursor, out before)) throw new ArgumentException("Invalid cursor.");

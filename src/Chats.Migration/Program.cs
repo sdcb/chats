@@ -117,8 +117,8 @@ try
         total = checked(total + u.Balance);
         int mapped = ++accounts;
         users.Add(u.Id, mapped);
-        Run("INSERT INTO users(id,name,password,admin,enabled,balance,email) VALUES($0,$1,$2,$3,$4,$5,$6)",
-            mapped, u.Login, u.Hash, u.Role is 10 or 100, u.Enabled, u.Balance, u.Email);
+        Run("INSERT INTO users(id,name,password,role,enabled,balance,email) VALUES($0,$1,$2,$3,$4,$5,$6)",
+            mapped, u.Login, u.Hash, u.Role is 10 or 100 ? u.Role : 1, u.Enabled, u.Balance, u.Email);
         if (u.Balance != 0) Run("INSERT INTO ledger(user_id,created,delta,balance,reason) VALUES($0,unixepoch(),$1,$1,'New API opening balance')", mapped, u.Balance);
         Link("user", u.Id, mapped);
     }

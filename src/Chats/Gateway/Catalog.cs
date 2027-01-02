@@ -45,7 +45,7 @@ record Catalog(FrozenDictionary<string, Choice[]> Routes, FrozenDictionary<long,
             (input.StartsWith("sk-", StringComparison.Ordinal) || !Keys.TryGetValue(Digest.Of("sk-" + input), out key) || !key.Imported))
             return null;
         if (!key.Valid || !Users.TryGetValue(key.User, out var account) || !account.Enabled) return null;
-        return new(key.User, key.Id, account.Unlimited || Volatile.Read(ref account.Balance) > 0, false, account.Name);
+        return new(key.User, key.Id, account.Unlimited || Volatile.Read(ref account.Balance) > 0, UserRole.User, account.Name);
     }
 
     public IEnumerable<(Destination Route, Support Rank)> Match(Identity owner, string model, string[] required)

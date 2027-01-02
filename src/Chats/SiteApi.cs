@@ -21,7 +21,8 @@ sealed partial class Store
 
     public Site PublishSite(Site site, Identity actor) => Atomic(() =>
     {
-        if (!actor.Admin) throw new UnauthorizedAccessException();
+        if (!actor.Root) throw new UnauthorizedAccessException();
+        RequireCurrentRole(actor);
         site.Validate();
         var previous = GetSite();
         if (previous.Revision != site.Revision) throw new ArgumentException("Site changed. Reload before publishing.");
@@ -74,7 +75,7 @@ static class SiteApi
         app.MapPost("/api/site", new RequestDelegate(async ctx =>
         {
             var actor = Access.Current(ctx)!;
-            if (!actor.Admin) throw new UnauthorizedAccessException();
+            if (!actor.Root) throw new UnauthorizedAccessException();
             if (!ctx.Request.HasJsonContentType()) throw new ArgumentException("Expected JSON.");
             var site = await ctx.Request.ReadFromJsonAsync(Wire.Default.Site, ctx.RequestAborted) ?? throw new ArgumentException("Missing settings.");
             await ctx.Response.WriteAsJsonAsync(Engine.Live.PublishSite(site, actor), Wire.Default.Site);

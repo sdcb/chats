@@ -173,6 +173,10 @@ function Login({
 }
 
 const personal = ['overview', 'playground', 'keys', 'logs', 'stats', 'ledger', 'account']
+function canOpen(p: Page, me: State['me']) {
+  if (p === 'site' || p === 'diagnostics') return me.role === 100
+  return personal.includes(p) || me.admin
+}
 function App() {
   const [site, publish] = useState(initialSite),
     [siteLoaded, loaded] = useState(false),
@@ -269,7 +273,7 @@ function App() {
       }
       const state = await overview()
       if (id !== serial.current) return
-      if (!state.me.admin && !personal.includes(current())) setPage('playground')
+      if (!canOpen(current(), state.me)) setPage('playground')
       setMoneyFormat(state.currency, state.decimals)
       set(state)
     } catch (e) {
@@ -403,7 +407,7 @@ function App() {
         </div>
         <nav>
           {pages
-            .filter((p) => s.me.admin || personal.includes(p))
+            .filter((p) => canOpen(p, s.me))
             .map((p, i) => {
               const Icon = icons[p]
               return (
@@ -553,15 +557,15 @@ function App() {
           {page === 'monitor' && s.me.admin && (
             <Monitor s={s} t={t} inspect={(c) => editor({ resource: 'channels', item: c, tab: 1 })} />
           )}
-          {page === 'site' && siteError && (
+          {page === 'site' && s.me.role === 100 && siteError && (
             <p className="error">
               {t('站点设置加载失败，请刷新。', 'Failed to load site settings. Reload to retry.')}
             </p>
           )}
-          {page === 'site' && siteLoaded && s.me.admin && (
+          {page === 'site' && siteLoaded && s.me.role === 100 && (
             <SiteEditor site={site} publish={publishSite} t={t} />
           )}
-          {page === 'diagnostics' && s.me.admin && <Diagnostics t={t} />}
+          {page === 'diagnostics' && s.me.role === 100 && <Diagnostics t={t} />}
           {s.me.admin && page === 'routes' && <Routes s={s} t={t} edit={editor} refresh={refresh} />}
           {s.me.admin && page === 'users' && <Resources page={page} s={s} t={t} edit={editor} save={save} />}
         </main>

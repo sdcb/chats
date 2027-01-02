@@ -48,3 +48,9 @@ Brand, public address, homepage and footer are imported automatically. HTML is c
 ## Offline use
 
 `chats migrate --help` works without downloading anything. Release builds fetch the paired tool on demand and verify SHA256. For offline use, place the matching tool beside Chats as `chats-migrate` (Windows `chats-migrate.exe`) or set `CHATS_MIGRATE_PATH` to its absolute path. Run `chats migrate --offline`.
+
+## Account roles
+
+New API imports preserve User (1), Admin (10) and Root (100). Users have personal access. Admins can monitor global usage, configure models and trusted upstreams, and manage ordinary users and their balances. Only Root can change site settings and branding, read system diagnostics or manage privileged accounts. The primary owner (local ID 1) is reserved. Operators cannot change their own role.
+
+Upgrading an existing Chats database assigns Root to the primary owner and Admin to other former administrators. The old flag did not record additional owners. Sign in as the primary owner and restore any additional Root roles under Users after checking the source accounts. Match by username because imports remap IDs. Editing a user invalidates their sessions.

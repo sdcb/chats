@@ -138,12 +138,12 @@ sealed class SiteIcon
         }));
         app.MapGet("/api/site/editor", new RequestDelegate(async ctx =>
         {
-            if (!Access.Current(ctx)!.Admin) throw new UnauthorizedAccessException();
+            if (!Access.Current(ctx)!.Root) throw new UnauthorizedAccessException();
             await ctx.Response.WriteAsJsonAsync(current(), Wire.Default.Site);
         }));
         app.MapPost("/api/site/icon-preview", new RequestDelegate(async ctx =>
         {
-            if (!Access.Current(ctx)!.Admin) throw new UnauthorizedAccessException();
+            if (!Access.Current(ctx)!.Root) throw new UnauthorizedAccessException();
             if (!ctx.Request.HasJsonContentType()) throw new ArgumentException("Expected JSON.");
             var draft = await ctx.Request.ReadFromJsonAsync(Wire.Default.Site, ctx.RequestAborted) ?? throw new ArgumentException("Missing icon.");
             draft.Validate();

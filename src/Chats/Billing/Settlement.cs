@@ -119,7 +119,7 @@ sealed partial class Store
         WHERE state='pending' OR (state='active' AND created<unixepoch()-2100) ORDER BY created
         """, r => new Pending(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7)));
 
-    public void ResolveCharge(string request, long amount, long actor) => Atomic(() =>
+    public void ResolveCharge(string request, long amount, long actor, Identity? caller = null) => Atomic(() =>
     {
         if (amount is < 0 or > 1000000000000) throw new ArgumentException("Invalid manual amount.");
         if (Run("""
@@ -127,6 +127,11 @@ sealed partial class Store
             (state='pending' OR (state='active' AND created<unixepoch()-2100))
             """, amount == 0 ? "released" : "settled", request) != 1) throw new ArgumentException("Not pending.");
         long user = Number("SELECT user_id FROM requests WHERE request=$p0", request);
+        if (caller != null)
+        {
+            RequireCurrentRole(caller);
+            RequireAccountAccess(caller, user);
+        }
         long usage = Number("SELECT coalesce(usage_id,0) FROM requests WHERE request=$p0", request);
         if (usage == 0)
         {

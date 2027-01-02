@@ -38,7 +38,7 @@ public class MigrationTests
         var recent = DateTimeOffset.UtcNow.ToUnixTimeSeconds() - 60;
         var fixture = $$"""
             CREATE TABLE users(id int,username text,password text,role int,status int,quota bigint,email text,"group" text,deleted_at timestamp);
-            INSERT INTO users VALUES (8,'Owner','{{old}}',100,1,50,NULL,'default',NULL),(4,'Reader','{{modern}}',1,1,70,NULL,'default',NULL);
+            INSERT INTO users VALUES (8,'Owner','{{old}}',100,1,50,NULL,'default',NULL),(4,'Reader','{{modern}}',1,1,70,NULL,'default',NULL),(9,'Operator','{{old}}',10,1,0,NULL,'default',NULL);
             CREATE TABLE tokens(id int,user_id int,name text,key text,status int,expired_time bigint,unlimited_quota boolean,remain_quota bigint,model_limits_enabled boolean,model_limits text,allow_ips text,"group" text,deleted_at timestamp);
             INSERT INTO tokens VALUES (9,4,'example','{{key}}',1,-1,false,60,true,'Alpha','','',NULL);
             CREATE TABLE channels(id int,name text,base_url text,key text,status int,model_mapping text,header_override text,param_override text,channel_info jsonb);
@@ -161,7 +161,7 @@ public class MigrationTests
             Assert.Equal(2L, Sql(g.Db, "select sum(calls) from activity"));
             Assert.Equal(postgres ? "¥" : "Pts", report.Text("currency"));
             Assert.Equal(1, report.Number("keys"));
-            Assert.Equal(2, report.Number("accounts"));
+            Assert.Equal(3, report.Number("accounts"));
             Assert.Equal(2, report.Number("models"));
             Assert.Equal(0L, Sql(Path.Combine(report.Text("backup"), "gateway.db"), "select enabled from api_keys"));
             Assert.Equal(1L, Sql(g.Db, "select enabled from api_keys"));
@@ -171,11 +171,15 @@ public class MigrationTests
             Assert.Equal("ok", File.ReadAllText(Path.Combine(other, "untouched")));
             await g.Start();
             Assert.Contains("busy", Check(false).Stderr.Split('\n').Last());
+            var operatorSession = new Session(g);
+            operatorSession.Login("Operator", "fixture-password");
+            Assert.Equal(10, operatorSession.Call("overview")["me"]!.Number("role"));
             foreach (var name in new[] { "Owner", "Reader" })
             {
                 var session = new Session(g);
                 session.Login(name, "fixture-password");
                 var overview = session.Call("overview");
+                Assert.Equal(name == "Owner" ? 100 : 1, overview["me"]!.Number("role"));
                 Assert.Equal(postgres ? "¥" : "Pts", overview.Text("currency"));
                 var logs = session.Call("workspace/logs").AsArray();
                 if (name == "Owner")

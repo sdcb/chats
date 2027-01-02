@@ -292,7 +292,7 @@ app.MapPost("/api/settle/{id}", new RequestDelegate(async ctx =>
     var input = await ctx.Request.ReadFromJsonAsync(Wire.Default.Settlement, ctx.RequestAborted);
     if (input?.Amount is not long amount) throw new ArgumentException("Specify a charge in micro-units.");
     using var db = new Store(path);
-    engine.Modify(() => db.ResolveCharge(ctx.Request.RouteValues["id"]!.ToString()!, amount, actor.UserId));
+    engine.Modify(() => db.ResolveCharge(ctx.Request.RouteValues["id"]!.ToString()!, amount, actor.UserId, actor));
     ctx.Response.StatusCode = 204;
 }));
 app.MapGet("/api/receipts/{id}", new RequestDelegate(async ctx =>

@@ -411,7 +411,9 @@ export function Monitor({
                 p.model,
                 money(p.reserved),
                 <code title={p.pricing}>{p.request}</code>,
-                <button onClick={() => settle(p.request, p.userId)}>{t('核销', 'Settle')}</button>,
+                s.me.role === 100 || s.users.some((u) => u.id === p.userId && u.role === 1) ? (
+                  <button onClick={() => settle(p.request, p.userId)}>{t('核销', 'Settle')}</button>
+                ) : null,
               ]),
             )}
           {view === 5 &&

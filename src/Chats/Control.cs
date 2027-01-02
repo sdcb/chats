@@ -237,7 +237,7 @@ sealed partial class Store
                         default: throw new ArgumentException("Invalid retention option");
                     }
                 return Retain(days, hours, apply);
-            case ["users", "list"]: return Rows("SELECT id,name,enabled,balance,unlimited FROM users ORDER BY id LIMIT 1000");
+            case ["users", "list"]: return Rows("SELECT id,name,role,enabled,balance,unlimited FROM users ORDER BY id LIMIT 1000");
             case ["users", "balance", var name]: return Rows("SELECT id,name,balance,unlimited FROM users WHERE name=$p0", name);
             case ["keys", "list", "--user", var name]: return Rows("SELECT id,name,prefix,enabled,budget,expires FROM api_keys WHERE deleted IS NULL AND user_id=(SELECT id FROM users WHERE name=$p0)", name);
             case ["channels", "list"]: return Rows("SELECT id,name,enabled FROM channels");

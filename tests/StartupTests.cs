@@ -8,10 +8,15 @@ public class StartupTests
     {
         using var g = new Gateway();
         await g.Start();
+        g.Add("users", ("name", "Operator"), ("role", 10));
+        g.Add("users", ("name", "Reader"));
         foreach (var name in new[] { "online", "paused", "disabled", "both" })
             g.Add("channels", ("name", name), ("baseUrl", g.Url), ("enabled", name is "online" or "paused"));
         g.Stop();
         Sql(g.Db, """
+            ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0;
+            UPDATE users SET admin=(role>=10);
+            ALTER TABLE users DROP COLUMN role;
             ALTER TABLE channels ADD COLUMN maintenance INTEGER NOT NULL DEFAULT 0;
             UPDATE channels SET maintenance=1 WHERE name IN ('paused','both');
             ALTER TABLE probes DROP COLUMN diagnostic;
@@ -25,6 +30,7 @@ public class StartupTests
             """);
         g.Cli("db", "migrate");
         Assert.Equal(0L, Sql(g.Db, "SELECT count(*) FROM pragma_table_info('channels') WHERE name='maintenance'"));
+        Assert.Equal("100,10,1", Sql(g.Db, "SELECT group_concat(role ORDER BY id) FROM users"));
         Assert.Equal(4L, Sql(g.Db, "SELECT count(*) FROM channels"));
         Assert.Equal("online", Sql(g.Db, "SELECT group_concat(name) FROM channels WHERE enabled"));
         await g.Start();
@@ -136,9 +142,9 @@ public class StartupTests
         Assert.NotEqual(0, g.Run("db", "migrate").ExitCode);
         Assert.Equal(File.ReadAllBytes(old), File.ReadAllBytes(chats));
         File.Delete(old);
-        Sql(g.Db, "insert into schema_migrations values(7,0,'obsolete')");
+        Sql(g.Db, "insert into schema_migrations values(8,0,'obsolete')");
         Assert.NotEqual(0, g.Run("db", "migrate").ExitCode);
-        Assert.Equal("obsolete", Sql(g.Db, "select checksum from schema_migrations where version=7"));
+        Assert.Equal("obsolete", Sql(g.Db, "select checksum from schema_migrations where version=8"));
     }
 
     [Fact]
@@ -148,7 +154,7 @@ public class StartupTests
         await g.Start();
         g.Add("users", ("name", "Existing"));
         g.Stop();
-        Assert.Equal(6L, Sql(g.Db, "select count(*) from schema_migrations"));
+        Assert.Equal(7L, Sql(g.Db, "select count(*) from schema_migrations"));
         Sql(g.Db, "INSERT INTO requests(request,user_id,created,protocol,state,reserved,pricing,model,channel) VALUES('lost',2,0,'chat','active',50,'{}','model','channel')");
         g.Cli("db", "migrate");
         Assert.Equal("lost", g.Command("billing", "pending")[0]!.Text("request"));

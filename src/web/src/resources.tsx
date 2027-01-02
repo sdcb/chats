@@ -14,6 +14,12 @@ import {
   type Translate,
 } from './api'
 
+function roleName(role: Account['role'], t: Translate) {
+  if (role === 100) return t('超级管理员', 'Root')
+  if (role === 10) return t('管理员', 'Admin')
+  return t('普通用户', 'User')
+}
+
 type Item = Partial<Channel & Model & Binding & Account & Key>
 export type Edit = { tab?: number; resource: string; item?: Item }
 type Props = { s: State; t: Translate; save: (res: string, body: unknown, bind?: string) => Promise<void> }
@@ -60,18 +66,25 @@ export function Resources({ page, s, t, edit }: { page: string; edit: (x: Edit) 
           )}
         </p>
         {table(
-          [user, t('余额', 'Balance'), t('模式', 'Mode'), status, op],
+          [user, t('角色', 'Role'), t('余额', 'Balance'), t('模式', 'Mode'), status, op],
           s.users.map((u) => (
             <tr key={u.id}>
               <td>{u.name}</td>
+              <td>
+                <span className="badge">{roleName(u.role, t)}</span>
+              </td>
               <td>{money(u.balance)}</td>
               <td>{u.unlimited ? t('不限额', 'Unlimited') : t('预付费', 'Prepaid')}</td>
               <td>{badge(u.enabled)}</td>
               <td>
-                <div className="row">
-                  {u.id !== 1 && editBtn(u)}
-                  <button onClick={() => edit({ resource: 'credit', item: u })}>{t('调账', 'Adjust')}</button>
-                </div>
+                {(s.me.role === 100 || u.role === 1) && (
+                  <div className="row">
+                    {u.id !== 1 && u.id !== s.me.id && editBtn(u)}
+                    <button onClick={() => edit({ resource: 'credit', item: u })}>
+                      {t('调账', 'Adjust')}
+                    </button>
+                  </div>
+                )}
               </td>
             </tr>
           )),
@@ -289,7 +302,7 @@ function ResourceDialog({
           unlimited: data.has('unlimited'),
           password: data.get('password') || null,
           email: data.get('email'),
-          admin: data.has('admin'),
+          role: r === 'users' ? n('role') || 1 : undefined,
           expires: data.get('expires') ? Math.floor(Date.parse(String(data.get('expires'))) / 1000) : null,
           baseUrl: data.get('url'),
           secret: data.has('clear') ? '' : data.get('secret') || null,
@@ -544,9 +557,13 @@ function ResourceDialog({
                   {t('设置或重置密码（留空不修改）', 'Set or reset password (blank keeps existing)')}
                   <input type="password" autoComplete="new-password" name="password" minLength={12} />
                 </label>
-                <label className="check">
-                  <input type="checkbox" name="admin" defaultChecked={x.admin} />
-                  {t('管理员', 'Administrator')}
+                <label>
+                  {t('角色', 'Role')}
+                  <select name="role" defaultValue={x.role ?? 1} disabled={s.me.role !== 100}>
+                    <option value={1}>{roleName(1, t)}</option>
+                    {s.me.role === 100 && <option value={10}>{roleName(10, t)}</option>}
+                    {s.me.role === 100 && <option value={100}>{roleName(100, t)}</option>}
+                  </select>
                 </label>
               </>
             )}

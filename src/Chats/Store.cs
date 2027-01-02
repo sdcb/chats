@@ -123,7 +123,7 @@ sealed partial class Store : IDisposable
 
     public Identity? Authenticate(string key) =>
         Read("SELECT u.id,k.id,u.unlimited OR u.balance>0,u.name FROM api_keys k JOIN users u ON u.id=k.user_id WHERE (k.digest=$p0 OR (k.imported AND k.digest=$p1)) AND k.enabled AND u.enabled AND (k.expires IS NULL OR k.expires>unixepoch())",
-            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2), false, r.GetString(3)), Hash(key), key.StartsWith("sk-", StringComparison.Ordinal) ? null : Hash("sk-" + key)).SingleOrDefault();
+            r => new Identity(r.GetInt64(0), r.GetInt64(1), r.GetBoolean(2), UserRole.User, r.GetString(3)), Hash(key), key.StartsWith("sk-", StringComparison.Ordinal) ? null : Hash("sk-" + key)).SingleOrDefault();
 
     static long? Optional(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i);
     public string? CurrencySymbol() => Read("SELECT value FROM preferences WHERE name='currency'", r => r.GetString(0)).FirstOrDefault();
@@ -137,7 +137,7 @@ sealed partial class Store : IDisposable
         Read("SELECT b.model_id,b.channel_id,b.upstream,b.priority,b.weight,b.protocols,b.rates,c.protocols FROM channel_models b JOIN channels c ON b.channel_id=c.id ORDER BY b.priority DESC,b.channel_id,b.model_id",
             r => new Binding(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt32(3), r.GetInt32(4), r.GetString(5), Rates.Parse(Str(r, 6)),
                 PolicyFor(r.GetInt64(1), r.GetString(2), r.GetString(7), r.GetString(5)).Allowed)),
-        Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users ORDER BY id", AccountRow),
+        Read("SELECT id,name,balance,unlimited,enabled,role,email FROM users ORDER BY id", AccountRow),
         [],
         !activity ? [] : Read("SELECT hour,requests,errors,input,output,cost,duration_ms FROM hourly WHERE hour>=$p0 ORDER BY hour",
             r => new Hour(r.GetInt64(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6)), Now / 3600 * 3600 - 23 * 3600),
@@ -167,6 +167,17 @@ sealed partial class Store : IDisposable
         return id;
     }
 
+    public void RequireCurrentRole(Identity actor)
+    {
+        if (Number("SELECT count(*) FROM users WHERE id=$p0 AND role=$p1 AND enabled", actor.UserId, (int)actor.Role) != 1)
+            throw new UnauthorizedAccessException();
+    }
+    void RequireAccountAccess(Identity actor, long target)
+    {
+        if (!actor.Root && Number("SELECT count(*) FROM users WHERE id=$p0 AND role=1", target) != 1)
+            throw new UnauthorizedAccessException();
+    }
+
     public Result Change(string resource, Change x, Identity actor) => Atomic(() =>
     {
         if (resource is "keys" or "revoke" or "key-status" or "delete-key" or "copy-key")
@@ -175,7 +186,29 @@ sealed partial class Store : IDisposable
             if ((resource != "keys" || x.Id != 0) && Number("SELECT count(*) FROM api_keys WHERE user_id=$p0 AND id=$p1 AND deleted IS NULL", actor.UserId, x.Id) != 1)
                 throw new UnauthorizedAccessException();
         }
-        else if (!actor.Admin) throw new UnauthorizedAccessException();
+        else
+        {
+            if (!actor.Admin) throw new UnauthorizedAccessException();
+            RequireCurrentRole(actor);
+            if (resource == "users")
+            {
+                var prior = x.Id == 0 ? UserRole.User : (UserRole)Number("SELECT role FROM users WHERE id=$p0", x.Id);
+                if (x.Role != null && x.Admin != null && x.Admin != (x.Role != UserRole.User))
+                    throw new ArgumentException("Conflicting role and admin flag.");
+                // Legacy clients can request Admin, never Root. Omitted roles preserve the existing value.
+                var role = x.Role ?? (x.Admin switch
+                {
+                    true => prior == UserRole.Root ? prior : UserRole.Admin,
+                    false => UserRole.User,
+                    null => prior
+                });
+                if (role is not (UserRole.User or UserRole.Admin or UserRole.Root)) throw new ArgumentException("Invalid role.");
+                if (!actor.Root && (prior != UserRole.User || role != UserRole.User)) throw new UnauthorizedAccessException();
+                if (x.Id == actor.UserId && (role != prior || !x.Enabled)) throw new UnauthorizedAccessException();
+                x = x with { Role = role };
+            }
+            if (resource == "credit") RequireAccountAccess(actor, x.UserId);
+        }
         if (resource == "channels" && (x.Revision != null || x.Reviews != null) &&
            (x.Id == 0 ? 0 : Revision(x.Id)) != x.Revision) throw new ArgumentException("Channel changed. Reopen the editor.");
         var result = Configure(resource, x, Apply(resource, x));
@@ -239,7 +272,7 @@ sealed partial class Store : IDisposable
                 if (x.Id == 1) throw new ArgumentException("Owner is reserved.");
                 var user = Save(x.Id, "INSERT INTO users(name,unlimited,enabled) VALUES($p0,$p1,$p2)",
                     "UPDATE users SET name=$p0,unlimited=$p1,enabled=$p2 WHERE id=$p3", Text(x.Name), x.Unlimited, x.Enabled);
-                Run("UPDATE users SET admin=$p0,email=$p1,password=coalesce($p2,password) WHERE id=$p3", x.Admin, x.Email,
+                Run("UPDATE users SET role=$p0,email=$p1,password=coalesce($p2,password) WHERE id=$p3", (int)x.Role!.Value, x.Email,
                     string.IsNullOrEmpty(x.Password) ? null : Encode(x.Password), user);
                 Run("DELETE FROM sessions WHERE user_id=$p0", user);
                 return new Result(user);

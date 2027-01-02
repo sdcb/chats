@@ -57,6 +57,7 @@ export type Account = {
   enabled: boolean
   unlimited: boolean
   balance: number
+  role: 1 | 10 | 100
   admin: boolean
   email?: string
 }

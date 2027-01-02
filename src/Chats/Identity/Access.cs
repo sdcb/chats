@@ -5,7 +5,10 @@ using System.Threading.RateLimiting;
 namespace Chats;
 
 record Login(string? Name, string? Password, string? Current);
-record Profile(long Id, string Name, bool Admin, long Balance, string? Email, bool HasPassword);
+record Profile(long Id, string Name, UserRole Role, long Balance, string? Email, bool HasPassword)
+{
+    public bool Admin => Role is UserRole.Admin or UserRole.Root;
+}
 sealed partial class Store
 {
     static string Encode(string? password)
@@ -44,11 +47,11 @@ sealed partial class Store
     public void Audit(long actor, string action, long target) =>
         Run("INSERT INTO audit(created,actor,action,target) VALUES($p0,$p1,$p2,$p3)", Now, actor, action, target);
     public Profile? ProfileFor(long id) =>
-        Read("SELECT id,name,admin,balance,email,password IS NOT NULL FROM users WHERE id=$p0 AND enabled",
-            r => new Profile(r.GetInt64(0), r.GetString(1), r.GetBoolean(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetBoolean(5)), id).SingleOrDefault();
+        Read("SELECT id,name,role,balance,email,password IS NOT NULL FROM users WHERE id=$p0 AND enabled",
+            r => new Profile(r.GetInt64(0), r.GetString(1), (UserRole)r.GetInt32(2), r.GetInt64(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetBoolean(5)), id).SingleOrDefault();
     public Identity? Cookie(string? cookie) => string.IsNullOrEmpty(cookie) ? null :
-        Read("SELECT u.id,u.unlimited OR u.balance>0,u.admin,u.name FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.digest=$p0 AND s.expires>$p1 AND u.enabled",
-            r => new Identity(r.GetInt64(0), null, r.GetBoolean(1), r.GetBoolean(2), r.GetString(3)), Hash(cookie), Now).SingleOrDefault();
+        Read("SELECT u.id,u.unlimited OR u.balance>0,u.role,u.name FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.digest=$p0 AND s.expires>$p1 AND u.enabled",
+            r => new Identity(r.GetInt64(0), null, r.GetBoolean(1), (UserRole)r.GetInt32(2), r.GetString(3)), Hash(cookie), Now).SingleOrDefault();
     public string? SignIn(Login login, bool bootstrap)
     {
         var row = Read("SELECT id,password FROM users WHERE name=$p0 AND enabled", r => (Id: r.GetInt64(0), Password: r.IsDBNull(1) ? null : r.GetString(1)), login.Name).SingleOrDefault();
@@ -87,7 +90,7 @@ sealed partial class Store
         var list = Models(caller.UserId).Data;
         if (caller.Admin) return Snapshot(before, query["user"].ToString(), query["model"].ToString(), query["channel"].ToString(), query["scope"] == "all") with { Me = me, Available = list, Keys = Keys(caller.UserId) };
         return new Overview([], list.Select((m, i) => new Model(i + 1, m.Id, 0, 0, true)).ToArray(), [],
-            Read("SELECT id,name,balance,unlimited,enabled,admin,email FROM users WHERE id=$p0", AccountRow, caller.UserId),
+            Read("SELECT id,name,balance,unlimited,enabled,role,email FROM users WHERE id=$p0", AccountRow, caller.UserId),
             Keys(caller.UserId), [], [], [])
         { Me = me, Available = list };
     }
@@ -98,7 +101,7 @@ sealed partial class Store
         WHERE k.user_id=$p0 AND deleted IS NULL ORDER BY k.id DESC
         """, r => new KeyInfo(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetBoolean(4), Optional(r, 5), Optional(r, 6), Str(r, 7),
             Str(r, 8), Optional(r, 9), r.GetBoolean(10), r.GetBoolean(11), r.GetInt64(12), Optional(r, 13)), user);
-    static Account AccountRow(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetBoolean(3), r.GetBoolean(4), r.GetBoolean(5), r.IsDBNull(6) ? null : r.GetString(6));
+    static Account AccountRow(Microsoft.Data.Sqlite.SqliteDataReader r) => new(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetBoolean(3), r.GetBoolean(4), (UserRole)r.GetInt32(5), r.IsDBNull(6) ? null : r.GetString(6));
 }
 
 static class Access
@@ -132,7 +135,7 @@ static class Access
             }
             else using (var db = new Store(path))
             {
-                if (key != "") caller = Master(key) && db.Bootstrap() ? new Identity(1, null, true, true) : null;
+                if (key != "") caller = Master(key) && db.Bootstrap() ? new Identity(1, null, true, UserRole.Root) : null;
                 else caller = db.Cookie(ctx.Request.Cookies[Session]);
             }
             if (!login && caller == null) { await WebError.Send(ctx, 401, "Authentication required."); return; }

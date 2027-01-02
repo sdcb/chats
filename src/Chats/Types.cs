@@ -6,7 +6,11 @@ record Channel(long Id, string Name, string BaseUrl, bool Enabled, bool HasSecre
 record Model(long Id, string Name, long InputPrice, long OutputPrice, bool Enabled, Rates? Rates = null, int Context = 0, string? Display = null, long[]? Grants = null, string? Description = null, bool? Listed = null);
 record Binding(long ModelId, long ChannelId, string Upstream, int Priority, int Weight, string Protocols, Rates? Rates, string[] Effective);
 record RouteLoad(long Channel, int Active, int? Capacity);
-record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, bool Admin = false, string? Email = null);
+enum UserRole { User = 1, Admin = 10, Root = 100 }
+record Account(long Id, string Name, long Balance, bool Unlimited, bool Enabled, UserRole Role, string? Email = null)
+{
+    public bool Admin => Role is UserRole.Admin or UserRole.Root;
+}
 record KeyInfo(long Id, long UserId, string Name, string Prefix, bool Enabled, long? Expires, long? Budget, string? Models, string? Suffix, long? Created, bool Copyable, bool Restricted, long Spent, long? LastUsed);
 record Hour(long HourStart, long Requests, long Errors, long Input, long Output, long Cost, long DurationMs);
 record Entry(long Id, long Created, string User, string Model, string Channel, int Status, long DurationMs,
@@ -22,8 +26,8 @@ record Overview(Channel[] Channels, Model[] Models, Binding[] Bindings, Account[
 }
 record Change(long Id, string? Name, string? BaseUrl, string? Secret, bool Enabled, long InputPrice,
     long OutputPrice, long ModelId, long ChannelId, string? Upstream, int Priority,
-    long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool Admin, long? Expires,
-    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, string? HealthPath, string[]? CapabilityList, long? Revision, ModelReview[]? Reviews, long? PreviousBudget, string? Description = null, bool? Listed = null);
+    long UserId, bool Unlimited, long Amount, string? Password, string? Email, bool? Admin, long? Expires,
+    string? Protocols, int? Timeout, bool Retry, int? Weight, Rates? Rates, int Context, string? Display, long[]? Grants, string? Scope, long Target, int Capacity, bool Fair, string? Mode, long? Budget, string[]? AllowedModels, string? HealthPath, string[]? CapabilityList, long? Revision, ModelReview[]? Reviews, long? PreviousBudget, string? Description = null, bool? Listed = null, UserRole? Role = null);
 record Result(long Id, string? Key = null);
 record Problem(string Message, string Type);
 record AnthropicFailure(string Type, Problem Error);
@@ -35,7 +39,11 @@ record ModelItem(string Id, string[] Capabilities, string[] Allowed, string Obje
     public string[] Protocols => Allowed.Where(x => x is "chat" or "responses" or "messages").ToArray();
 }
 record ModelList(ModelItem[] Data, string Object = "list");
-record Identity(long UserId, long? KeyId, bool CanSpend, bool Admin = false, string Name = "Admin");
+record Identity(long UserId, long? KeyId, bool CanSpend, UserRole Role = UserRole.User, string Name = "Admin")
+{
+    public bool Admin => Role is UserRole.Admin or UserRole.Root;
+    public bool Root => Role == UserRole.Root;
+}
 sealed class Meter
 {
     public long? Input, Output, Ttft, Charge, TotalInput;
