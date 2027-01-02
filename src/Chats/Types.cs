@@ -48,6 +48,7 @@ sealed class Meter
 {
     public long? Input, Output, Ttft, Charge, TotalInput;
     public int Active;
+    public Pool[] Pools = [];
     public string ModelName = "";
     public bool Stream;
     public readonly HashSet<string> Counted = [];
@@ -78,6 +79,9 @@ sealed class Meter
 [JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(AnthropicFailure))]
 [JsonSerializable(typeof(RouteLoad[]))]
+[JsonSerializable(typeof(PoolBucket))]
+[JsonSerializable(typeof(Dictionary<long, PoolBucket>))]
+[JsonSerializable(typeof(PoolReport))]
 [JsonSerializable(typeof(Dashboard))]
 [JsonSerializable(typeof(Conversation))]
 [JsonSerializable(typeof(Conversation[]))]

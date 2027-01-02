@@ -1,6 +1,7 @@
 import { useEffect, useState, useRef, type FormEvent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  SlidersHorizontal, Gauge, Users, HeartPulse, ClipboardList, Scale, ListFilter,
   Settings,
   Terminal,
   Activity,
@@ -60,7 +61,14 @@ const icons = {
   ledger: Wallet,
   routes: Network,
   users: UsersRound,
+  policies: SlidersHorizontal,
   monitor: Activity,
+  concurrency: Users,
+  decisions: ListFilter,
+  performance: Gauge,
+  health: HeartPulse,
+  settlement: Scale,
+  audit: ClipboardList,
   diagnostics: Terminal,
   site: Settings,
   account: KeyRound,
@@ -244,7 +252,14 @@ function App() {
     users: t('用户', 'Users'),
     logs: t('使用日志', 'Usage logs'),
     diagnostics: t('运行日志', 'Runtime logs'),
-    monitor: t('监控与并发', 'Concurrency'),
+    monitor: t('实时监控', 'Live requests'),
+    policies: t('并发策略','Concurrency policies'),
+    concurrency: t('公平并发调度','Fair scheduling'),
+    decisions: t('限流记录','Decisions'),
+    performance: t('网关性能','Performance'),
+    health: t('渠道健康','Channel health'),
+    settlement: t('异常对账','Reconciliation'),
+    audit: t('操作审计','Audit'),
     account: t('我的账户', 'My account'),
     ledger: t('账单明细', 'Ledger'),
   }
@@ -415,7 +430,8 @@ function App() {
                   {p === 'overview' && <small>{t('工作区', 'Workspace')}</small>}
                   {p === 'logs' && <small>{t('用量与计费', 'Usage & billing')}</small>}
                   {p === 'routes' && <small>{t('网关管理', 'Gateway')}</small>}
-                  {p === 'diagnostics' && <small>{t('系统管理', 'System')}</small>}
+                  {p === 'monitor' && <small>{t('运行监控','Monitoring')}</small>}
+                  {p === 'settlement' && <small>{t('系统管理', 'System')}</small>}
                   <button title={labels[p]} onClick={() => go(p)} className={page === p ? 'active' : ''}>
                     <Icon />
                     <span>{labels[p]}</span>
@@ -554,8 +570,8 @@ function App() {
               </div>
             </form>
           )}
-          {page === 'monitor' && s.me.admin && (
-            <Monitor s={s} t={t} inspect={(c) => editor({ resource: 'channels', item: c, tab: 1 })} />
+          {['monitor','policies','concurrency','decisions','performance','health','settlement','audit'].includes(page) && s.me.admin && (
+            <Monitor key={page} page={page} s={s} t={t} inspect={(c) => editor({ resource: 'channels', item: c, tab: 1 })} />
           )}
           {page === 'site' && s.me.role === 100 && siteError && (
             <p className="error">

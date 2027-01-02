@@ -48,7 +48,7 @@ public class HistoryTests
         Assert.Empty(state.Items("channels"));
         Assert.Single(state.Items("users"));
         Assert.False(state["me"]!.Flag("admin"));
-        foreach (var endpoint in new[] { "diagnostics", "monitor", "attempts/example" }) a.Call(endpoint, status: 403);
+        foreach (var endpoint in new[] { "diagnostics", "monitor", "monitor/policies", "concurrency/history", "attempts/example" }) a.Call(endpoint, status: 403);
         foreach (var endpoint in new[] { "site", "channels/discover", "channels/probe" }) a.Call(endpoint, Obj(), 403);
         a.Call("probe", Obj(("channel", 1)), 403);
         a.Call("capabilities", Obj(("action", "discover"), ("channel", 1)), 403);

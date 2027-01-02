@@ -424,12 +424,12 @@ public partial class BrowserTests
         await Expect(Find(".catalog h1")).ToHaveTextAsync("模型广场");
         Assert.True(await page.EvaluateAsync<bool>(fits));
         g.Add("users", ("name", "BrowserUser"), ("password", "example-password"), ("unlimited", true));
-        await page.GotoAsync(g.Url + "/monitor");
-        await Find(".tabs button").Nth(1).ClickAsync();
+        await page.GotoAsync(g.Url + "/policies");
+        await Find("#new-policy").ClickAsync();
         await Find("[name=pool-name]").FillAsync("BrowserPool");
         Assert.True(await Find("[name=pool-name]").EvaluateAsync<bool>("e=>e.clientWidth>=150"));
-        Assert.True(await Find(".pool-fields").EvaluateAsync<bool>("e=>e.scrollWidth<=e.clientWidth"));
-        await Find(".pool-fields").ScreenshotAsync(new() { Path = Path.Combine(folder, "pool-fields.png") });
+        Assert.True(await Find(".pool-fields").First.EvaluateAsync<bool>("e=>e.scrollWidth<=e.clientWidth"));
+        await Find(".pool-fields").First.ScreenshotAsync(new() { Path = Path.Combine(folder, "pool-fields.png") });
         await Find("#save-pool").ClickAsync();
         var pool = page.GetByRole(AriaRole.Cell, new() { Name = "BrowserPool", Exact = true });
         await Expect(pool).ToBeVisibleAsync();
@@ -437,7 +437,32 @@ public partial class BrowserTests
         await Expect(pool).ToBeVisibleAsync();
         await page.SetViewportSizeAsync(1360, 860);
         await Shot("monitor");
-        await Find(".tabs button").Nth(6).ClickAsync();
+        await Find(".monitor tbody button").First.ClickAsync();
+        await Find("[name=maxQueuedPerUser]").FillAsync("3");
+        await Find("#save-pool").ClickAsync();
+        await Expect(Find(".monitor tbody")).ToContainTextAsync("∞ / 3 / ∞");
+        Sql(Path.Combine(g.Data,"logs.db"), """
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<59)
+            INSERT INTO pool_minutes SELECT unixepoch()/60*60-i*60,'BrowserPool','shadow',
+            json_object('peak',4+i%4,'target',8,'limit',12,'waiting',i%2,
+                'counts',json_object('direct',i%5+4,'shadow',i%3),'wait',json_object(cast(i*3 as text),1),
+                'firsts',1,'ttft',40+i,'tps',120+i%20,'speeds',1),'{}' FROM seq;
+            """);
+        await Nav("公平并发调度");
+        await Find(".tabs button").Nth(1).ClickAsync();
+        await Expect(Find(".monitor table")).ToBeVisibleAsync();
+        await Find(".tabs button").Nth(2).ClickAsync();
+        await Expect(Find(".pool-chart svg")).ToHaveCountAsync(5);
+        await Find(".pool-chart svg").First.HoverAsync();
+        await Expect(Find(".pool-chart line[stroke-dasharray]")).ToHaveCountAsync(5);
+        await Expect(Find(".pool-chart svg path[d]:not([d=''])").First).ToBeAttachedAsync();
+        Assert.True(await page.EvaluateAsync<bool>(fits));
+        await Shot("trends", true);
+        await page.SetViewportSizeAsync(390,844);
+        Assert.True(await page.EvaluateAsync<bool>(fits));
+        await Shot("trends-mobile", true);
+        await page.SetViewportSizeAsync(1360,860);
+        await Nav("网关性能");
         await Expect(page.GetByText("balanced", new() { Exact = true })).ToBeVisibleAsync();
         await Shot("performance");
         await page.Context.ClearCookiesAsync();

@@ -60,8 +60,8 @@ public class TransportTests
             return cid;
         }
         long first = Channel(ws, "ws"), second = Channel(http, "compact,responses");
-        void Policy(int rpm, int size = 3, int wait = 2) => g.Raw("/api/pools", g.Admin, Obj(("name", "shared"), ("models", new JsonArray()), ("channels", new JsonArray(first, second)),
-            ("mode", "enforce"), ("target", 1), ("limit", 1), ("reserve", 0), ("perUser", 1), ("maxQueue", size), ("waitSeconds", wait), ("rpm", rpm)), 204);
+        void Policy(int rpm, int size = 3, int wait = 2, int userQueue = 0) => g.Raw("/api/pools", g.Admin, Obj(("name", "shared"), ("models", new JsonArray()), ("channels", new JsonArray(first, second)),
+            ("mode", "enforce"), ("target", 1), ("limit", 1), ("reserve", 0), ("perUser", 1), ("maxQueuedPerUser", userQueue), ("maxQueue", size), ("waitSeconds", wait), ("rpm", rpm)), 204);
         Policy(0);
         const string path = "/v1/responses", compact = path + "/compact";
         var body = Obj(("model", "Alpha"));
@@ -99,7 +99,7 @@ public class TransportTests
             Assert.Equal(3, JsonNode.Parse(await queued)!["usage"]!.Number("output_tokens"));
             Assert.Empty(g.Monitor().Items("active"));
             Assert.Empty(g.Monitor().Items("waiting"));
-            Policy(0, 1, 1);
+            Policy(0, 3, 1, 1);
             await Pause();
             string? Rejected()
             {
@@ -169,5 +169,25 @@ public class TransportTests
         Assert.Equal("responses", g.Monitor()["circuits"]![0]!.Text("protocol"));
         Route(true, "actual");
         g.Raw(compact, key, body);
+        const string history = "/api/concurrency/history?pool=shared&mode=enforce&minutes=60&users=1";
+        var report = g.Call(history, g.Admin);
+        var total = report["total"]!;
+        Assert.Equal(1, total.Number("peak"));
+        Assert.Equal(1, total.Number("waiting"));
+        Assert.Equal(1, total["counts"]!.Number("userFull"));
+        Assert.Equal(1, total["counts"]!.Number("timeout"));
+        Assert.Equal(1, total["counts"]!.Number("waited"));
+        Assert.True(total.Number("p95") >= 900);
+        Assert.Single(report.Items("users"));
+        Assert.Empty(g.Call(history.Replace("enforce","shadow"), g.Admin).Items("points"));
+        Assert.Empty(g.Call("/api/monitor/policies", g.Admin).Items("users"));
+        using var successor = OperatingSystem.IsLinux() || OperatingSystem.IsWindows() ? g.Launch("serve","--take-over") : null;
+        if (successor != null) await Until(() => g.Server.Exited);
+        Assert.True(JsonNode.DeepEquals(total, g.Call(history, g.Admin)["total"]));
+        g.Manage("delete-pool", Obj(("name","shared")));
+        Assert.Empty(g.Monitor().Items("pools"));
+        g.Manage("policy", Obj(("scope","global"),("capacity",3),("mode","shadow")));
+        g.Manage("delete-policy", Obj(("scope","global")));
+        Assert.Empty(g.Monitor().Items("policies"));
     }
 }

@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace Chats;
 
-record Pool(string Name, long[] Models, long[] Channels, string Mode, int Target, int Limit, int Reserve, int PerUser, int MaxQueue, int WaitSeconds, int Rpm)
+record Pool(string Name, long[] Models, long[] Channels, string Mode, int Target, int Limit, int Reserve, int PerUser, int MaxQueue, int WaitSeconds, int Rpm, int MaxQueuedPerUser = 0)
 {
     public bool Matches(Running r) => (Models.Length == 0 || Models.Contains(r.Model)) && (Channels.Length == 0 || Channels.Contains(r.Channel));
 }
@@ -15,7 +15,7 @@ sealed partial class Store
     {
         if (p.Name != Text(p.Name) || p.Mode is not ("off" or "shadow" or "enforce") || p.Target < 1 || p.Limit < p.Target ||
            p.Limit > 100000 || p.Reserve < 0 || p.Reserve >= p.Limit || p.PerUser < 0 || p.PerUser > p.Limit ||
-           p.MaxQueue is < 0 or > 4096 || p.WaitSeconds is < 0 or > 300 || p.Rpm is < 0 or > 100000 ||
+           p.MaxQueuedPerUser < 0 || p.MaxQueuedPerUser > p.MaxQueue || p.MaxQueue is < 0 or > 4096 || p.WaitSeconds is < 0 or > 300 || p.Rpm is < 0 or > 100000 ||
            p.Models == null || p.Channels == null || p.Models.Any(x => Number("SELECT count(*) FROM models WHERE id=$p0", x) == 0) ||
            p.Channels.Any(x => Number("SELECT count(*) FROM channels WHERE id=$p0", x) == 0)) throw new ArgumentException("Invalid pool.");
         Run("INSERT INTO pools VALUES($p0,$p1) ON CONFLICT(name) DO UPDATE SET config=excluded.config", p.Name, JsonSerializer.Serialize(p, Wire.Default.Pool));
@@ -44,6 +44,8 @@ static partial class Admission
         var timer = Stopwatch.StartNew();
         Waiting? ticket = null;
         bool admitted = false;
+        string outcome = "rejected";
+        HashSet<string>? simulated = null;
         long timeout = long.MaxValue;
         try
         {
@@ -55,7 +57,8 @@ static partial class Admission
                 {
                     long now = Store.Now;
                     if (ticket == null && !CheckPolicies(policies, r, events)) break;
-                    if (ticket != null && (timer.ElapsedMilliseconds >= timeout || !CheckPolicies(policies, r, []))) break;
+                    if (ticket != null && timer.ElapsedMilliseconds >= timeout) { outcome = "timeout"; break; }
+                    if (ticket != null && !CheckPolicies(policies, r, [])) break;
                     bool reject = false, wait = false;
                     foreach (var pool in pools)
                     {
@@ -80,9 +83,22 @@ static partial class Admission
                             rpm = hitsInWindow >= pool.Rpm;
                         }
                         if (!full && !ahead && !rpm) continue;
-                        if (ticket == null || rpm && pool.Mode == "enforce") events.Add(new(now, r.Request, r.User, (rpm ? "rpm:" : "pool:") + pool.Name, 0, pool.Mode, rpm ? hitsInWindow : count, rpm ? pool.Rpm : pool.Limit));
-                        if (pool.Mode == "shadow") continue;
-                        if (rpm || pool.WaitSeconds == 0 || (ticket == null && others.Length >= pool.MaxQueue)) { reject = true; break; }
+                        if (ticket == null || pool.Mode == "enforce" && (rpm || !ticket.Pools.Contains(pool.Name))) events.Add(new(now, r.Request, r.User, (rpm ? "rpm:" : "pool:") + pool.Name, 0, pool.Mode, rpm ? hitsInWindow : count, rpm ? pool.Rpm : pool.Limit));
+                        if (pool.Mode == "shadow") { (simulated ??= []).Add(pool.Name); continue; }
+                        bool joining = ticket == null || !ticket.Pools.Contains(pool.Name);
+                        bool userFull = joining && pool.MaxQueuedPerUser > 0 && others.Count(t => t.Request.User == r.User) >= pool.MaxQueuedPerUser;
+                        if (rpm || pool.WaitSeconds == 0 || userFull || (joining && others.Length >= pool.MaxQueue))
+                        {
+                            outcome = rpm ? "rpm" : userFull ? "userFull" : "poolFull";
+                            reject = true;
+                            break;
+                        }
+                        if (ticket != null && joining)
+                        {
+                            ticket = ticket with { Pools = [..ticket.Pools, pool.Name] };
+                            Queue[Queue.FindIndex(q => q.Request.Request == r.Request)] = ticket;
+                            PoolHistory.Peak(pool, 0, others.Length + 1);
+                        }
                         timeout = Math.Min(timeout, 1000L * pool.WaitSeconds);
                         wait = true;
                     }
@@ -93,6 +109,8 @@ static partial class Admission
                             if (p.Rpm > 0 && meter.Counted.Add(p.Name)) Rates[(p.Name, r.User)].Enqueue(now);
                         Active.Add(r.Request, r);
                         meter.Active = Active.Count;
+                        meter.Pools = pools;
+                        foreach (var p in pools) PoolHistory.Peak(p, Active.Values.Count(p.Matches), 0);
                         admitted = true;
                         break;
                     }
@@ -101,12 +119,14 @@ static partial class Admission
                         // A request waiting on one bottleneck must not block unrelated work in a free pool.
                         ticket = new(r, events.Where(e => e.Mode == "enforce" && e.Scope.StartsWith("pool:", StringComparison.Ordinal)).Select(e => e.Scope[5..]).ToArray(), now);
                         Queue.Add(ticket);
+                        foreach (var p in pools.Where(p => ticket.Pools.Contains(p.Name)))
+                            PoolHistory.Peak(p, 0, Queue.Count(q => q.Pools.Contains(p.Name)));
                         Journal.Emit(new("queue", "Waiting", Request: r.Request, User: Journal.Clean(owner.Name), Model: meter.ModelName, Channel: Journal.Clean(route.Channel), Protocol: meter.Protocol, Active: Active.Count, ChannelId: route.ChannelId));
                     }
                     changed = pulse.Task;
                 }
                 try { await changed.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(1, timeout - timer.ElapsedMilliseconds)), ct); }
-                catch (TimeoutException) { break; }
+                catch (TimeoutException) { outcome = "timeout"; break; }
             }
             return admitted;
         }
@@ -117,6 +137,10 @@ static partial class Admission
                 meter.QueueMs += timer.ElapsedMilliseconds;
                 lock (Gate) { Queue.Remove(ticket); Wake(); }
             }
+            foreach (var p in pools)
+                PoolHistory.Decide(p, r.User, ct.IsCancellationRequested ? "cancelled" :
+                    simulated?.Contains(p.Name) == true ? "shadow" : !admitted ? outcome : ticket == null ? "direct" : "waited",
+                    ticket == null ? null : timer.ElapsedMilliseconds);
             if (events.Count > 0)
             {
                 foreach (var e in events)

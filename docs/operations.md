@@ -27,9 +27,9 @@ docker run --rm -p 127.0.0.1:5000:5000 -v chats-data:/data chats:v2
 
 ## Scheduling and telemetry
 
-Define policies in Concurrency by global, user, API key, model or channel scope. Start in shadow mode. Enforce rejects immediately with HTTP 429 and `Retry-After: 1`. Off disables the rule. A request must satisfy every enforced policy. Fair mode also limits a user to capacity divided by the distinct active or recently competing users, rounded up. Contenders persist for five seconds. Existing streams continue.
+Define simple limits in Concurrency policies by global, user, API key, model or channel scope. Start in shadow mode. Enforce rejects immediately with HTTP 429 and `Retry-After: 1`. Off disables the rule. A request must satisfy every enforced policy. Fair mode also limits a user to capacity divided by the distinct active or recently competing users, rounded up. Contenders persist for five seconds. Existing streams continue.
 
-Policies and decisions persist. A same-port takeover inherits active reservations. Independent deployments do not share counts, circuit health or RPM windows. A local admission rejection appears in decisions and may have no usage record. The dashboard polls every five seconds, shows recent decisions and audit entries, and aggregates the last 24 hours by user, model or channel. Usage detail and global hourly aggregates have separate retention policies.
+Policies and decisions persist. A same-port takeover inherits active reservations. Independent deployments do not share counts, circuit health or RPM windows. A local admission rejection appears in decisions and may have no usage record. Live requests, admission decisions, channel health and performance refresh every five seconds. Only the selected ranking dimension refreshes every minute. Policies, audit and reconciliation load on demand. Usage detail and global hourly aggregates have separate retention policies.
 
 ## Money and reconciliation
 
@@ -73,7 +73,15 @@ Before an upgrade, preserve both snapshots and the old executable. Restore into 
 
 Use a named pool to cover models or channels sharing hardware. Empty lists match all. Specifying both applies their intersection. Saving the same name replaces its policy. Start in shadow and set off to disable. Existing waiters use their policy snapshot. Five-scope policies still reject immediately. Each request must pass all enforced checks.
 
-Target controls fair share under contention. Limit is a hard ceiling. Reserve protects slots for users with no active request. Per-user cap and rolling 60-second RPM use zero for unlimited. Set both queue size and wait seconds above zero for bounded waiting. Less represented users take precedence, then FIFO for ties. Queue overflow, expiry and RPM exhaustion return HTTP 429 with Retry-After 1. A WebSocket error carries retry guidance in its frame. Shadow decisions estimate pressure without simulating a complete queue. Counters reset on restart.
+Target controls fair share under contention. Limit is a hard ceiling. Reserve protects slots for users with no active request. The existing perUser field caps active requests. maxQueuedPerUser caps waiting requests independently and defaults to zero. These two caps and rolling 60-second RPM use zero for unlimited. Set both queue size and wait seconds above zero for bounded waiting. Less represented users take precedence, then FIFO for ties. Queue overflow, expiry and RPM exhaustion return HTTP 429 with Retry-After 1. A WebSocket error carries retry guidance in its frame. Shadow decisions estimate pressure without simulating a complete queue. Counters reset on restart.
+
+## Fair scheduling
+
+Create a shared pool at /policies. New API concurrency settings and history are not imported. Existing Chats pools keep their active caps. Edit or switch modes in the list. Delete removes the configuration. History is keyed by pool name and mode, so use a different name for an unrelated replacement.
+
+Open /concurrency for current requests, per-user rankings and five linked charts. Select a pool, a mode and a window of 1h, 6h, 24h, 7d or 30d. Hover or use arrow keys to compare a time across charts. Missing samples appear as gaps. Shadow hits indicate potential contention and requests continue. Each matching pool counts an admission attempt, so totals across pools or retries can exceed the number of client requests. Queue percentiles include only attempts that entered the queue, including timeouts and cancellations. Waits over one second round up to 100 ms buckets. TTFT and decode speed are arithmetic means of available successful final-attempt measurements, using whole-turn elapsed time.
+
+The journal worker writes minute aggregates to logs.db and prunes them after 30 days. Journal size pressure may evict older samples sooner. The current partial minute is visible from memory. Abrupt termination or a journal outage can lose recent samples. No one needs to keep a browser open. Aggregates are diagnostic data and are excluded from the billing backup.
 
 ## Monitoring and maintenance
 

@@ -14,6 +14,43 @@ public class EngineTests
         return g.Key(id);
     }
 
+    [Fact]
+    public async Task PoolActiveCapShadowAndRetention()
+    {
+        using var g = new Gateway();
+        await using var mock = new Upstream();
+        await mock.Start();
+        await g.Start();
+        var key = Seed(g, mock);
+        // Legacy configuration omits the new queue limit.
+        var rule = Obj(("name", "shared"), ("models", new JsonArray()), ("channels", new JsonArray()),
+            ("target", 5), ("limit", 6), ("perUser", 1), ("maxQueue", 0), ("mode", "shadow"));
+        g.Raw("/api/pools", g.Admin, rule, 204);
+        Assert.Equal(0, g.Monitor()["pools"]![0]!.Number("maxQueuedPerUser"));
+        using var hold = g.Open(Chat, key, Body(true));
+        g.Raw(Chat, key, Body());
+        g.Raw("/api/pools", g.Admin, rule.With(("mode", "enforce")), 204);
+        g.Raw(Chat, key, Body(), 429);
+        mock.Resume.TrySetResult();
+        Gateway.Read(hold);
+        Assert.Equal(0, g.Command("status").Number("inferenceSql"));
+        const string url = "/api/concurrency/history?pool=shared&minutes=60&mode=";
+        Assert.Equal(1, g.Call(url + "shadow", g.Admin)["total"]!["counts"]!.Number("shadow"));
+        Assert.Equal(1, g.Call(url + "enforce", g.Admin)["total"]!["counts"]!.Number("poolFull"));
+        g.Raw(url + "invalid", g.Admin, status: 400);
+        string logs = Path.Combine(g.Data, "logs.db");
+        g.Stop();
+        Sql(logs, """
+            INSERT INTO pool_minutes VALUES
+            (unixepoch()-31*86400,'old','shadow','{}','{}'),
+            (unixepoch()-29*86400,'old','shadow','{}','{}');
+            """);
+        await g.Start();
+        await Until(() => (long)Sql(logs, "SELECT count(*) FROM pool_minutes WHERE pool='old'")! == 1);
+        var history = g.Call("/api/concurrency/history?pool=old&minutes=43200&mode=shadow", g.Admin);
+        Assert.Single(history.Items("points"));
+    }
+
     [Theory]
     [InlineData("async")]
     [InlineData("balanced")]

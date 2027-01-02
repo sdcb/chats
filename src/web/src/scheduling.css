@@ -1,0 +1,140 @@
+.monitor .policy-editor form {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  margin: 0;
+  gap: 0;
+}
+.monitor .policy-editor .pool-fields {
+  grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
+  margin: 12px 0;
+}
+.policy-editor .pool-fields input:not([type='checkbox']),
+.policy-editor select {
+  width: 100%;
+  min-width: 0;
+}
+.policy-editor .pool-fields label:first-child {
+  grid-column: auto;
+}
+.policy-editor .editor-body > .pool-fields label:first-child {
+  grid-column: 1/-1;
+}
+.policy-editor .tabs {
+  padding: 0;
+}
+.policy-editor .actions {
+  justify-content: flex-end;
+}
+.policy-editor legend {
+  font-weight: 600;
+}
+.policy-editor fieldset {
+  padding: 10px 14px;
+}
+.fair-filter span,
+.fair-summary span,
+.pool-chart span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.fair-summary,
+.trends {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+}
+.fair-summary .panel,
+.trends .panel {
+  margin: 0;
+  padding: 14px 16px;
+  min-width: 0;
+}
+.fair-summary strong {
+  display: block;
+  font-size: 21px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 5px;
+}
+.trends {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.pool-chart:first-child {
+  grid-column: 1/-1;
+}
+.pool-chart h3 {
+  margin: 0;
+}
+.pool-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-block: 8px;
+  cursor: crosshair;
+  touch-action: pan-y;
+  fill: var(--muted);
+  font-size: 12px;
+}
+.trend-key {
+  justify-content: center;
+  gap: 6px 14px;
+}
+.trend-key i {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+.trend-key b {
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+@media (max-width: 1060px) {
+  .trends {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (min-width: 901px) {
+  aside nav {
+    overflow: auto;
+    min-height: 0;
+    scrollbar-width: thin;
+  }
+  aside nav small {
+    margin: 14px 10px 5px;
+  }
+  aside nav button {
+    min-height: 30px;
+    padding-block: 5px;
+  }
+}
+
+.fair-filter,
+.trend-key,
+.monitor > .row {
+  flex-wrap: wrap;
+}
+.fair-filter select {
+  width: auto;
+  max-width: 100%;
+}
+.trend-key span {
+  white-space: nowrap;
+}
+.monitor .tablewrap select {
+  width: auto;
+}
+.monitor .tablewrap .row {
+  flex-wrap: nowrap;
+}
+.pool-chart .between {
+  flex-wrap: wrap;
+}
+@media (max-width: 760px) {
+  .fair-filter span {
+    width: 100%;
+  }
+  .fair-filter select:first-child {
+    width: 100%;
+  }
+}

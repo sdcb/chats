@@ -226,7 +226,7 @@ sealed partial class Store : IDisposable
             }
             Run("UPDATE channels SET capability_revision=capability_revision+1 WHERE id=$p0", result.Id);
         }
-        Audit(actor.UserId, resource, result.Id);
+        Audit(actor.UserId, resource == "delete-pool" ? "removed:" + x.Name : resource, result.Id);
         return result;
     });
 
@@ -235,6 +235,12 @@ sealed partial class Store : IDisposable
         switch (resource)
         {
             case "policy": return SetPolicy(x);
+            case "delete-policy":
+                if (Run("DELETE FROM policies WHERE scope=$p0 AND target=$p1", x.Scope, x.Target) != 1) throw new ArgumentException("Unknown policy.");
+                return new Result(x.Target);
+            case "delete-pool":
+                if (Run("DELETE FROM pools WHERE name=$p0", Text(x.Name)) != 1) throw new ArgumentException("Unknown pool.");
+                return new Result(0);
             case "channel-status":
                 if (Run("UPDATE channels SET enabled=$p0, capability_revision=capability_revision+1 WHERE id=$p1 AND capability_revision=$p2",
                     x.Enabled, x.Id, x.Revision) != 1)

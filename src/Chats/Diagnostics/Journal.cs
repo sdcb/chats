@@ -116,6 +116,9 @@ sealed partial class Journal : IAsyncDisposable
               PRAGMA wal_autocheckpoint=256;
               PRAGMA journal_size_limit=4194304;
               CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,created INTEGER NOT NULL,kind TEXT NOT NULL,status INTEGER NOT NULL,ms INTEGER NOT NULL,request TEXT NOT NULL,user TEXT NOT NULL,model TEXT NOT NULL,channel TEXT NOT NULL,channel_id INTEGER NOT NULL,data TEXT NOT NULL);
+              CREATE TABLE IF NOT EXISTS pool_minutes(minute INTEGER NOT NULL,pool TEXT NOT NULL,mode TEXT NOT NULL,stats TEXT NOT NULL,users TEXT NOT NULL);
+              CREATE INDEX IF NOT EXISTS pool_time ON pool_minutes(pool,mode,minute);
+              CREATE INDEX IF NOT EXISTS pool_retention ON pool_minutes(minute);
               CREATE INDEX IF NOT EXISTS by_time ON events(created);
               CREATE INDEX IF NOT EXISTS by_request ON events(request);
               CREATE INDEX IF NOT EXISTS by_kind ON events(kind,id);
@@ -143,6 +146,11 @@ sealed partial class Journal : IAsyncDisposable
             cmd.Parameters.AddWithValue("$batch", Math.Clamp(pages / 10, 64, 4096));
             for (int i = 0; i < 8 && Scalar(db, "PRAGMA page_count") - Scalar(db, "PRAGMA freelist_count") > pages; i++)
                 if (cmd.ExecuteNonQuery() == 0) break;
+            if (Scalar(db, "PRAGMA page_count") - Scalar(db, "PRAGMA freelist_count") > pages)
+            {
+                cmd.CommandText = "DELETE FROM pool_minutes WHERE rowid IN (SELECT rowid FROM pool_minutes ORDER BY minute LIMIT $batch)";
+                cmd.ExecuteNonQuery();
+            }
             using var vacuum = db.CreateCommand();
             vacuum.CommandText = "PRAGMA incremental_vacuum(4096)"; vacuum.ExecuteNonQuery();
             more |= Scalar(db, "PRAGMA page_count") > pages;
@@ -171,7 +179,7 @@ sealed partial class Journal : IAsyncDisposable
         int written = 0;
         try
         {
-            while (!buffer.Reader.Completion.IsCompleted)
+            while (true)
             {
                 if (buffer.Reader.Count < 256) await Task.Delay(100);
                 batch.Clear();
@@ -187,7 +195,10 @@ sealed partial class Journal : IAsyncDisposable
                         written = 0;
                         nextPrune = Environment.TickCount64 + (more || maxMiB < 64 ? 1000 : 30000);
                     }
+                    bool final = buffer.Reader.Completion.IsCompleted;
+                    PoolHistory.Flush(db, final);
                     available = true;
+                    if (final) break;
                 }
                 catch (Exception ex)
                 {
@@ -200,6 +211,7 @@ sealed partial class Journal : IAsyncDisposable
                         logger.LogWarning("logs.db unavailable ({Error}). Retrying independently of billing.", ex.GetType().Name);
                         lastAlert = Environment.TickCount64;
                     }
+                    if (buffer.Reader.Completion.IsCompleted) break;
                     await Task.Delay(1000);
                 }
                 var lost = Interlocked.Read(ref dropped);

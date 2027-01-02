@@ -1,7 +1,9 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import { request, manage, money, num, time, elapsed, type State, type Translate } from './api'
+import { Policies } from './policies'
+import { Fair } from './fair'
+import { request, money, num, time, elapsed, type State, type Translate } from './api'
 
-type Policy = { scope: string; target: number; capacity: number; fair: boolean; mode: string }
+export type Policy = { scope: string; target: number; capacity: number; fair: boolean; mode: string }
 type Rank = {
   label: string
   requests: number
@@ -15,11 +17,22 @@ type Rank = {
 }
 import { Operations, type Live } from './operations'
 type Perf = {
-  mode: string; queue: number; oldestMs: number; writes: number; commits: number; healthy: boolean
-  inferenceSql: number; managedBytes: number; users: number; keys: number; models: number; diskFree: number; walBytes: number
+  mode: string
+  queue: number
+  oldestMs: number
+  writes: number
+  commits: number
+  healthy: boolean
+  inferenceSql: number
+  managedBytes: number
+  users: number
+  keys: number
+  models: number
+  diskFree: number
+  walBytes: number
   stages: Record<string, { count: number; avgMs: number; p50Ms: number; p95Ms: number; p99Ms: number }>
 }
-type Report = Live & {
+export type Report = Live & {
   active: {
     request: string
     protocol: string
@@ -51,21 +64,31 @@ type Report = Live & {
   }[]
   audit: { created: number; actor: number; action: string; target: number }[]
 }
-const fresh: Policy = { scope: 'global', target: 0, capacity: 8, fair: true, mode: 'shadow' }
 export function Monitor({
+  page,
   s,
   t,
   inspect,
 }: {
+  page: string
   s: State
   t: Translate
   inspect: (c: State['channels'][number]) => void
 }) {
   const [perf, performance] = useState<Perf>()
-  const [view, switchView] = useState(Number(sessionStorage.monitorTab) || 0)
+  const view = [
+    'monitor',
+    'policies',
+    'decisions',
+    'health',
+    'settlement',
+    'audit',
+    'performance',
+    'concurrency',
+  ].indexOf(page)
+  const [rank, ranked] = useState<Rank[]>([])
   const [report, set] = useState<Report>(),
-    [error, fail] = useState(''),
-    [policy, edit] = useState(fresh)
+    [error, fail] = useState('')
   const [tab, select] = useState<'users' | 'models' | 'channels'>('users')
   const scopes: Record<string, string> = {
     global: t('全局', 'Global'),
@@ -123,16 +146,36 @@ export function Monitor({
   async function load() {
     try {
       if (view === 6) performance(await (await request('performance')).json())
-      else set(await (await request('monitor')).json())
+      else set(await (await request('monitor/' + (view === 0 ? 'live' : view === 7 ? 'fair' : page))).json())
     } catch (e) {
       fail((e as Error).message)
     }
   }
   useEffect(() => {
     void load()
+    if ([1, 4, 5].includes(view)) return
     const timer = setInterval(() => void load(), 5000)
     return () => clearInterval(timer)
-  }, [view])
+  }, [view, s])
+  useEffect(() => {
+    if (view !== 0) return
+    const ctrl = new AbortController()
+    ranked([])
+    const fetchRank = async () => {
+      try {
+        const r = await (await request('monitor/' + tab, undefined, ctrl.signal)).json()
+        if (!ctrl.signal.aborted) ranked(r[tab])
+      } catch (e) {
+        if (!ctrl.signal.aborted) fail((e as Error).message)
+      }
+    }
+    void fetchRank()
+    const timer = setInterval(fetchRank, 60000)
+    return () => {
+      ctrl.abort()
+      clearInterval(timer)
+    }
+  }, [view, tab, s])
   function table(title: string, labels: string[], rows: ReactNode[][]) {
     return (
       <section className="panel">
@@ -170,43 +213,75 @@ export function Monitor({
     target = t('对象', 'Target')
   return (
     <div className="monitor">
-      <div className="tabs">
-        {[
-          t('实时监控', 'Live'),
-          t('并发策略', 'Policies'),
-          t('限流记录', 'Decisions'),
-          t('渠道健康', 'Health'),
-          t('对账', 'Settlement'),
-          t('操作审计', 'Audit'),
-          t('网关性能', 'Performance'),
-        ].map((title, i) => (
-          <button
-            key={i}
-            aria-pressed={view === i}
-            onClick={() => {
-              sessionStorage.monitorTab = String(i)
-              switchView(i)
-            }}
-          >
-            {title}
-          </button>
-        ))}
-      </div>
       {error && <p className="error">{error}</p>}
-      {view === 6 && perf && <>
-        {!perf.healthy && <p className="error">{t('计费异常，已暂停新请求', 'Billing unavailable. Admission paused.')}</p>}
-        {table(t('推理阶段 · 最近 4096 个样本 (ms)', 'Inference · last 4,096 samples (ms)'),
-          [t('阶段','Stage'), t('累计','Total'), t('平均','Mean'),'P50','P95','P99'],
-          Object.entries(perf.stages).map(([id, m]) => [
-            ({auth:t('身份验证','Authentication'),routing:t('路由','Routing'),admission:t('并发准入（含排队）','Admission incl. queue'),
-              reservation:t('额度预留','Reservation'),upstreamHeaders:t('等待上游响应头','Upstream headers'),
-              settlement:t('结算','Settlement'),commit:t('批事务提交','Batch commit')} as Record<string,string>)[id] || id,
-            num(m.count), ...[m.avgMs,m.p50Ms,m.p95Ms,m.p99Ms].map(v=>v.toFixed(3))]))}
-        {table(t('计费写入','Billing writer'),[t('模式','Mode'),t('队列','Queue'),t('最老等待','Oldest'),t('写入项','Items'),t('提交','Commits'),t('推理线程 SQL','Inference SQL')],
-          [[perf.mode,perf.queue,perf.oldestMs+' ms',num(perf.writes),num(perf.commits),num(perf.inferenceSql)]])}
-        {table(t('内存与磁盘','Memory and disk'),[t('用户','Users'),t('密钥','Keys'),t('模型','Models'),t('托管堆','Managed heap'),'WAL',t('磁盘可用','Free disk')],
-          [[perf.users,perf.keys,perf.models,...[perf.managedBytes,perf.walBytes,perf.diskFree].map(v=>(v/1048576).toFixed(1)+' MiB')]])}
-      </>}
+      {view === 6 && perf && (
+        <>
+          {!perf.healthy && (
+            <p className="error">{t('计费异常，已暂停新请求', 'Billing unavailable. Admission paused.')}</p>
+          )}
+          {table(
+            t('推理阶段 · 最近 4096 个样本 (ms)', 'Inference · last 4,096 samples (ms)'),
+            [t('阶段', 'Stage'), t('累计', 'Total'), t('平均', 'Mean'), 'P50', 'P95', 'P99'],
+            Object.entries(perf.stages).map(([id, m]) => [
+              (
+                {
+                  auth: t('身份验证', 'Authentication'),
+                  routing: t('路由', 'Routing'),
+                  admission: t('并发准入（含排队）', 'Admission incl. queue'),
+                  reservation: t('额度预留', 'Reservation'),
+                  upstreamHeaders: t('等待上游响应头', 'Upstream headers'),
+                  settlement: t('结算', 'Settlement'),
+                  commit: t('批事务提交', 'Batch commit'),
+                } as Record<string, string>
+              )[id] || id,
+              num(m.count),
+              ...[m.avgMs, m.p50Ms, m.p95Ms, m.p99Ms].map((v) => v.toFixed(3)),
+            ]),
+          )}
+          {table(
+            t('计费写入', 'Billing writer'),
+            [
+              t('模式', 'Mode'),
+              t('队列', 'Queue'),
+              t('最老等待', 'Oldest'),
+              t('写入项', 'Items'),
+              t('提交', 'Commits'),
+              t('推理线程 SQL', 'Inference SQL'),
+            ],
+            [
+              [
+                perf.mode,
+                perf.queue,
+                perf.oldestMs + ' ms',
+                num(perf.writes),
+                num(perf.commits),
+                num(perf.inferenceSql),
+              ],
+            ],
+          )}
+          {table(
+            t('内存与磁盘', 'Memory and disk'),
+            [
+              t('用户', 'Users'),
+              t('密钥', 'Keys'),
+              t('模型', 'Models'),
+              t('托管堆', 'Managed heap'),
+              'WAL',
+              t('磁盘可用', 'Free disk'),
+            ],
+            [
+              [
+                perf.users,
+                perf.keys,
+                perf.models,
+                ...[perf.managedBytes, perf.walBytes, perf.diskFree].map(
+                  (v) => (v / 1048576).toFixed(1) + ' MiB',
+                ),
+              ],
+            ],
+          )}
+        </>
+      )}
       {report && (
         <Operations
           inspect={inspect}
@@ -221,109 +296,10 @@ export function Monitor({
           fail={fail}
         />
       )}
-      {view === 1 && (
-        <section className="panel padded">
-          <h3>{t('并发策略', 'Concurrency policy')}</h3>
-          <form
-            className="row"
-            onSubmit={async (e) => {
-              e.preventDefault()
-              try {
-                await manage('policy', policy)
-                fail('')
-                await load()
-              } catch (ex) {
-                fail((ex as Error).message)
-              }
-            }}
-          >
-            <label>
-              {t('范围', 'Scope')}
-              <select
-                value={policy.scope}
-                onChange={(e) =>
-                  edit({ ...policy, scope: e.target.value, target: options[e.target.value][0]?.id ?? 0 })
-                }
-              >
-                {Object.entries(scopes).map(([k, v]) => (
-                  <option value={k} key={k}>
-                    {v}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {policy.scope !== 'global' && (
-              <label>
-                {target}
-                <select
-                  required
-                  value={policy.target}
-                  onChange={(e) => edit({ ...policy, target: +e.target.value })}
-                >
-                  {options[policy.scope].map((x) => (
-                    <option value={x.id} key={x.id}>
-                      {x.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <label>
-              {limit}
-              <input
-                type="number"
-                min={1}
-                max={100000}
-                value={policy.capacity || ''}
-                required
-                onChange={(e) => edit({ ...policy, capacity: +e.target.value })}
-              />
-            </label>
-            <label>
-              {mode}
-              <select value={policy.mode} onChange={(e) => edit({ ...policy, mode: e.target.value })}>
-                {Object.entries(modes)
-                  .slice(2)
-                  .map(([k, v]) => (
-                    <option key={k} value={k}>
-                      {v}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="check">
-              <input
-                type="checkbox"
-                checked={policy.fair}
-                onChange={(e) => edit({ ...policy, fair: e.target.checked })}
-              />
-              {t('动态均分', 'Fair share')}
-            </label>
-            <button className="primary">{t('保存策略', 'Save policy')}</button>
-          </form>
-          <p>
-            {t(
-              '影子模式只记录。执行模式超限时返回 429，建议 1 秒后重试。每 5 秒刷新。',
-              'Shadow only records decisions. Enforce returns 429 with Retry-After 1. Refreshes every 5s.',
-            )}
-          </p>
-        </section>
-      )}
+      {report && view === 1 && <Policies {...{ s, t, report, scopes, options, modes, name, table, load }} />}
+      {report && view === 7 && <Fair {...{ s, t, report, modes, name, table }} />}
       {report && (
         <>
-          {view === 1 &&
-            table(
-              t('生效配置', 'Configured policies'),
-              [t('范围', 'Scope'), target, limit, mode, t('动态', 'Fair'), ''],
-              report.policies.map((p) => [
-                scopes[p.scope],
-                name(p.scope, p.target),
-                p.capacity,
-                modes[p.mode],
-                p.fair ? '✓' : '—',
-                <button onClick={() => edit(p)}>{t('编辑', 'Edit')}</button>,
-              ]),
-            )}
           {view === 0 &&
             table(
               t('实时并发', 'Live requests') + ' · ' + report.active.length,
@@ -390,7 +366,7 @@ export function Monitor({
                 t('成本', 'Cost'),
                 t('平均耗时', 'Avg duration'),
               ],
-              report[tab].map((r) => [
+              rank.map((r) => [
                 r.label,
                 num(r.requests),
                 num(r.errors),

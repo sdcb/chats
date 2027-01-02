@@ -78,6 +78,8 @@ sealed class Turn(Identity caller, string name, Meter meter) : IAsyncDisposable
         finally
         {
             Admission.Exit(Usage.Request);
+            if (attempted && Status is >= 200 and < 300 && Usage.Pools.Length > 0)
+                PoolHistory.Complete(Usage.Pools, caller.UserId, Row("inference", "", Status, Route));
             if (attempted && !reported) Journal.Emit(Row("attempt", "Upstream failure", Status, Route));
             Journal.Emit(Row("inference", Usage.Protocol == "ws" ? "WS /v1/responses" : "POST /v1/" + (Usage.Protocol switch
             {

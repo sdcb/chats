@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from 'react'
 import { request, elapsed, time, type State, type Translate } from './api'
 
-import {probeSource,type ProbeDiagnostic} from './capabilities'
+import { probeSource, type ProbeDiagnostic } from './capabilities'
 
-const blank = {
+export const blank = {
   name: '',
   models: [] as number[],
   channels: [] as number[],
@@ -12,11 +12,12 @@ const blank = {
   limit: 12,
   reserve: 1,
   perUser: 0,
+  maxQueuedPerUser: 0,
   maxQueue: 16,
   waitSeconds: 5,
   rpm: 0,
 }
-type Pool = typeof blank
+export type Pool = typeof blank
 export type Live = {
   pools: Pool[]
   waiting: {
@@ -68,8 +69,7 @@ export function Operations({
   load: () => Promise<void>
   fail: (msg: string) => void
 }) {
-  const [p, edit] = useState(blank),
-    [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState(false)
   const m = r.metrics
   async function send(path: string, body: unknown) {
     setBusy(true)
@@ -77,21 +77,11 @@ export function Operations({
       await request(path, body)
       fail('')
       await load()
-      if (path === 'pools') edit(blank)
     } catch (e) {
       fail((e as Error).message)
     } finally {
       setBusy(false)
     }
-  }
-  const fields = {
-    target: t('目标并发', 'Target'),
-    limit: t('硬上限', 'Limit'),
-    reserve: t('新用户保留', 'Reserved'),
-    perUser: t('单用户上限', 'User limit'),
-    maxQueue: t('队列长度', 'Queue size'),
-    waitSeconds: t('等待秒数', 'Wait (s)'),
-    rpm: t('单用户 RPM', 'User RPM'),
   }
   const user = t('用户', 'User'),
     model = t('模型', 'Model'),
@@ -128,92 +118,6 @@ export function Operations({
             w.request.request,
           ]),
         )}
-      {view === 1 &&
-        table(
-          pool,
-          [t('名称', 'Name'), model, channel, t('模式', 'Mode'), ...Object.values(fields), ''],
-          r.pools.map((x) => [
-            x.name,
-            x.models.map((i) => name('model', i)).join(', ') || '*',
-            x.channels.map((i) => name('channel', i)).join(', ') || '*',
-            modes[x.mode],
-            ...Object.keys(fields).map((k) => x[k as keyof typeof fields]),
-            <button onClick={() => edit(x)}>{t('编辑', 'Edit')}</button>,
-          ]),
-        )}
-      <section hidden={view !== 1} className="panel padded">
-        <form
-          onSubmit={(e) => {
-            e.preventDefault()
-            void send('pools', p)
-          }}
-        >
-          <div className="pool-fields">
-            <label>
-              {t('池名称（同名覆盖）', 'Pool name (upsert)')}
-              <input
-                name="pool-name"
-                required
-                value={p.name}
-                onChange={(e) => edit({ ...p, name: e.target.value })}
-              />
-            </label>
-            <label>
-              {t('模式', 'Mode')}
-              <select value={p.mode} onChange={(e) => edit({ ...p, mode: e.target.value })}>
-                {['off', 'shadow', 'enforce'].map((k) => (
-                  <option value={k} key={k}>
-                    {modes[k]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(Object.keys(fields) as (keyof typeof fields)[]).map((k) => (
-              <label key={k}>
-                {fields[k]}
-                <input
-                  type="number"
-                  min={k === 'target' || k === 'limit' ? 1 : 0}
-                  required
-                  value={p[k]}
-                  onChange={(e) => edit({ ...p, [k]: +e.target.value })}
-                />
-              </label>
-            ))}
-          </div>
-          {(['models', 'channels'] as const).map((k) => (
-            <fieldset key={k}>
-              <legend>{k === 'models' ? model : channel}</legend>
-              <div className="row">
-                {s[k].map((x) => (
-                  <label className="check" key={x.id}>
-                    <input
-                      type="checkbox"
-                      checked={p[k].includes(x.id)}
-                      onChange={(e) =>
-                        edit({
-                          ...p,
-                          [k]: e.target.checked ? [...p[k], x.id] : p[k].filter((i) => i !== x.id),
-                        })
-                      }
-                    />
-                    {x.name}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
-          <p>
-            {t(
-              '各组留空匹配全部，同时指定模型和渠道时取交集。单用户上限或 RPM 为 0 时不限，队列长度或等待为 0 时不排队。',
-              'Empty groups match all. Model and channel filters intersect. Zero disables a user cap or RPM. Zero wait or queue size disables waiting.',
-            )}
-          </p>
-          <button disabled={busy} className="primary" id="save-pool">
-            {t('保存并发池', 'Save pool')}
-          </button>
-        </form>
-      </section>
       <section hidden={view !== 3} className="panel padded">
         <h3>{t('渠道探测', 'Channel probes')}</h3>
         <form
@@ -250,9 +154,11 @@ export function Operations({
           r.probes.map((a) => [
             name('channel', a.channel),
             a.protocol,
-            a.diagnostic ? a.diagnostic.httpStatus ?? '—' : a.status,
+            a.diagnostic ? (a.diagnostic.httpStatus ?? '—') : a.status,
             elapsed(a.latency),
-            a.diagnostic ? [probeSource(a.diagnostic.source,t),a.diagnostic.code,a.detail].filter(Boolean).join(' · ') : a.detail,
+            a.diagnostic
+              ? [probeSource(a.diagnostic.source, t), a.diagnostic.code, a.detail].filter(Boolean).join(' · ')
+              : a.detail,
             time(a.created),
           ]),
         )}

@@ -18,7 +18,7 @@ record Rank(string Label, long Requests, long Errors, long Input, long Output, l
 record AuditLine(long Created, long Actor, string Action, long Target);
 record Status(long Channel, int Failures, long? LastSuccess, long? LastFailure, int HttpStatus);
 record Dashboard(Running[] Active, Policy[] Policies, Decision[] Decisions, Rank[] Users, Rank[] Models, Rank[] Channels,
-    Status[] Health, Pending[] Pending, AuditLine[] Audit, Pool[] Pools, Waiting[] Waiting, Probe[] Probes, Circuit[] Circuits, Metrics Metrics);
+    Status[] Health, Pending[] Pending, AuditLine[] Audit, Pool[] Pools, Waiting[] Waiting, Probe[] Probes, Circuit[] Circuits, Metrics? Metrics);
 
 static partial class Admission
 {
@@ -94,14 +94,20 @@ sealed partial class Store
         FROM usage_logs l JOIN users u ON u.id=l.user_id LEFT JOIN requests r ON r.usage_id=l.id
         WHERE l.created>=$p0 GROUP BY 1 ORDER BY 2 DESC LIMIT 50
         """, r => new Rank(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.GetInt64(3), r.GetInt64(4), r.GetInt64(5), r.GetInt64(6), r.GetInt64(7), r.GetInt64(8)), Now - 86400);
-    public Dashboard Monitor()
+    public Dashboard Monitor(string section = "all")
     {
-        var (active, health) = Admission.Snapshot();
-        return new Dashboard(active, Policies(),
+        if (section is not ("all" or "live" or "policies" or "decisions" or "health" or "settlement" or "audit" or "fair" or "users" or "channels" or "models"))
+            throw new ArgumentException("Unknown monitor view.");
+        bool Show(string name) => section == "all" || section == name;
+        bool live = Show("live") || section == "fair";
+        var (active, health) = live || Show("health") ? Admission.Snapshot() : ([], []);
+        return new Dashboard(live ? active : [], Show("policies") ? Engine.Live.Data.Policies : [],
+            Show("decisions") ?
             Journal.Decisions().Concat(Read("SELECT created,request,user_id,scope,target,mode,active,capacity FROM decisions ORDER BY id DESC LIMIT 50",
-                r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7)))).Take(50).ToArray(),
-            Ranks("u.name"), Ranks("l.model"), Ranks("l.channel"), health, PendingRequests(),
+                r => new Decision(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt64(7)))).Take(50).ToArray() : [],
+            Show("users") ? Ranks("u.name") : [], Show("models") ? Ranks("l.model") : [], Show("channels") ? Ranks("l.channel") : [], Show("health") ? health : [], Show("settlement") ? PendingRequests() : [],
+            Show("audit") ?
             Read("SELECT created,actor,action,target FROM audit ORDER BY id DESC LIMIT 50",
-                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))), Pools(), Admission.Pending(), Probes(), Circuits.Snapshot(), Statistics());
+                r => new AuditLine(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetInt64(3))) : [], Show("policies") || section == "fair" ? Engine.Live.Data.Pools : [], live ? Admission.Pending() : [], Show("health") ? Probes() : [], Show("health") ? Circuits.Snapshot() : [], Show("live") ? Statistics() : null);
     }
 }

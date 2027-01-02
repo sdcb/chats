@@ -279,11 +279,19 @@ app.MapGet("/api/route-load", new RequestDelegate(async ctx =>
         .Select(id => new RouteLoad(id, counts.GetValueOrDefault(id), limits.GetValueOrDefault(id))).ToArray();
     await ctx.Response.WriteAsJsonAsync(loads, Wire.Default.RouteLoadArray);
 }));
-app.MapGet("/api/monitor", new RequestDelegate(async ctx =>
+app.MapGet("/api/concurrency/history", new RequestDelegate(async ctx =>
+{
+    if (!Access.Current(ctx)!.Admin) throw new UnauthorizedAccessException();
+    var q = ctx.Request.Query;
+    if (!int.TryParse(q["minutes"], out int minutes)) throw new ArgumentException("Invalid duration.");
+    var result = PoolHistory.Read(path,q["pool"].ToString(),q["mode"].ToString(),minutes,q["users"] == "1");
+    await ctx.Response.WriteAsJsonAsync(result, Wire.Default.PoolReport);
+}));
+app.MapGet("/api/monitor/{section?}", new RequestDelegate(async ctx =>
 {
     if (!Access.Current(ctx)!.Admin) { await WebError.Send(ctx, 403, "Forbidden."); return; }
     using var db = new Store(path);
-    await ctx.Response.WriteAsJsonAsync(db.Monitor(), Wire.Default.Dashboard);
+    await ctx.Response.WriteAsJsonAsync(db.Monitor(ctx.Request.RouteValues["section"]?.ToString() ?? "all"), Wire.Default.Dashboard);
 }));
 app.MapPost("/api/settle/{id}", new RequestDelegate(async ctx =>
 {
