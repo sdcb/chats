@@ -235,7 +235,7 @@ export function Operations({
           </select>
           <select name="suite">
             <option value="light">{t('健康检查', 'Health')}</option>
-            <option value="full">{t('打开模型与能力', 'Open model capabilities')}</option>
+            <option value="full">{t('打开协议能力', 'Open protocol capabilities')}</option>
           </select>
           <button disabled={busy || !s.channels.length}>{t('执行探测', 'Run probe')}</button>
         </form>

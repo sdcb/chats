@@ -176,7 +176,7 @@ function ResourceDialog({
   const [section, select] = useState(tab),
     [running, run] = useState(false),
     [generation, reset] = useState(0)
-  const [defaults, updateDefaults] = useState((x.protocols ?? 'chat,chat-stream').split(','))
+  const [defaults, updateDefaults] = useState((x.protocols ?? 'chat,chat-stream').split(',').filter(Boolean))
   const drawer = ['models', 'channels', 'bindings', 'keys', 'users'].includes(r)
   const widthKey = 'drawer.' + r
   const [width, resize] = useState(
@@ -245,9 +245,20 @@ function ResourceDialog({
     unbind: t('解绑渠道', 'Remove binding'),
   }
   const confirm = ['unbind', 'revoke'].includes(r)
+  const enabledField = (
+    <label className="check">
+      <input type="checkbox" name="enabled" defaultChecked={x.enabled ?? true} />
+      {t('启用', 'Enabled')}
+    </label>
+  )
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (busy || running) return
+    if (r === 'channels' && !defaults.length) {
+      select(1)
+      fail(t('请至少选择一项渠道默认能力。', 'Select at least one channel default.'))
+      return
+    }
     fail('')
     pending(true)
     const data = new FormData(e.currentTarget)
@@ -261,7 +272,7 @@ function ResourceDialog({
       await save(
         r,
         {
-          capabilityList: data.getAll('protocol'),
+          capabilityList: r === 'channels' ? defaults : data.getAll('protocol'),
           revision: r === 'channels' ? (x.revision ?? 0) : undefined,
           reviews: r === 'channels' ? collect(reviews.current) : undefined,
           timeout: n('timeout') || 120,
@@ -404,15 +415,13 @@ function ResourceDialog({
         </div>
         {r === 'channels' && (
           <div className="tabs">
-            {[
-              t('基本配置', 'Basics'),
-              t('模型与能力', 'Models & capabilities'),
-              t('高级设置', 'Advanced'),
-            ].map((title, i) => (
-              <button key={title} type="button" aria-pressed={section === i} onClick={() => select(i)}>
-                {title}
-              </button>
-            ))}
+            {[t('基本配置', 'Basics'), t('协议能力', 'Protocol capabilities'), t('高级设置', 'Advanced')].map(
+              (title, i) => (
+                <button key={title} type="button" aria-pressed={section === i} onClick={() => select(i)}>
+                  {title}
+                </button>
+              ),
+            )}
           </div>
         )}
         <div className="editor-body" key={selectBinding ? channel + '-' + model : undefined}>
@@ -458,6 +467,7 @@ function ResourceDialog({
                     'Stored in the local database. Include the version path, e.g. /v1.',
                   )}
                 </p>
+                {enabledField}
               </>
             )}
             {r === 'models' && (
@@ -595,13 +605,14 @@ function ResourceDialog({
                 </fieldset>
               </>
             )}
-            {['channels', 'bindings'].includes(r) && (
-              <ProtocolFields
-                value={x.protocols ?? (r === 'channels' ? 'chat,chat-stream' : '')}
-                changed={updateDefaults}
-                inherit={r === 'bindings'}
-                t={t}
-              />
+            {selectBinding && (
+              <details>
+                <summary>
+                  {t('高级设置 · 协议限制', 'Advanced · Protocol restrictions')}
+                  {x.protocols && ' · ' + t('已限制', 'Restricted')}
+                </summary>
+                <ProtocolFields value={x.protocols ?? ''} inherit t={t} />
+              </details>
             )}
           </div>
           {r === 'channels' && (
@@ -624,6 +635,8 @@ function ResourceDialog({
                 dirty={mark}
                 reset={generation > 0}
                 defaults={defaults}
+                changeDefaults={updateDefaults}
+                startOnModel={tab === 1}
                 bind={(model) => {
                   if (form.current?.reportValidity()) {
                     nextModel.current = model
@@ -754,12 +767,7 @@ function ResourceDialog({
               {t('允许透支', 'Unlimited spending')}
             </label>
           )}
-          {['models', 'users', 'channels'].includes(r) && (
-            <label className="check">
-              <input type="checkbox" name="enabled" defaultChecked={x.enabled ?? true} />
-              {t('启用', 'Enabled')}
-            </label>
-          )}
+          {['models', 'users'].includes(r) && enabledField}
           {confirm && (
             <p>
               {r === 'revoke'

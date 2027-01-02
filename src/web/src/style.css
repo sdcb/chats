@@ -1580,8 +1580,14 @@ progress {
   display: flex;
   margin-bottom: 6px;
 }
-.cap-actions input {
-  flex: 1 1 150px;
+.drawer .matrix .cap-actions select {
+  width: auto;
+  max-width: 100%;
+  flex: 1 1 175px;
+  text-overflow: ellipsis;
+}
+.drawer .matrix .cap-actions span {
+  color: var(--muted);
 }
 .drawer .matrix .model-options {
   max-height: 185px;

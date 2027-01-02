@@ -76,8 +76,14 @@ public partial class BrowserTests
             await Find(".start button").ClickAsync();
             foreach (var (name, value) in fields) await Find($"dialog input[name={name}]").FillAsync(value);
             if (fields.Any(f => f.Name == "url"))
+            {
+                await Expect(Find("dialog input[name=protocol]:visible")).ToHaveCountAsync(0);
+                await Button("Protocol capabilities").ClickAsync();
+                await Expect(Find("dialog select[aria-label=Configure]")).ToHaveValueAsync("defaults");
+                await Expect(Find("dialog input[name=enabled]")).ToBeHiddenAsync();
                 foreach (var protocol in new[] { "responses", "responses-stream", "messages", "messages-stream" })
                     await Find($"dialog input[value={protocol}]").CheckAsync();
+            }
             await Find("dialog .primary").ClickAsync();
             await Expect(Find("dialog")).ToHaveCountAsync(0);
         }
@@ -99,6 +105,9 @@ public partial class BrowserTests
         await Expect(Button("Bind")).ToHaveCountAsync(1);
         await Button("Bind").ClickAsync();
         await Expect(Find("input[name=upstream]")).ToHaveValueAsync("upstream-model");
+        await Expect(Find("dialog input[name=protocol]:visible")).ToHaveCountAsync(0);
+        await Find("dialog summary").Filter(new() { HasText = "Protocol restrictions" }).ClickAsync();
+        await Expect(Find("dialog input[value=chat]")).ToBeVisibleAsync();
         await page.Keyboard.PressAsync("Escape");
         await Button("Example").ClickAsync();
         await Find("textarea[name=description]").FillAsync("For **coding**");
@@ -239,7 +248,8 @@ public partial class BrowserTests
         {
             await Expect(Button("Capabilities")).ToHaveCountAsync(0);
             await Button("Lab").ClickAsync();
-            await drawer.GetByText("Models & capabilities").ClickAsync();
+            await Button("Protocol capabilities").ClickAsync();
+            await drawer.Locator("select[aria-label=Configure]").SelectOptionAsync("model:upstream-model");
         }
         await EditCapabilities();
         await Expect(drawer).ToHaveCountAsync(1);
@@ -259,6 +269,16 @@ public partial class BrowserTests
         Assert.True((await drawer.BoundingBoxAsync())!.Width >= 780);
         var compact = Find("select[aria-label=compact]");
         await compact.SelectOptionAsync("on");
+        var scope = drawer.Locator("select[aria-label=Configure]");
+        await scope.SelectOptionAsync("defaults");
+        await drawer.Locator("input[value=count]").CheckAsync();
+        await Shot("channel-defaults");
+        await scope.SelectOptionAsync("manual");
+        await drawer.Locator("input[aria-label='Upstream model']").FillAsync("another-model");
+        await Expect(compact).ToHaveValueAsync("auto");
+        await scope.SelectOptionAsync("model:upstream-model");
+        await Expect(compact).ToHaveValueAsync("on");
+        await Expect(drawer.Locator("[data-check=count] td").Nth(1)).ToHaveTextAsync("✓");
         void Dismiss(object? sender, IDialog dialog) => _ = dialog.DismissAsync();
         page.Dialog += Dismiss;
         await page.Keyboard.PressAsync("Escape");
@@ -271,14 +291,19 @@ public partial class BrowserTests
         await Expect(drawer).ToHaveCountAsync(0);
         await EditCapabilities();
         await Expect(compact).ToHaveValueAsync("on");
+        await scope.SelectOptionAsync("defaults");
+        await Expect(drawer.Locator("input[value=count]")).ToBeCheckedAsync();
+        await page.Keyboard.PressAsync("Escape");
+        await Button("Probe").ClickAsync();
+        await Expect(scope).ToHaveValueAsync("model:upstream-model");
         await page.Keyboard.PressAsync("Escape");
         await Expect(drawer).ToHaveCountAsync(0);
         await Button("New channel").ClickAsync();
         await drawer.Locator("[name=name]").FillAsync("Uncommitted");
         await drawer.Locator("[name=url]").FillAsync(mock.Url);
-        await drawer.GetByText("Models & capabilities").ClickAsync();
+        await Button("Protocol capabilities").ClickAsync();
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Discover models" }).ClickAsync();
-        await Expect(drawer.Locator("[list=model-options]")).ToHaveValueAsync("draft-model");
+        await Expect(drawer.Locator("select[aria-label=Configure]")).ToHaveValueAsync("model:draft-model");
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Probe capabilities" }).ClickAsync();
         await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Stop", Exact = true }).ClickAsync();

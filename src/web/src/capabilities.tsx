@@ -48,7 +48,9 @@ export function ProtocolFields({
   }
   return (
     <fieldset>
-      <legend>{t('协议与能力', 'Protocols and capabilities')}</legend>
+      <legend>
+        {inherit ? t('允许的协议能力', 'Allowed capabilities') : t('渠道默认能力', 'Channel defaults')}
+      </legend>
       {Object.entries(groups).map(([family, keys]) => (
         <div key={family} className="family">
           {keys.map((id) => (
@@ -68,12 +70,12 @@ export function ProtocolFields({
       <p>
         {inherit
           ? t(
-              '不选则继承渠道，勾选后仅允许选中项。',
+              '留空继承该上游模型的有效能力。勾选后仅允许选中项。',
               'Leave all blank to inherit. Selection restricts routing.',
             )
           : t(
-              '这里设置默认值，单个上游模型可在能力面板中调整。',
-              'Set defaults here. Review individual upstream models in Capabilities.',
+              '未单独配置的能力使用渠道默认值。选择上游模型可探测或覆盖这些默认值。',
+              'Models inherit these defaults unless a saved probe or manual override applies. Select a model to probe it.',
             )}
       </p>
     </fieldset>
@@ -120,6 +122,8 @@ export function Capabilities({
   dirty,
   reset,
   defaults,
+  changeDefaults,
+  startOnModel,
   bind,
 }: {
   c: Partial<Channel>
@@ -133,9 +137,15 @@ export function Capabilities({
   dirty: () => void
   reset: boolean
   defaults: string[]
+  changeDefaults: (values: string[]) => void
+  startOnModel: boolean
   bind: (model: string) => void
 }) {
-  const [model, choose] = useState(known[0] ?? ''),
+  const [scope, setScope] = useState<'defaults' | 'model' | 'manual'>(
+    startOnModel ? (known.length ? 'model' : 'manual') : 'defaults',
+  )
+  const [model, setModel] = useState(known[0] ?? ''),
+    [manual, typeModel] = useState(''),
     [options, choices] = useState([...new Set(known)]),
     [selected, select] = useState<string[]>([]),
     [error, fail] = useState(''),
@@ -147,7 +157,12 @@ export function Capabilities({
     [, refresh] = useState(0)
   const id = c.id ?? 0,
     revision = c.revision ?? 0
-  const name = model.trim()
+  const name = scope === 'defaults' ? '' : (scope === 'manual' ? manual : model).trim()
+  function choose(value: string) {
+    setModel(value)
+    setScope('model')
+    fail('')
+  }
   const rows = baseline?.name === name ? baseline.rows : []
   useEffect(() => {
     if (!active || !name || reset || !id) return
@@ -227,7 +242,7 @@ export function Capabilities({
       if (action === 'discover') {
         const items: string[] = await res.json()
         if (abort.signal.aborted) return
-        choices([...new Set([...known, ...reviews.keys(), ...items])])
+        choices([...new Set([...known, ...reviews.keys(), ...items, ...(model ? [model] : [])])])
         if (!name && items.length) choose(items[0])
         notify(t('发现模型数 ', 'Discovered models ') + items.length)
       } else {
@@ -281,22 +296,30 @@ export function Capabilities({
   return (
     <section className="matrix">
       <div className="cap-actions">
-        <input
-          list="model-options"
-          aria-label={t('上游模型', 'Upstream model')}
-          value={model}
-          maxLength={256}
-          placeholder={t('选择或输入上游模型 ID', 'Select or type an upstream model ID')}
-          onChange={(e) => choose(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.preventDefault()
+        <span>{t('配置对象', 'Configure')}</span>
+        <select
+          aria-label={t('配置对象', 'Configure')}
+          disabled={busy === 'discover'}
+          value={scope === 'model' ? 'model:' + model : scope}
+          onChange={(e) => {
+            const value = e.target.value
+            fail('')
+            if (value === 'defaults' || value === 'manual') setScope(value)
+            else choose(value.slice(6))
           }}
-        />
-        <datalist id="model-options">
-          {options.map((x) => (
-            <option key={x} value={x} />
-          ))}
-        </datalist>
+        >
+          <option value="defaults">{t('渠道默认能力', 'Channel defaults')}</option>
+          <option value="manual">{t('手动输入模型 ID…', 'Enter model ID…')}</option>
+          {!!options.length && (
+            <optgroup label={t('上游模型', 'Upstream models')}>
+              {options.map((x) => (
+                <option key={x} value={'model:' + x}>
+                  {x}
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
         <button type="button" disabled={!!busy} onClick={() => start('discover')}>
           {t('发现模型', 'Discover models')}
         </button>
@@ -305,12 +328,29 @@ export function Capabilities({
             {t('停止', 'Stop')}
           </button>
         ) : (
-          <button type="button" className="run-check" disabled={!name} onClick={() => start('probe')}>
-            {t('探测能力', 'Probe capabilities')}
-          </button>
+          scope !== 'defaults' && (
+            <button type="button" className="run-check" disabled={!name} onClick={() => start('probe')}>
+              {t('探测能力', 'Probe capabilities')}
+            </button>
+          )
         )}
       </div>
-      {options.length > 0 && (
+      {scope === 'defaults' && (
+        <ProtocolFields t={t} inherit={false} value={defaults.join(',')} changed={changeDefaults} />
+      )}
+      {scope === 'manual' && (
+        <input
+          aria-label={t('上游模型', 'Upstream model')}
+          value={manual}
+          maxLength={256}
+          placeholder={t('输入上游模型 ID', 'Enter upstream model ID')}
+          onChange={(e) => typeModel(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault()
+          }}
+        />
+      )}
+      {scope !== 'defaults' && options.length > 0 && (
         <details className="batch">
           <summary>
             {t('模型列表和批量探测', 'Models and batch testing')} · {options.length}
@@ -354,12 +394,14 @@ export function Capabilities({
           </div>
         </details>
       )}
-      <p>
-        {t(
-          '探测会产生上游用量，含保存响应测试。保存渠道后才应用，未知结果保留原值。',
-          'Probes may incur charges and store test responses. Save to apply. Unknown preserves prior values.',
-        )}
-      </p>
+      {scope !== 'defaults' && (
+        <p>
+          {t(
+            '探测会产生上游用量，含保存响应测试。保存渠道后才应用，未知结果保留原值。',
+            'Probes may incur charges and store test responses. Save to apply. Unknown preserves prior values.',
+          )}
+        </p>
+      )}
       <div role="status" className="progress-line">
         {error ? (
           <span className="error">{error}</span>
@@ -382,6 +424,7 @@ export function Capabilities({
                 <tr>
                   {[
                     t('协议能力', 'Capability'),
+                    t('默认', 'Default'),
                     t('探测', 'Detected'),
                     t('状态码', 'Status'),
                     t('耗时', 'Time'),
@@ -408,6 +451,7 @@ export function Capabilities({
                         <td className={k === family ? 'family-' + family : ''}>
                           {k === family ? <strong>{caption(k)}</strong> : '└ ' + caption(k)}
                         </td>
+                        <td>{defaults.includes(k) ? '✓' : '—'}</td>
                         <td
                           title={[
                             checked ? time(checked) : '',
@@ -473,8 +517,8 @@ export function Capabilities({
           </div>
           <p>
             {t(
-              '悬停查看时间和原因。* 表示探测结果变化。并行工具仅供参考。',
-              'Hover for time and details. * marks a changed detection. Parallel tools are advisory.',
+              '自动模式优先使用已确认的探测结果，否则继承渠道默认值。* 表示探测结果变化。并行工具仅供参考。',
+              'Auto uses confirmed probes first, then channel defaults. * marks a changed detection. Parallel tools are advisory.',
             )}
           </p>
           <button className="bare" type="button" disabled={!!busy} onClick={() => bind(name)}>
