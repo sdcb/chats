@@ -2,7 +2,7 @@ using System.Text.Json;
 namespace Chats;
 
 record CapabilityRequest(long Channel, string? Model, string Action, long Revision, Dictionary<string, string>? Overrides, bool Accept = false);
-record CapabilityRow(string Id, string Family, string Detected, string Override, bool Effective, bool Proposed, bool Automatic, bool? Applied, int? Status, long? Latency, long? Checked);
+record CapabilityRow(string Id, string Family, string Detected, string Override, bool Effective, bool Proposed, bool Automatic, bool? Applied, int? Status, long? Latency, long? Checked, ProbeDiagnostic? Diagnostic);
 record CapabilityReport(long Revision, string[] Models, CapabilityRow[] Rows);
 static class Capabilities
 {
@@ -17,7 +17,7 @@ static class Capabilities
     {
         "chat-stream" or "chat-tools" => "chat",
         "responses-stream" or "stateful" or "background" => "responses",
-        "messages-stream" or "messages-tools" or "count" => "messages",
+        "messages-stream" or "messages-tools" => "messages",
         _ => id
     };
     public static bool NeedsCompaction(JsonElement body) => body.TryGetProperty("input", out var input) && input.ValueKind == JsonValueKind.Array &&
@@ -88,10 +88,10 @@ static class Capabilities
 sealed partial class Store
 {
     public long Revision(long channel) => Number("SELECT capability_revision FROM channels WHERE id=$p0", channel);
-    record Rule(string Id, string Detected, string Mode, bool? Applied, int? Status, long? Latency, long? Checked);
+    record Rule(string Id, string Detected, string Mode, bool? Applied, int? Status, long? Latency, long? Checked, ProbeDiagnostic? Diagnostic);
     Dictionary<string, Rule> Rules(long channel, string upstream) => Read("""
-        SELECT capability,detected,override,applied,status,latency,checked FROM capabilities WHERE channel=$p0 AND upstream=$p1
-        """, r => new Rule(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetBoolean(3), (int?)Optional(r, 4), Optional(r, 5), Optional(r, 6)), channel, upstream).ToDictionary(r => r.Id);
+        SELECT capability,detected,override,applied,status,latency,checked,diagnostic FROM capabilities WHERE channel=$p0 AND upstream=$p1
+        """, r => new Rule(r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetBoolean(3), (int?)Optional(r, 4), Optional(r, 5), Optional(r, 6), ProbeDiagnostic.Parse(Str(r, 7))), channel, upstream).ToDictionary(r => r.Id);
     static HashSet<string> Evaluate(string config, Dictionary<string, Rule> rules, bool preview = false)
     {
         var result = Capabilities.Expand(config);
@@ -120,7 +120,7 @@ sealed partial class Store
         return new CapabilityReport(Revision(channel), models, Capabilities.Families.SelectMany(f => f.Value.Select(id =>
         {
             var rule = rules.GetValueOrDefault(id);
-            return new CapabilityRow(id, f.Key, rule?.Detected ?? "unknown", rule?.Mode ?? "auto", current.Contains(id), preview.Contains(id), rule?.Detected switch { "yes" => true, "no" => false, _ => rule?.Applied ?? defaults.Contains(id) }, rule?.Applied, rule?.Status, rule?.Latency, rule?.Checked);
+            return new CapabilityRow(id, f.Key, rule?.Detected ?? "unknown", rule?.Mode ?? "auto", current.Contains(id), preview.Contains(id), rule?.Detected switch { "yes" => true, "no" => false, _ => rule?.Applied ?? defaults.Contains(id) }, rule?.Applied, rule?.Status, rule?.Latency, rule?.Checked, rule?.Diagnostic);
         })).ToArray());
     });
     public void ApplyCapabilities(CapabilityRequest input, string model, List<Probe> probes, long actor) => Atomic(() =>
@@ -136,11 +136,11 @@ sealed partial class Store
         long id = input.Channel;
         foreach (var p in probes)
         {
-            string detected = p.Status is >= 200 and < 300 ? "yes" : p.Status is 405 or 501 ? "no" : "unknown";
+            string detected = p.Detected;
             Run("""
-                INSERT INTO capabilities(channel,upstream,capability,detected,status,latency,checked) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)
-                ON CONFLICT(channel,upstream,capability) DO UPDATE SET detected=excluded.detected,status=excluded.status,latency=excluded.latency,checked=excluded.checked
-                """, id, model, p.Protocol, detected, p.Status, p.Latency, p.Created);
+                INSERT INTO capabilities(channel,upstream,capability,detected,status,latency,checked,diagnostic) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6,$p7)
+                ON CONFLICT(channel,upstream,capability) DO UPDATE SET detected=excluded.detected,status=excluded.status,latency=excluded.latency,checked=excluded.checked,diagnostic=excluded.diagnostic
+                """, id, model, p.Protocol, detected, p.Status, p.Latency, p.Created, p.Diagnostic?.Serialize());
             if (acceptNew && detected != "unknown")
                 Run("UPDATE capabilities SET applied=(detected='yes') WHERE channel=$p0 AND upstream=$p1 AND capability=$p2", id, model, p.Protocol);
             ProbeResult(p);

@@ -1670,3 +1670,21 @@ progress {
     min-height: 38px;
   }
 }
+
+:root .dialog.drawer .matrix td button.probe-status {
+  font-size: 12px;
+  color: var(--brand);
+  padding: 0;
+  min-height: 22px;
+}
+:root .dialog.drawer .matrix .probe-explanation td {
+  position: static;
+  background: var(--tint);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.probe-explanation div {
+  max-width: min(580px, 75vw);
+  line-height: 1.6;
+  padding: 4px;
+}

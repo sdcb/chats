@@ -2,6 +2,94 @@ using System.Collections.Concurrent;
 public class DraftTests
 {
     [Fact]
+    public async Task SafeProbeDiagnosticsAndIndependentCount()
+    {
+        using var g = new Gateway();
+        await using var server = new Upstream();
+        int messages = 0, chat = 0;
+        server.Socket = ctx => { ctx.Response.StatusCode = 403; return Task.CompletedTask; };
+        server.Handler = async (ctx, body) =>
+        {
+            string path = ctx.Request.Path.Value!;
+            if (path.EndsWith("/count_tokens")) { await ctx.Response.WriteAsync("""{"input_tokens":9}"""); return; }
+            if (body["stream"]?.GetValue<bool>() == true)
+            {
+                ctx.Response.StatusCode = path.EndsWith("/messages") ? 429 : path.EndsWith("/responses") ? 503 : 401;
+                await ctx.Response.WriteAsync(Secret);
+                return;
+            }
+            if (body["tools"] != null) { await ctx.Response.WriteAsync("bad json " + Secret); return; }
+            ctx.Response.StatusCode = 400;
+            string code = "invalid_request_error", message = "private-id";
+            if (path.EndsWith("/messages"))
+            {
+                Interlocked.Increment(ref messages);
+                Assert.Equal(body["stream"] == null, body["messages"]![0]!["content"] is JsonArray);
+                message = "field messages is required (request id private-id)";
+            }
+            else if (path.EndsWith("/compact")) code = "upstreamllmnotsupported";
+            else if (path.EndsWith("/responses"))
+            {
+                if (body["input"] is JsonValue)
+                {
+                    ctx.Response.StatusCode = 200;
+                    await ctx.Response.WriteAsync("""{"usage":{"input_tokens":1,"output_tokens":2}}""");
+                    return;
+                }
+            }
+            else Interlocked.Increment(ref chat);
+            await ctx.Response.WriteAsync(Obj(("error", Obj(("code", code), ("type", "invalid_request_error"),
+                ("message", message + " " + Secret), ("param", "private-param")))).ToJsonString());
+        };
+        await server.Start();
+        await g.Start();
+        var checks = new JsonArray("messages", "count", "chat", "compact", "responses", "ws",
+            "messages-stream", "chat-stream", "responses-stream", "chat-tools");
+        var raw = System.Text.Encoding.UTF8.GetString(g.Raw("/api/channels/probe", g.Admin,
+            Obj(("baseUrl", server.Url), ("secret", Secret), ("models", new JsonArray("demo")), ("checks", checks))));
+        CheckRedaction(raw, Secret, "private-id", "private-param");
+        var done = raw.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => JsonNode.Parse(line)!)
+            .Where(e => e["result"] != null).ToDictionary(e => e.Text("check"));
+        JsonNode Result(string id) => done[id]["result"]!;
+        JsonNode Diagnostic(string id) => Result(id)["diagnostic"]!;
+        Assert.Equal(2, messages);
+        Assert.Equal(2, chat);
+        Assert.Equal("no", Result("messages").Text("detected"));
+        Assert.Equal("incompatible", Diagnostic("messages").Text("kind"));
+        Assert.Equal("messages", Diagnostic("messages").Text("field"));
+        Assert.Equal(400, Diagnostic("messages").Number("retryStatus"));
+        Assert.Equal("unknown", Result("chat").Text("detected"));
+        Assert.Equal("unknown", Result("responses").Text("detected"));
+        Assert.Equal(200, Diagnostic("responses").Number("retryStatus"));
+        Assert.Equal("unsupported", Diagnostic("compact").Text("kind"));
+        Assert.Equal("yes", Result("count").Text("detected"));
+        Assert.Equal("rate", Diagnostic("messages-stream").Text("kind"));
+        Assert.Equal("auth", Diagnostic("chat-stream").Text("kind"));
+        Assert.Equal("service", Diagnostic("responses-stream").Text("kind"));
+        Assert.Equal("format", Diagnostic("chat-tools").Text("source"));
+        Assert.Equal(200, Diagnostic("chat-tools").Number("httpStatus"));
+        Assert.Equal("handshake", Diagnostic("ws").Text("source"));
+        Assert.Equal(403, Diagnostic("ws").Number("httpStatus"));
+        var receipts = new JsonArray(done.Values.Select(e => e["receipt"]!.DeepClone()).ToArray());
+        var cid = g.Manage("channels", Obj(("name", "Shared"), ("baseUrl", server.Url), ("secret", Secret),
+            ("revision", 0), ("capabilityList", new JsonArray("chat", "messages", "responses", "compact")),
+            ("reviews", new JsonArray(Obj(("model", "demo"), ("receipts", receipts)))))).Number("id");
+        var saved = g.Call("/api/capabilities", g.Admin, Obj(("channel", cid), ("model", "demo"), ("action", "read")));
+        CheckRedaction(saved.ToJsonString(), Secret, "private-id", "private-param");
+        JsonNode Row(string id) => saved.Items("rows").Single(x => x!.Text("id") == id)!;
+        Assert.True(JsonNode.DeepEquals(Diagnostic("messages"), Row("messages")["diagnostic"]));
+        Assert.False(Row("messages").Flag("effective"));
+        Assert.True(Row("chat").Flag("effective"));
+        Assert.False(Row("compact").Flag("effective"));
+        Assert.True(Row("count").Flag("effective"));
+        var mid = g.Add("models", ("name", "demo"));
+        g.Add("bindings", ("modelId", mid), ("channelId", cid), ("upstream", "demo"));
+        var key = g.Key(g.Add("users", ("name", "Viewer"), ("unlimited", true)));
+        g.Raw("/v1/messages", key, Obj(("model", "demo")), 404);
+        g.Raw("/v1/messages/count_tokens", key, Obj(("model", "demo")));
+    }
+
+    [Fact]
     public async Task StreamAndCommitReviewedModels()
     {
         using var g = new Gateway();

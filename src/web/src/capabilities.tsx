@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { request, elapsed, time, type Translate, type Channel } from './api'
 
 export const groups: Record<string, string[]> = {
@@ -21,6 +21,8 @@ export function caption(id: string) {
   return labels[id] ?? (id.endsWith('-stream') ? 'Streaming' : 'Parallel tools')
 }
 
+const independent = new Set(['ws', 'compact', 'compact-v2', 'count'])
+
 export function ProtocolFields({
   value,
   t,
@@ -37,11 +39,10 @@ export function ProtocolFields({
     const next = new Set(selected)
     if (enabled) {
       next.add(id)
-      if (!['ws', 'compact', 'compact-v2'].includes(id)) next.add(family)
+      if (!independent.has(id)) next.add(family)
     } else {
       next.delete(id)
-      if (id === family)
-        for (const sub of groups[id]) if (!['ws', 'compact', 'compact-v2'].includes(sub)) next.delete(sub)
+      if (id === family) for (const sub of groups[id]) if (!independent.has(sub)) next.delete(sub)
     }
     set([...next])
     changed?.([...next])
@@ -82,7 +83,41 @@ export function ProtocolFields({
   )
 }
 
+export type ProbeDiagnostic = {
+  source: string
+  kind: string
+  summary: string
+  code?: string
+  errorType?: string
+  field?: string
+  httpStatus?: number
+  retryStatus?: number
+}
+
+export function probeSource(source: string, t: Translate) {
+  const names: Record<string, string> = {
+    http: t('上游 HTTP', 'Upstream HTTP'),
+    store: t('保存响应', 'Store response'),
+    handshake: t('WebSocket 握手', 'WebSocket handshake'),
+    ws: t('WebSocket 协议', 'WebSocket protocol'),
+    format: t('响应格式', 'Response format'),
+    usage: t('用量校验', 'Usage validation'),
+    connection: t('连接失败', 'Connection failed'),
+    timeout: t('超时', 'Timeout'),
+    config: t('配置', 'Configuration'),
+  }
+  return names[source] ?? source
+}
+
+function codeLabel(d: ProbeDiagnostic, t: Translate) {
+  if (d.source === 'http' || d.source === 'store' || (d.source === 'handshake' && d.httpStatus))
+    return d.httpStatus
+  if (d.source === 'ws') return 'WS'
+  return d.httpStatus ? 'HTTP ' + d.httpStatus : t('本地', 'Local')
+}
+
 type Row = {
+  diagnostic?: ProbeDiagnostic
   id: string
   detected: string
   override: string
@@ -92,7 +127,14 @@ type Row = {
   latency?: number
   checked?: number
 }
-type Observation = { status: number; latency: number; created: number; detail: string }
+type Observation = {
+  detected: string
+  diagnostic?: ProbeDiagnostic
+  status: number
+  latency: number
+  created: number
+  detail: string
+}
 type Update = { model: string; check: string; result?: Observation; receipt?: string }
 type RecordSet = { edits: Map<string, string>; observed: Map<string, Update> }
 export type Reviews = Map<string, RecordSet>
@@ -107,9 +149,6 @@ const checks = Object.values(groups)
   .flat()
   .filter((x) => x !== 'background')
 const token = (m: string, k: string) => JSON.stringify([m, k])
-function detected(p: Observation) {
-  return p.status >= 200 && p.status < 300 ? 'yes' : [405, 501].includes(p.status) ? 'no' : 'unknown'
-}
 export function Capabilities({
   c,
   known,
@@ -278,16 +317,23 @@ export function Capabilities({
       }
     }
   }
+  const [expanded, expand] = useState('')
   const review = reviews.get(name)
   const states: Record<string, string> = {
     yes: t('支持', 'Supported'),
     no: t('不支持', 'Unsupported'),
     unknown: t('未确认', 'Unknown'),
+    untested: t('未探测', 'Untested'),
+    unsupported: t('不支持', 'Unsupported'),
+    incompatible: t('不兼容', 'Incompatible'),
+    auth: t('认证失败', 'Auth failed'),
+    rate: t('限流', 'Rate limited'),
+    service: t('服务异常', 'Service error'),
   }
   const state = (k: string) => {
     const before = rows.find((r) => r.id === k)
     const observation = review?.observed.get(k)?.result
-    const detection = observation ? detected(observation) : (before?.detected ?? 'unknown')
+    const detection = observation?.detected ?? before?.detected ?? 'unknown'
     const override = review?.edits.get(k) ?? before?.override ?? 'auto'
     const auto =
       observation && detection !== 'unknown' ? detection === 'yes' : (before?.applied ?? defaults.includes(k))
@@ -397,8 +443,8 @@ export function Capabilities({
       {scope !== 'defaults' && (
         <p>
           {t(
-            '探测会产生上游用量，含保存响应测试。保存渠道后才应用，未知结果保留原值。',
-            'Probes may incur charges and store test responses. Save to apply. Unknown preserves prior values.',
+            '探测会产生用量，可能保存测试响应。部分 400 会复测一次。保存后自动关闭不支持或不兼容项，其余失败保留原值。',
+            'Probes may cost money and store test responses. Some 400s retry once. On save, Auto disables unsupported or incompatible capabilities and preserves other failures.',
           )}
         </p>
       )}
@@ -441,74 +487,120 @@ export function Capabilities({
                 {Object.entries(groups).flatMap(([family, ids]) =>
                   ids.map((k) => {
                     const { before, observation, detection, override, next } = state(k)
-                    const enabled =
-                      next && (['ws', 'compact', 'compact-v2'].includes(k) || state(family).next)
+                    const enabled = next && (independent.has(k) || state(family).next)
                     const old = before?.effective ?? false
                     const progress = pending.get(token(name, k))
                     const checked = observation?.created ?? before?.checked
+                    const issue = observation ? observation.diagnostic : before?.diagnostic
+                    const label = issue?.kind ?? (checked ? detection : 'untested')
+                    const show = expanded === token(name, k)
+                    const decision =
+                      override === 'on'
+                        ? t('手动强制开', 'Override on')
+                        : override === 'off'
+                          ? t('手动强制关', 'Override off')
+                          : detection === 'no'
+                            ? t('自动关闭', 'Auto disables')
+                            : t('自动保留原值', 'Auto retains prior value')
+                    const explanation = issue
+                      ? [
+                          probeSource(issue.source, t),
+                          issue.httpStatus && 'HTTP ' + issue.httpStatus,
+                          issue.errorType,
+                          issue.code,
+                          issue.summary,
+                          issue.retryStatus && t('复测 HTTP ', 'Retry HTTP ') + issue.retryStatus,
+                          decision,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')
+                      : ''
                     return (
-                      <tr key={k} data-check={k}>
-                        <td className={k === family ? 'family-' + family : ''}>
-                          {k === family ? <strong>{caption(k)}</strong> : '└ ' + caption(k)}
-                        </td>
-                        <td>{defaults.includes(k) ? '✓' : '—'}</td>
-                        <td
-                          title={[
-                            checked ? time(checked) : '',
-                            observation?.detail ?? '',
-                            before?.checked ? t('上次 ', 'Previous ') + states[before.detected] : '',
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        >
-                          {progress ? (
-                            <span className="activity">
-                              {progress === 'running' ? t('进行中', 'Running') : t('等待', 'Queued')}
-                            </span>
-                          ) : (
-                            <span className={'signal ' + detection}>
-                              {k === 'background' ? t('手动', 'Manual') : states[detection]}
-                              {observation && before?.checked && before.detected !== detection ? ' *' : ''}
-                            </span>
-                          )}
-                        </td>
-                        <td>{observation?.status ?? before?.status ?? '—'}</td>
-                        <td>{elapsed(observation?.latency ?? before?.latency ?? null)}</td>
-                        <td>
-                          <select
-                            aria-label={k}
-                            value={override}
-                            onChange={(e) => record(name).edits.set(k, e.target.value)}
+                      <Fragment key={k}>
+                        <tr data-check={k}>
+                          <td className={k === family ? 'family-' + family : ''}>
+                            {k === family ? <strong>{caption(k)}</strong> : '└ ' + caption(k)}
+                          </td>
+                          <td>{defaults.includes(k) ? '✓' : '—'}</td>
+                          <td
+                            title={[
+                              checked ? time(checked) : '',
+                              explanation || observation?.detail || '',
+                              before?.checked ? t('上次 ', 'Previous ') + states[before.detected] : '',
+                            ]
+                              .filter(Boolean)
+                              .join(' · ')}
                           >
-                            <option value="auto">{t('自动', 'Auto')}</option>
-                            <option value="on">{t('强制开', 'On')}</option>
-                            <option value="off">{t('强制关', 'Off')}</option>
-                          </select>
-                        </td>
-                        <td>{old ? '✓' : '—'}</td>
-                        <td>
-                          {enabled === old ? (
-                            '—'
-                          ) : (
-                            <span className={enabled ? 'yes' : 'no'}>
-                              {enabled ? t('→ 开', '→ On') : t('→ 关', '→ Off')}
-                            </span>
-                          )}
-                        </td>
-                        <td>
-                          {k !== 'background' && (
-                            <button
-                              type="button"
-                              className="bare"
-                              disabled={!!busy}
-                              title={t('单项重测 ', 'Retest ') + k}
-                              onClick={() => start('probe', [name], [k])}
+                            {progress ? (
+                              <span className="activity">
+                                {progress === 'running' ? t('进行中', 'Running') : t('等待', 'Queued')}
+                              </span>
+                            ) : (
+                              <span className={'signal ' + (label === 'untested' ? 'muted' : detection)}>
+                                {k === 'background' ? t('手动', 'Manual') : states[label]}
+                                {observation && before?.checked && before.detected !== detection ? ' *' : ''}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {issue ? (
+                              <button
+                                className="bare probe-status"
+                                type="button"
+                                title={explanation}
+                                aria-expanded={show}
+                                onClick={() => expand(show ? '' : token(name, k))}
+                              >
+                                {codeLabel(issue, t)} ⓘ
+                              </button>
+                            ) : (
+                              (observation?.status ?? before?.status ?? '—')
+                            )}
+                          </td>
+                          <td>{elapsed(observation?.latency ?? before?.latency ?? null)}</td>
+                          <td>
+                            <select
+                              aria-label={k}
+                              value={override}
+                              onChange={(e) => record(name).edits.set(k, e.target.value)}
                             >
-                              ↻
-                            </button>
-                          )}
-                        </td>
-                      </tr>
+                              <option value="auto">{t('自动', 'Auto')}</option>
+                              <option value="on">{t('强制开', 'On')}</option>
+                              <option value="off">{t('强制关', 'Off')}</option>
+                            </select>
+                          </td>
+                          <td>{old ? '✓' : '—'}</td>
+                          <td>
+                            {enabled === old ? (
+                              '—'
+                            ) : (
+                              <span className={enabled ? 'yes' : 'no'}>
+                                {enabled ? t('→ 开', '→ On') : t('→ 关', '→ Off')}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            {k !== 'background' && (
+                              <button
+                                type="button"
+                                className="bare"
+                                disabled={!!busy}
+                                title={t('单项重测 ', 'Retest ') + k}
+                                onClick={() => start('probe', [name], [k])}
+                              >
+                                ↻
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                        {issue && show && (
+                          <tr className="probe-explanation">
+                            <td colSpan={9}>
+                              <div>{explanation}</div>
+                            </td>
+                          </tr>
+                        )}
+                      </Fragment>
                     )
                   }),
                 )}

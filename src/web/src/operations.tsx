@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from 'react'
 import { request, elapsed, time, type State, type Translate } from './api'
 
+import {probeSource,type ProbeDiagnostic} from './capabilities'
+
 const blank = {
   name: '',
   models: [] as number[],
@@ -28,6 +30,7 @@ export type Live = {
     created: number
     latency: number
     detail: string
+    diagnostic?: ProbeDiagnostic
     status: number
   }[]
   circuits: { channel: number; protocol: string; retryAt: number; testing: boolean }[]
@@ -247,9 +250,9 @@ export function Operations({
           r.probes.map((a) => [
             name('channel', a.channel),
             a.protocol,
-            a.status,
+            a.diagnostic ? a.diagnostic.httpStatus ?? '—' : a.status,
             elapsed(a.latency),
-            a.detail,
+            a.diagnostic ? [probeSource(a.diagnostic.source,t),a.diagnostic.code,a.detail].filter(Boolean).join(' · ') : a.detail,
             time(a.created),
           ]),
         )}

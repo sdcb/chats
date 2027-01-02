@@ -6,7 +6,15 @@ using System.Text.Json.Nodes;
 
 namespace Chats;
 
-record Probe(long Channel, string Protocol, long Created, int Status, long Latency, string Detail);
+record Probe(long Channel, string Protocol, long Created, int Status, long Latency, string Detail, ProbeDiagnostic? Diagnostic = null)
+{
+    public string Detected => Diagnostic?.Kind switch
+    {
+        "unsupported" or "incompatible" => "no",
+        null when Status is >= 200 and < 300 => "yes",
+        _ => "unknown"
+    };
+}
 record ProbeInput(long Channel, string? Protocol, string? Suite);
 record Target(long Id, string Name, string BaseUrl, string Secret, string Model, string Protocols, string? Health, long Revision);
 record Circuit(long Channel, string Protocol, long RetryAt, bool Testing);
@@ -59,9 +67,9 @@ sealed partial class Store
         (protocols='' OR instr(','||protocols||',',','||$p1||',')>0)
         ORDER BY priority DESC,model_id LIMIT 1
         """, r => r.GetString(0), channel, protocol).FirstOrDefault() ?? "";
-    public void ProbeResult(Probe p) => Run("INSERT OR REPLACE INTO probes VALUES($p0,$p1,$p2,$p3,$p4,$p5)", p.Channel, p.Protocol, p.Created, p.Status, p.Latency, p.Detail);
-    public Probe[] Probes() => Read("SELECT channel,protocol,created,status,latency,detail FROM probes ORDER BY created DESC",
-        r => new Probe(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt32(3), r.GetInt64(4), r.GetString(5)));
+    public void ProbeResult(Probe p) => Run("INSERT OR REPLACE INTO probes(channel,protocol,created,status,latency,detail,diagnostic) VALUES($p0,$p1,$p2,$p3,$p4,$p5,$p6)", p.Channel, p.Protocol, p.Created, p.Status, p.Latency, p.Detail, p.Diagnostic?.Serialize());
+    public Probe[] Probes() => Read("SELECT channel,protocol,created,status,latency,detail,diagnostic FROM probes ORDER BY created DESC",
+        r => new Probe(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetInt32(3), r.GetInt64(4), r.GetString(5), ProbeDiagnostic.Parse(Str(r, 6))));
 }
 
 static class Diagnostics
@@ -90,13 +98,13 @@ static class Diagnostics
         }
         string[] checks = input.Suite switch
         {
-            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws").SelectMany(p => p switch
+            "full" => target.Protocols.Split(',').Where(x => x is "chat" or "responses" or "messages" or "compact" or "compact-v2" or "ws" or "count").SelectMany(p => p switch
             {
                 "chat" => new[] { "chat", "chat-stream", "chat-tools" },
                 "messages" => new[] { "messages", "messages-stream", "messages-tools", "count" },
                 "responses" => new[] { "responses", "responses-stream" },
                 _ => new[] { p }
-            }).ToArray(),
+            }).Distinct().ToArray(),
             null or "light" => [input.Protocol ?? "health"],
             _ => throw new ArgumentException("Unknown suite.")
         };
@@ -107,7 +115,7 @@ static class Diagnostics
                 throw new ArgumentException("Unsupported probe.");
             ct.ThrowIfCancellationRequested();
             using (var db = new Store(path))
-                target = target with { Model = db.ProbeModel(target.Id, check == "compact-v2" ? "responses" : check == "count" ? "messages" : check.Split('-')[0]) };
+                target = target with { Model = db.ProbeModel(target.Id, check == "compact-v2" ? "responses" : check.Split('-')[0]) };
             var row = await Check(target, check, client, ct);
             using var store = new Store(path);
             store.ProbeResult(row);
@@ -121,8 +129,31 @@ static class Diagnostics
         var clock = Stopwatch.StartNew();
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(stop);
         timer.CancelAfter(TimeSpan.FromSeconds(check == "health" ? 5 : 35));
-        var ct = timer.Token;
-        Probe Record(int status, string detail) => new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, detail);
+        var first = await Attempt(t, check, client, stop, timer.Token, clock, false);
+        // Only retry cheap, stateless base probes. A different error is not proof of incompatibility.
+        if (first.Diagnostic is not { Source: "http", Kind: "unknown", HttpStatus: 400 } failure ||
+            check is not ("messages" or "chat" or "responses") ||
+            failure.Code == "model_not_found" || failure.ErrorType == "model_not_found") return first;
+        var retry = await Attempt(t, check, client, stop, timer.Token, clock, true);
+        bool repeated = failure.Field != null && retry.Diagnostic is { HttpStatus: 400, Kind: "unknown" } second &&
+            second.Field == failure.Field && second.Summary == failure.Summary;
+        var diagnostic = failure with { Kind = repeated ? "incompatible" : "unknown",
+            RetryStatus = retry.Diagnostic is null ? retry.Status : retry.Diagnostic.HttpStatus,
+            Summary = failure.Summary + (repeated ? ". Minimal request rejected for the same reason" :
+                retry.Detected == "yes" ? ". Minimal request succeeded" : ". Retest inconclusive") };
+        return first with { Diagnostic = diagnostic, Detail = diagnostic.Summary, Latency = clock.ElapsedMilliseconds };
+    }
+
+    static async Task<Probe> Attempt(Target t, string check, HttpClient client, CancellationToken stop,
+        CancellationToken ct, Stopwatch clock, bool minimal)
+    {
+        int? http = null;
+        Probe Failure(int status, ProbeDiagnostic diagnostic) =>
+            new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, diagnostic.Summary, diagnostic);
+        Probe Record(int status, string detail) => status is >= 200 and < 300
+            ? new(t.Id, check, Store.Now, status, clock.ElapsedMilliseconds, detail)
+            : Failure(status, ProbeDiagnostic.Local(detail.Contains("usage") ? "usage" :
+                check == "ws" ? "ws" : detail == "no binding" ? "config" : "format", detail, http));
         try
         {
             string protocol = check is "stateful" or "compact-v2" ? "responses" : check.Split('-')[0];
@@ -158,6 +189,17 @@ static class Diagnostics
                         body[protocol is "responses" or "ws" ? "max_output_tokens" : "max_tokens"] = 128;
                         body["stream"] = stream || protocol == "ws";
                     }
+                    if (minimal)
+                    {
+                        body.Remove("stream");
+                        if (protocol == "responses")
+                        {
+                            body["input"] = prompt;
+                            body["store"] = false;
+                        }
+                        else if (protocol == "messages")
+                            input[0]!["content"] = new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt });
+                    }
                     if (check == "stateful")
                     {
                         body["store"] = true;
@@ -166,7 +208,8 @@ static class Diagnostics
                         first.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(body, Wire.Default.JsonObject));
                         first.Content.Headers.ContentType = new("application/json");
                         using var saved = await client.SendAsync(first, HttpCompletionOption.ResponseHeadersRead, ct);
-                        if (!saved.IsSuccessStatusCode) return Record((int)saved.StatusCode, "store failed");
+                        http = (int)saved.StatusCode;
+                        if (!saved.IsSuccessStatusCode) return Failure(http.Value, (await ProbeDiagnostic.Read(saved, ct)) with { Source = "store" });
                         await saved.Content.LoadIntoBufferAsync(4194304, ct);
                         using var doc = JsonDocument.Parse(await saved.Content.ReadAsByteArrayAsync(ct));
                         if (!doc.RootElement.TryGetProperty("id", out var id) || string.IsNullOrWhiteSpace(id.GetString())) return Record(422, "missing id");
@@ -188,7 +231,14 @@ static class Diagnostics
                     {
                         var dest = new Destination(t.Name, t.BaseUrl, t.Secret, t.Model, 0, 0, 0, t.Id, 0, 1, 30, false, new());
                         using var socket = ResponsesSocket.Client(dest, null);
-                        await socket.ConnectAsync(ResponsesSocket.Endpoint(dest), ct);
+                        socket.Options.CollectHttpResponseDetails = true;
+                        try { await socket.ConnectAsync(ResponsesSocket.Endpoint(dest), ct); }
+                        catch (WebSocketException)
+                        {
+                            int handshake = (int)socket.HttpStatusCode;
+                            if (handshake >= 400) return Failure(handshake, ProbeDiagnostic.Describe(handshake, source: "handshake"));
+                            return Failure(502, ProbeDiagnostic.Local("handshake", "WebSocket handshake failed"));
+                        }
                         body["type"] = "response.create";
                         for (int i = 0; i < 2; i++)
                         {
@@ -198,7 +248,8 @@ static class Diagnostics
                                 using var doc = JsonDocument.Parse(await ResponsesSocket.Receive(socket, ct));
                                 var frame = doc.RootElement;
                                 var type = frame.GetProperty("type").GetString();
-                                if (type is "response.failed" or "error" or "response.incomplete") return Record(502, "incomplete");
+                                if (type is "response.failed" or "error" or "response.incomplete")
+                                    return Failure(502, ProbeDiagnostic.Describe(null, frame, "ws"));
                                 if (type != "response.completed") continue;
                                 if (!frame.GetProperty("response").TryGetProperty("usage", out var usage) || usage.ValueKind != JsonValueKind.Object || !usage.TryGetProperty("input_tokens", out _) || !usage.TryGetProperty("output_tokens", out _)) return Record(422, "missing usage");
                                 if (i == 0)
@@ -220,7 +271,9 @@ static class Diagnostics
             }
             using var response = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
             int status = (int)response.StatusCode;
-            if (!response.IsSuccessStatusCode || check == "health") return Record(status, "HTTP");
+            http = status;
+            if (!response.IsSuccessStatusCode) return Failure(status, await ProbeDiagnostic.Read(response, ct));
+            if (check == "health") return Record(status, "HTTP");
             using var buffer = new MemoryStream();
             using var source = await response.Content.ReadAsStreamAsync(ct);
             var bytes = new byte[16384];
@@ -229,6 +282,14 @@ static class Diagnostics
             {
                 if (buffer.Length + n > 4194304) return Record(413, "probe response too large");
                 buffer.Write(bytes, 0, n);
+            }
+            if (!stream && protocol != "models")
+            {
+                using var parsed = JsonDocument.Parse(buffer.GetBuffer().AsMemory(0, (int)buffer.Length));
+                var root = parsed.RootElement;
+                if (root.ValueKind != JsonValueKind.Object) return Record(422, "Expected a JSON object");
+                if (root.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
+                    return Failure(422, ProbeDiagnostic.Describe(status, root, "format"));
             }
             if (check == "compact-v2")
             {
@@ -258,7 +319,11 @@ static class Diagnostics
             observer.Append(buffer.GetBuffer().AsSpan(0, (int)buffer.Length)); observer.Finish();
             return meter.Input != null && meter.Output != null && !meter.Incomplete && !meter.Uncertain ? Record(status, "usage") : Record(422, "usage missing or incomplete");
         }
-        catch (OperationCanceledException) when (!stop.IsCancellationRequested) { return Record(504, "timeout"); }
-        catch (Exception e) when (e is not OperationCanceledException) { return Record(502, "protocol or connection error"); }
+        catch (OperationCanceledException) when (!stop.IsCancellationRequested)
+        { return Failure(504, ProbeDiagnostic.Local("timeout", "Probe timed out", http)); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or KeyNotFoundException or IndexOutOfRangeException)
+        { return Failure(422, ProbeDiagnostic.Local(check == "ws" ? "ws" : "format", "Unexpected response format", http)); }
+        catch (Exception e) when (e is not OperationCanceledException)
+        { return Failure(502, ProbeDiagnostic.Local(check == "ws" ? "ws" : "connection", "Connection or transport failed", http)); }
     }
 }

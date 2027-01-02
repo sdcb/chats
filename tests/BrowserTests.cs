@@ -286,10 +286,22 @@ public partial class BrowserTests
         page.Dialog -= Dismiss;
         await Title("Retest chat");
         await Expect(drawer.Locator("[data-check=chat]")).ToContainTextAsync("Supported");
+        mock.Handler = async (ctx, _) =>
+        {
+            ctx.Response.StatusCode = 400;
+            await ctx.Response.WriteAsync("""{"error":{"message":"field messages is required (request id private-id)"}}""");
+        };
+        await Title("Retest messages");
+        var failed = drawer.Locator("[data-check=messages]");
+        await Expect(failed).ToContainTextAsync("Incompatible");
+        mock.Handler = null;
+        await failed.Locator(".probe-status").ClickAsync();
+        await Expect(drawer.Locator(".probe-explanation")).ToContainTextAsync("Required field: messages");
         await Shot("capabilities");
         await drawer.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
         await Expect(drawer).ToHaveCountAsync(0);
         await EditCapabilities();
+        await Expect(failed).ToContainTextAsync("Incompatible");
         await Expect(compact).ToHaveValueAsync("on");
         await scope.SelectOptionAsync("defaults");
         await Expect(drawer.Locator("input[value=count]")).ToBeCheckedAsync();

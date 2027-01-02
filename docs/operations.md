@@ -103,6 +103,8 @@ Enable automatic paired backups by setting backupIntervalMinutes above zero. Sna
 
 ## Channel checks
 
+Gateway schema 5 adds nullable diagnostic summaries to probes and per-model capability results. Back up and stop the previous server before upgrading. Historical checks have no summary. Retest and save to populate one. The server uses local descriptions, recognized error codes, types and field names. It discards raw error messages. An HTTP status describes a received response, including a rejected WebSocket handshake. A socket event or local transport failure may have no HTTP status. Ambiguous base protocol rejections with HTTP 400 can incur one extra request.
+
 Admin POST /api/channels/discover lists models. POST /api/channels/probe streams newline-delimited JSON for up to 32 models, with three concurrent checks per process. Disable reverse proxy response buffering for this endpoint. Stop cancels outstanding work and keeps completed results in the editor. An upstream may still bill requests already sent.
 
 Save on the same instance. Receipts are bound to the administrator, channel revision, endpoint, credential and model. The process holds up to 8,192 results for up to two hours. Repeat checks after eviction or restart. A stale review fails the entire save. When changing the endpoint, replace or explicitly clear the saved key. Changing credentials or URL resets draft checks.

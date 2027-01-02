@@ -58,6 +58,7 @@ sealed class Meter
 [JsonSerializable(typeof(LogRow[]))]
 [JsonSerializable(typeof(LogReport))]
 [JsonSerializable(typeof(LogGroup[]))]
+[JsonSerializable(typeof(ProbeDiagnostic))]
 [JsonSerializable(typeof(Probe[]))]
 [JsonSerializable(typeof(ProbeInput))]
 [JsonSerializable(typeof(Entry[]))]
